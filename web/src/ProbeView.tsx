@@ -123,11 +123,12 @@ function Picture(p: { src: Source; st: State | null; live: ReturnType<typeof use
   const [transfer, setTransfer] = useState<Transfer>('sdr');
   const [gamut, setGamut] = useState<Gamut>('709');
   const [toneMap, setToneMap] = useState(true);
+  const [lut, setLut] = useState(true);
   const [falseColor, setFalseColor] = useState(false);
   const [cc, setCc] = useState(true);
   const graded = useRef<HTMLCanvasElement>(null);
   const hasVideo = !!src.video;
-  const gradeOn = useGrade(video, graded, { transfer, gamut, toneMap, falseColor }, hasVideo && live.state === 'playing');
+  const gradeOn = useGrade(video, graded, { transfer, gamut, toneMap, lut, falseColor }, hasVideo && live.state === 'playing');
   const full = () => void video.current?.parentElement?.requestFullscreen?.().catch(() => {});
   const alarms = (st?.alarms ?? []).filter((x) => x.level !== 'info');
   const legs = st?.ip?.flows.find((f) => f.essence === 'video')?.io?.legs ?? [];
@@ -170,20 +171,24 @@ function Picture(p: { src: Source; st: State | null; live: ReturnType<typeof use
           )}
           {hasVideo && (
             <div className="pb-tools" role="toolbar" aria-label={t('Picture tools')}>
-              <button type="button" className={toneMap ? 'on' : ''} aria-pressed={toneMap} onClick={() => setToneMap(!toneMap)} title={t('Tone mapping of an HDR source to an SDR screen')}>
-                T.Map
+              <button type="button" className={toneMap ? 'on' : ''} aria-pressed={toneMap} onClick={() => setToneMap(!toneMap)} title={t('Tonal map: the luminance range of an HDR source on an SDR screen')}>
+                <b>T.Map</b>
+                <small>{toneMap ? 'ON' : 'OFF'}</small>
               </button>
               <button type="button" className={falseColor ? 'on' : ''} aria-pressed={falseColor} onClick={() => setFalseColor(!falseColor)} title={t('False colours: exposure read in colour bands')}>
-                F.Color
+                <b>F.Color</b>
+                <small>{falseColor ? 'ON' : 'OFF'}</small>
               </button>
-              <span className="pb-tool-info" title={t('Applied by the tone mapping')}>
-                LUT {transfer === 'sdr' ? (gamut === '2020' ? '2020 → 709' : '—') : `${TRANSFER_NAME[transfer]} → sRGB`}
-              </span>
-              <button type="button" className={cc ? 'on' : ''} aria-pressed={cc} onClick={() => setCc(!cc)} title={st?.data?.captions ? t('Captions present (CEA-708)') : t('No captions in the source')}>
-                CC
+              <button type="button" className={lut ? 'on' : ''} aria-pressed={lut} onClick={() => setLut(!lut)} title={t('Lookup table: HDR preview conversion')}>
+                <b>LUT</b>
+                <small>{!lut ? 'OFF' : transfer === 'sdr' ? (gamut === '2020' ? '2020 → 709' : '—') : `${TRANSFER_NAME[transfer]} → sRGB`}</small>
               </button>
-              <button type="button" onClick={full} title={t('Full screen')} aria-label={t('Full screen')}>
-                <Maximize size={13} />
+              <button type="button" className={cc ? 'on cc' : 'cc'} aria-pressed={cc} onClick={() => setCc(!cc)} title={st?.data?.captions ? t('Closed captions: CEA-608 / 708') : t('No captions in the source')}>
+                <b className="cc-box">CC</b>
+                <small>{st?.data?.captions ? '608' : '—'}</small>
+              </button>
+              <button type="button" className="full" onClick={full} title={t('Full screen')} aria-label={t('Full screen')}>
+                <Maximize size={22} />
               </button>
             </div>
           )}

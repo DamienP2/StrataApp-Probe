@@ -418,7 +418,7 @@ export function Instruments(p: { src: Source; st: State | null; hist: History | 
   const lipOn = lip?.detected && lip.offset != null;
   const lipCls = !lipOn ? 'o' : Math.abs(lip!.offset!) <= 1 ? 'g' : Math.abs(lip!.offset!) <= 5 ? 'a' : 'r';
   const full = () => void video.current?.parentElement?.requestFullscreen?.().catch(() => {});
-  const gradeOn = useGrade(video, graded, { transfer, gamut, toneMap, falseColor }, hasVideo && live.state === 'playing');
+  const gradeOn = useGrade(video, graded, { transfer, gamut, toneMap, lut: toneMap, falseColor }, hasVideo && live.state === 'playing');
   const tags = [st?.data?.captions ? 'CC 708' : null, st?.data?.afd != null ? `AFD ${st.data.afd}` : null, st?.data?.scte104 ? `SCTE-104 ${st.data.scte104}` : null].filter(Boolean) as string[];
   const alarms = (st?.alarms ?? []).filter((x) => x.level !== 'info');
   return (

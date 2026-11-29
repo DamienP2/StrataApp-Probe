@@ -11,7 +11,9 @@ export interface Grade {
   /** La courbe de la source. */
   transfer: Transfer;
   gamut: Gamut;
-  /** Ramener la source à un écran SDR Rec. 709. */
+  /** La LUT : convertir la source (courbe, gamut) vers un écran sRGB / Rec. 709. */
+  lut: boolean;
+  /** Le tone mapping : tasser les hautes lumières dans la plage de l'écran (avec la LUT). */
   toneMap: boolean;
   falseColor: boolean;
 }
@@ -24,6 +26,7 @@ varying vec2 uv;
 uniform sampler2D tex;
 uniform int transfer; // 0 SDR, 1 HLG, 2 PQ, 3 S-Log3
 uniform int toneMap;
+uniform int lut;
 uniform int wide;     // Rec. 2020 → Rec. 709
 uniform int falseColor;
 
@@ -69,7 +72,7 @@ void main() {
     gl_FragColor = vec4(o, 1.0);
     return;
   }
-  if (toneMap == 1) {
+  if (lut == 1) {
     vec3 lin;
     if (transfer == 2) lin = pqToNits(c) / 203.0;
     else if (transfer == 1) lin = hlgToNits(c) / 203.0;
@@ -78,14 +81,14 @@ void main() {
     if (wide == 1) {
       lin = mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187) * lin;
     }
-    c = transfer == 0 && wide == 0 ? c : toDisplay(max(lin, 0.0));
+    c = transfer == 0 && wide == 0 ? c : toneMap == 1 ? toDisplay(max(lin, 0.0)) : pow(clamp(lin, 0.0, 1.0), vec3(1.0 / 2.4));
   }
   gl_FragColor = vec4(c, 1.0);
 }`;
 
 /** Dessine `video` dans `canvas` avec le réglage `g` tant qu'un outil est actif. */
 export function useGrade(video: RefObject<HTMLVideoElement | null>, canvas: RefObject<HTMLCanvasElement | null>, g: Grade, on: boolean) {
-  const active = on && (g.falseColor || (g.toneMap && (g.transfer !== 'sdr' || g.gamut === '2020')));
+  const active = on && (g.falseColor || (g.lut && (g.transfer !== 'sdr' || g.gamut === '2020')));
   useEffect(() => {
     const v = video.current;
     const cv = canvas.current;
@@ -118,6 +121,7 @@ export function useGrade(video: RefObject<HTMLVideoElement | null>, canvas: RefO
     const u = (n: string) => gl.getUniformLocation(prog, n);
     gl.uniform1i(u('transfer'), { sdr: 0, hlg: 1, pq: 2, slog3: 3 }[g.transfer]);
     gl.uniform1i(u('toneMap'), g.toneMap ? 1 : 0);
+    gl.uniform1i(u('lut'), g.lut ? 1 : 0);
     gl.uniform1i(u('wide'), g.gamut === '2020' ? 1 : 0);
     gl.uniform1i(u('falseColor'), g.falseColor ? 1 : 0);
     let id = 0;
@@ -139,6 +143,6 @@ export function useGrade(video: RefObject<HTMLVideoElement | null>, canvas: RefO
       gl.deleteBuffer(buf);
       gl.deleteProgram(prog);
     };
-  }, [active, video, canvas, g.transfer, g.gamut, g.toneMap, g.falseColor]);
+  }, [active, video, canvas, g.transfer, g.gamut, g.toneMap, g.lut, g.falseColor]);
   return active;
 }
