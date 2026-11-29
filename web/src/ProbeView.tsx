@@ -130,6 +130,9 @@ function Picture(p: { src: Source; st: State | null; live: ReturnType<typeof use
   const hasVideo = !!src.video;
   const gradeOn = useGrade(video, graded, { transfer, gamut, toneMap, lut, falseColor }, hasVideo && live.state === 'playing');
   const full = () => void video.current?.parentElement?.requestFullscreen?.().catch(() => {});
+  // Un outil n'est encadré que s'il agit sur l'image : la LUT et le tone mapping seulement pour une
+  // source HDR ou en Rec. 2020, les sous-titres seulement s'il y en a.
+  const converts = lut && (transfer !== 'sdr' || gamut === '2020');
   const alarms = (st?.alarms ?? []).filter((x) => x.level !== 'info');
   const legs = st?.ip?.flows.find((f) => f.essence === 'video')?.io?.legs ?? [];
   return (
@@ -171,7 +174,7 @@ function Picture(p: { src: Source; st: State | null; live: ReturnType<typeof use
           )}
           {hasVideo && (
             <div className="pb-tools" role="toolbar" aria-label={t('Picture tools')}>
-              <button type="button" className={toneMap ? 'on' : ''} aria-pressed={toneMap} onClick={() => setToneMap(!toneMap)} title={t('Tonal map: the luminance range of an HDR source on an SDR screen')}>
+              <button type="button" className={toneMap && converts ? 'on' : ''} aria-pressed={toneMap} onClick={() => setToneMap(!toneMap)} title={t('Tonal map: the luminance range of an HDR source on an SDR screen')}>
                 <b>T.Map</b>
                 <small>{toneMap ? 'ON' : 'OFF'}</small>
               </button>
@@ -179,11 +182,11 @@ function Picture(p: { src: Source; st: State | null; live: ReturnType<typeof use
                 <b>F.Color</b>
                 <small>{falseColor ? 'ON' : 'OFF'}</small>
               </button>
-              <button type="button" className={lut ? 'on' : ''} aria-pressed={lut} onClick={() => setLut(!lut)} title={t('Lookup table: HDR preview conversion')}>
+              <button type="button" className={converts ? 'on' : ''} aria-pressed={lut} onClick={() => setLut(!lut)} title={t('Lookup table: HDR preview conversion')}>
                 <b>LUT</b>
                 <small>{!lut ? 'OFF' : transfer === 'sdr' ? (gamut === '2020' ? '2020 → 709' : '—') : `${TRANSFER_NAME[transfer]} → sRGB`}</small>
               </button>
-              <button type="button" className={cc ? 'on cc' : 'cc'} aria-pressed={cc} onClick={() => setCc(!cc)} title={st?.data?.captions ? t('Closed captions: CEA-608 / 708') : t('No captions in the source')}>
+              <button type="button" className={cc && st?.data?.captions ? 'on cc' : 'cc'} aria-pressed={cc} onClick={() => setCc(!cc)} title={st?.data?.captions ? t('Closed captions: CEA-608 / 708') : t('No captions in the source')}>
                 <b className="cc-box">CC</b>
                 <small>{st?.data?.captions ? '608' : '—'}</small>
               </button>
