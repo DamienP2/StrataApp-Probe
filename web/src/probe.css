@@ -10,7 +10,7 @@ body { background: var(--bg); }
 .pb-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 15px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 8px; pointer-events: none; white-space: nowrap; }
 .pb-title .st-badge { font-weight: 600; }
 .pb-ptp { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-2); padding: 4px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
-.pb-ptp b { font-family: var(--mono); font-weight: 500; color: var(--text); font-size: 12px; }
+.pb-ptp b { font-family: var(--mono); font-weight: 500; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 11ch; }
 .pb-body { flex: 1; min-height: 0; display: flex; }
 
 /* Rail */

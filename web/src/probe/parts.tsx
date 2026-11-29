@@ -646,7 +646,6 @@ export function SpecBand({ src, st, channels, transfer, setTransfer, gamut, setG
           </div>
         </div>
       )}
-      {(st?.stream?.service || st?.stream?.epg) && <EpgBlock stream={st.stream} />}
       <div className="pr-spec-b">
         <span className="pr-spec-h">ANC</span>
         <div className="pr-spec-v">

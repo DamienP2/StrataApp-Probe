@@ -215,12 +215,29 @@ async fn web(uri: Uri) -> Response {
 /// Qui est connecté, ce qu'il peut faire, le serveur.
 async fn me(State(s): State<Arc<App>>, me: User) -> Json<Value> {
     let can = s.can_edit(&me);
+    // The server's time zone (the Core's) and its clock: the top bar shows its time.
+    let s2 = s.clone();
+    let tz = blocking(move || {
+        s2.core
+            .shared()
+            .ok()
+            .and_then(|v| v["clock"]["timezone"].as_str().map(str::to_string))
+    })
+    .await
+    .ok()
+    .flatten();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
     Json(json!({
         "user": me,
         "canEdit": can,
         "version": env!("CARGO_PKG_VERSION"),
         "server": std::env::var("STRATA_SERVER_NAME").unwrap_or_default(),
         "mxl": s.mxl().is_some(),
+        "timezone": tz,
+        "now": now,
     }))
 }
 

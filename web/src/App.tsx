@@ -1,11 +1,12 @@
 // La coquille de Probe : barre du haut (Strata Probe, la source, l'heure), rail des vues (sonde,
 // mosaïque, générateur, historique, réglages) et barre des sources suivies.
 import { useEffect, useState } from 'react';
-import { Clock, History as HistoryIcon, LayoutGrid, Monitor, Moon, RadioTower, Sun, Wrench } from 'lucide-react';
+import { History as HistoryIcon, LayoutGrid, Monitor, Moon, RadioTower, Sun, Wrench } from 'lucide-react';
 import { Dropdown, TopBar, UserMenu, setLang, setTheme, t, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
 import { ProbeView, type Me } from './ProbeView';
+import { ServerClock } from './clock';
 import { MosaicView, HistoryView, SettingsView, type Settings } from './Views';
 import { TestPatternsPage } from './gen-parts';
 import { sourceOptions, type Source } from './probe/parts';
@@ -19,16 +20,6 @@ const RAIL: [View, typeof Monitor, string][] = [
   ['history', HistoryIcon, 'History'],
 ];
 
-function useClock() {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 200);
-    return () => clearInterval(id);
-  }, []);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}:${p(Math.floor(now.getMilliseconds() / 40))}`;
-}
-
 function themeNow(): 'light' | 'dark' {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 }
@@ -41,7 +32,6 @@ export function App() {
   const [view, setView] = useState<View>(() => (location.hash.slice(1) as View) || 'probe');
   const [key, setKey] = useState<string>(() => localStorage.getItem('probe.source') ?? '');
   const [theme, setThemeState] = useState(themeNow());
-  const clock = useClock();
   useEffect(() => {
     if (me) setLang((me.user.lang || 'fr') as 'fr' | 'en');
     if (me?.user.theme) {
@@ -90,9 +80,7 @@ export function App() {
         module="Probe"
         end={
           <>
-            <span className="pb-ptp" title={t('Server time')}>
-              <Clock size={13} /> {me?.server || 'Strata'} <b>{clock}</b>
-            </span>
+            <ServerClock name={me?.server ?? ''} />
             <button type="button" className="st-icon-btn ghost" title={t('Theme')} onClick={toggleTheme}>
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
