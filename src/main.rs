@@ -36,14 +36,45 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
 }
 
 /// Les réglages de Probe (`settings.json`).
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     /// Les groupes qui peuvent changer les générateurs et les réglages (en plus des
     /// administrateurs des serveurs).
     pub editors: Vec<String>,
-    /// Les sources de la barre du bas, dans l'ordre.
+    /// Les sources suivies (la barre du bas, la mosaïque), dans l'ordre.
     pub pinned: Vec<String>,
+    /// Les sources suivies dont les alarmes ne partent pas au Core.
+    pub quiet: Vec<String>,
+    /// Les seuils d'alarme : un défaut est une alarme quand il a duré ce temps (s).
+    pub silence_s: u32,
+    pub frozen_s: u32,
+    pub black_s: u32,
+    /// Le décalage son / image toléré (ms).
+    pub lipsync_ms: u32,
+    /// La cible de sonie : `r128` (-23 ±1 LU) ou `a85` (-24 ±2 LU).
+    pub loudness: String,
+    /// Les alarmes des sources suivies envoyées aussi au Core (e-mail, webhook, SNMP).
+    pub core_alerts: bool,
+    /// L'atténuation du bouton DIM (dB, négative).
+    pub dim_db: i32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            editors: Vec::new(),
+            pinned: Vec::new(),
+            quiet: Vec::new(),
+            silence_s: 10,
+            frozen_s: 5,
+            black_s: 5,
+            lipsync_ms: 20,
+            loudness: "r128".into(),
+            core_alerts: true,
+            dim_db: -20,
+        }
+    }
 }
 
 impl Settings {
@@ -56,6 +87,30 @@ impl Settings {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
+    }
+
+    /// Les valeurs dans leurs bornes.
+    fn clamp(&mut self) {
+        self.editors.retain(|g| !g.trim().is_empty());
+        self.pinned.truncate(32);
+        self.quiet.retain(|k| self.pinned.contains(k));
+        self.silence_s = self.silence_s.clamp(1, 600);
+        self.frozen_s = self.frozen_s.clamp(1, 600);
+        self.black_s = self.black_s.clamp(1, 600);
+        self.lipsync_ms = self.lipsync_ms.clamp(5, 500);
+        if !["r128", "a85"].contains(&self.loudness.as_str()) {
+            self.loudness = "r128".into();
+        }
+        self.dim_db = self.dim_db.clamp(-40, -6);
+    }
+
+    /// La cible de sonie et sa tolérance (LUFS, LU).
+    pub fn loudness_target(&self) -> (f64, f64) {
+        if self.loudness == "a85" {
+            (-24.0, 2.0)
+        } else {
+            (-23.0, 1.0)
+        }
     }
 
     fn save(&self, dir: &Path) -> std::io::Result<()> {
@@ -71,6 +126,8 @@ pub struct App {
     pub core: core::Core,
     pub analyzer: analyze::Analyzer,
     pub testgen: testgen::Engine,
+    /// Les réglages en mémoire (lus chaque seconde par l'analyse).
+    settings: std::sync::RwLock<Settings>,
     mxl: OnceLock<Mutex<Option<Arc<Mxl>>>>,
     /// Le domaine MXL déjà essayé sans succès (pour ne pas réessayer en boucle).
     failed: Mutex<Option<String>>,
@@ -103,11 +160,16 @@ impl App {
         m.clone()
     }
 
+    /// Les réglages en cours.
+    pub fn settings(&self) -> Settings {
+        self.settings.read().unwrap().clone()
+    }
+
     /// Changer les générateurs et les réglages : les administrateurs des serveurs et les groupes
     /// réglés.
     pub fn can_edit(&self, u: &User) -> bool {
         u.admin || {
-            let s = Settings::load(&self.data_dir);
+            let s = self.settings();
             u.groups.iter().any(|g| s.editors.contains(g))
         }
     }
@@ -163,7 +225,7 @@ async fn me(State(s): State<Arc<App>>, me: User) -> Json<Value> {
 }
 
 async fn settings(State(s): State<Arc<App>>, _me: User) -> Json<Settings> {
-    Json(Settings::load(&s.data_dir))
+    Json(s.settings())
 }
 
 async fn save_settings(
@@ -177,11 +239,21 @@ async fn save_settings(
             "only the server administrators".into(),
         ));
     }
-    v.editors.retain(|g| !g.trim().is_empty());
-    v.pinned.truncate(32);
+    v.clamp();
     v.save(&s.data_dir)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    *s.settings.write().unwrap() = v.clone();
     Ok(Json(v))
+}
+
+/// Les groupes du Core (pour choisir ceux qui changent les générateurs) ; vide avec un Core qui
+/// ne les donne pas encore.
+async fn groups(State(s): State<Arc<App>>, _me: User) -> Json<Value> {
+    let v = blocking(move || s.core.send_get("/api/people/shared").ok())
+        .await
+        .ok()
+        .flatten();
+    Json(json!({ "groups": v.map(|v| v["groups"].clone()).unwrap_or_else(|| json!([])) }))
 }
 
 /// Le cockpit demande si quelqu'un voit Probe : tous ceux que le Core laisse passer.
@@ -212,10 +284,11 @@ async fn main() {
     }
     let app = Arc::new(App {
         app_id,
-        data_dir,
+        data_dir: data_dir.clone(),
         core: core::Core::new(&core_url),
         analyzer: analyze::Analyzer::default(),
         testgen: testgen::Engine::default(),
+        settings: std::sync::RwLock::new(Settings::load(&data_dir)),
         mxl: OnceLock::new(),
         failed: Mutex::new(None),
     });
@@ -231,10 +304,22 @@ async fn main() {
             std::thread::sleep(Duration::from_secs(10));
         });
     }
+    // Les alarmes des sources suivies, au Core.
+    {
+        let a = app.clone();
+        std::thread::spawn(move || {
+            let (mut sent, mut ours) = (std::collections::HashMap::new(), Vec::new());
+            loop {
+                std::thread::sleep(Duration::from_secs(5));
+                analyze::alert_round(&a, &mut sent, &mut ours);
+            }
+        });
+    }
     let router = Router::new()
         .route("/strata/access", get(access))
         .route("/api/me", get(me))
         .route("/api/settings", get(settings).put(save_settings))
+        .route("/api/groups", get(groups))
         .merge(analyze::routes())
         .merge(testgen::routes())
         .fallback(web)

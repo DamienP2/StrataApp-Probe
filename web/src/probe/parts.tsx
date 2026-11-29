@@ -3,12 +3,11 @@
 // toute seule comme dans LiveCut), les informations en surimpression, les scopes calculés sur
 // l'image affichée, la sonie, la phase, le spectre, le calage, l'historique et le journal ; la
 // mosaïque de toutes les sources ; le réseau ; l'historique détaillé.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, Boxes, Cast, Download, Headphones, Maximize, MonitorPlay, Radio, RotateCcw, Volume2, VolumeX, Waves } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AudioLines, Boxes, Cast, Download, Headphones, Maximize, MonitorPlay, Radio, RotateCcw, Waves } from 'lucide-react';
 import { Dropdown, t, type DropOption } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
-import { usePoll } from '../poll';
 import { useLive } from './live';
 import { useScopes, type WaveMode } from './scopes';
 import { useGrade, type Gamut, type Transfer } from './grade';
@@ -179,7 +178,7 @@ export const BITS = { black: 1, frozen: 2, silence: 4, clip: 8, noPicture: 16, l
 /** Le texte d'un événement du journal. */
 export function eventText(e: { code: string; args: Record<string, unknown> }): string {
   const a = e.args ?? {};
-  const v = { user: String(a.user ?? ''), from: String(a.from ?? '—'), to: String(a.to ?? ''), pct: String(a.pct ?? ''), channels: list(a.channels), ms: sgn(a.ms as number), flow: String(a.flow ?? ''), n: String(a.n ?? ''), flows: list(a.flows), source: String(a.source ?? '') };
+  const v = { user: String(a.user ?? ''), from: String(a.from ?? '—'), to: String(a.to ?? ''), pct: String(a.pct ?? ''), channels: list(a.channels), ms: sgn(a.ms as number), flow: String(a.flow ?? ''), n: String(a.n ?? ''), flows: list(a.flows), source: String(a.source ?? ''), lufs: fmt(a.lufs as number) };
   const m: Record<string, string> = {
     started: t('Analysis started'),
     watchOn: t('Continuous watch on · {user}', v),
@@ -201,6 +200,8 @@ export function eventText(e: { code: string; args: Record<string, unknown> }): s
     clipEnd: t('No more clipping'),
     lipsync: t('Lip sync out of tolerance: {ms} ms', v),
     lipsyncEnd: t('Lip sync back in tolerance'),
+    loudness: t('Loudness off target: {lufs} LUFS', v),
+    loudnessEnd: t('Loudness back on target'),
     loss: t('{flow}: {n} packets missing on one network', v),
     unrecovered: t('{flow}: {n} packets lost', v),
     flowDown: t('Flows not receiving: {flows}', v),
@@ -213,7 +214,7 @@ export function eventText(e: { code: string; args: Record<string, unknown> }): s
 
 /** Le drapeau d'une alarme sur l'image. */
 export function flagText(a: Alarm): string {
-  const v = { channels: list(a.args?.channels), ms: sgn(a.args?.ms as number), s: String(a.s), flows: list(a.args?.flows) };
+  const v = { channels: list(a.args?.channels), ms: sgn(a.args?.ms as number), s: String(a.s), flows: list(a.args?.flows), lufs: fmt(a.args?.lufs as number) };
   const m: Record<string, string> = {
     noPicture: t('NO PICTURE'),
     black: t('BLACK'),
@@ -223,6 +224,7 @@ export function flagText(a: Alarm): string {
     silence: t('SILENCE {channels}', v),
     clip: t('CLIPPING'),
     lipsync: t('AV {ms} ms', v),
+    loudness: t('LOUDNESS {lufs} LUFS', v),
     flowDown: t('FLOW DOWN · {flows}', v),
     ptpUnlocked: t('PTP UNLOCKED'),
   };
@@ -270,120 +272,6 @@ export function useSound() {
     }
   }, [s]);
   return [s, set] as const;
-}
-
-// ---------- La sonde ----------
-
-export function Probe() {
-  const list0 = usePoll<{ sources: Source[]; mxl: boolean; watched: string[] }>('/api/analyze/sources', 10000);
-  const sources = list0?.sources ?? [];
-  const [key, setKey] = useState('');
-  const src = sources.find((s) => s.key === key) ?? sources[0];
-  const [view, setView] = useState<View>('inst');
-  const [sound, setSound] = useSound();
-  const [loud, setLoud] = useState('');
-  const st = usePoll<State>(src && view !== 'mosaic' ? `/api/analyze/state?source=${enc(src.key)}&loud=${enc(loud)}` : null, 150);
-  const hist = usePoll<History>(src && view !== 'mosaic' ? `/api/analyze/history?source=${enc(src.key)}` : null, 2000);
-  const over = usePoll<Overview>(view === 'mosaic' ? '/api/analyze/overview' : null, 800);
-  const [solo, setSolo] = useState<number[]>([]);
-  const [cursor, setCursor] = useState<number | null>(null);
-  // La surveillance continue : le clic compte aussitôt, le serveur confirme à la relecture.
-  const [watching, setWatching] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (watching !== null && hist?.watched === watching) setWatching(null);
-  }, [hist?.watched, watching]);
-  useEffect(() => {
-    setSolo(st?.solo ?? []);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src?.key, JSON.stringify(st?.solo)]);
-  useEffect(() => {
-    setCursor(null);
-    setWatching(null);
-  }, [src?.key]);
-  if (!list0) return null;
-  if (!list0.mxl) return <p className="core-warn">{t('MXL is not available: the probe needs it.')}</p>;
-  if (!src) return <p className="st-muted">{t('No source on this server')}</p>;
-  const toggleSolo = (c: number) => {
-    const next = solo.includes(c) ? solo.filter((x) => x !== c) : [...solo, c].sort((a, b) => a - b);
-    setSolo(next);
-    void api('POST', `/api/analyze/solo?source=${enc(src.key)}&solo=${next.join(',')}`).catch((e) => console.warn(friendly(e)));
-  };
-  const channels = st?.audio?.levels.length ?? 0;
-  const hearing = sound.muted ? t('MUTED') : solo.filter((c) => c <= channels).length ? `SOLO ${solo.filter((c) => c <= channels).join(',')}` : channels ? `MIX 1-${channels}` : '—';
-  const watch = async (on: boolean) => {
-    setWatching(on);
-    await api('POST', `/api/analyze/watch?source=${enc(src.key)}&on=${on ? 1 : 0}`).catch((e) => console.warn(friendly(e)));
-  };
-  return (
-    <div className="pr">
-      <div className="pr-bar">
-        <div className="pr-src">
-          <Dropdown className="pr-dd" value={src.key} options={sourceOptions(sources, list0?.watched ?? [])} onChange={setKey} title={t('Source')} />
-        </div>
-        <div className="pr-tabs" role="tablist" aria-label={t('Views')}>
-          {(
-            [
-              ['inst', t('Instruments')],
-              ['mosaic', t('Mosaic')],
-              ['net', t('Network')],
-              ['hist', t('History')],
-            ] as [View, string][]
-          ).map(([v, label]) => (
-            <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? 'pr-tb on' : 'pr-tb'} onClick={() => setView(v)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        {view !== 'mosaic' && (
-          <div className="pr-leds">
-            {leds(src, st).map((l) => (
-              <span key={l.label} className="pr-led" title={l.title}>
-                <i className={l.cls} />
-                {l.label}
-              </span>
-            ))}
-          </div>
-        )}
-        <span className="pr-grow" />
-        <span className="pr-hear mono" title={t('What you hear')}>
-          <Headphones size={14} />
-          <span className={sound.muted ? 'r' : hearing.startsWith('SOLO') ? 'a' : ''}>{hearing}</span>
-        </span>
-        <button type="button" className={sound.muted ? 'pr-ib on' : 'pr-ib'} aria-pressed={sound.muted} title={sound.muted ? t('Sound on') : t('Mute')} onClick={() => setSound({ ...sound, muted: !sound.muted })}>
-          {sound.muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-        </button>
-        <label className="pr-vol">
-          <span className="sr-only">{t('Volume')}</span>
-          <input type="range" min={0} max={1} step={0.01} value={sound.volume} onChange={(e) => setSound({ muted: false, volume: Number(e.target.value) })} />
-        </label>
-        {view !== 'mosaic' && (
-          <label className="pr-check">
-            <input type="checkbox" checked={watching ?? !!hist?.watched} onChange={(e) => void watch(e.target.checked)} />
-            {t('Continuous watch')}
-          </label>
-        )}
-      </div>
-      {view === 'inst' && <Instruments src={src} st={st} hist={hist} sound={sound} solo={solo} onSolo={toggleSolo} loud={loud} setLoud={setLoud} cursor={cursor} setCursor={setCursor} />}
-      {view === 'mosaic' && (
-        <Mosaic
-          over={over}
-          current={src.key}
-          sound={sound}
-          onOpen={(k) => {
-            setKey(k);
-            setView('inst');
-          }}
-        />
-      )}
-      {view === 'net' && <Network src={src} st={st} hist={hist} />}
-      {view === 'hist' && (
-        <div className="pr-col">
-          <HistoryPanel hist={hist} big cursor={cursor} setCursor={setCursor} />
-          <Journal src={src} hist={hist} cursor={cursor} setCursor={setCursor} big />
-        </div>
-      )}
-    </div>
-  );
 }
 
 // ---------- Instruments ----------
@@ -1156,90 +1044,6 @@ export function Journal({ src, hist, cursor, setCursor, big }: { src: Source; hi
         })}
       </div>
     </section>
-  );
-}
-
-// ---------- Mosaïque ----------
-
-export function Mosaic({ over, current, sound, onOpen }: { over: Overview | null; current: string; sound: { muted: boolean; volume: number }; onOpen: (k: string) => void }) {
-  const [filter, setFilter] = useState<'all' | 'fault'>('all');
-  const [cols, setCols] = useState(3);
-  const all = over?.sources ?? [];
-  const faulty = all.filter((x) => x.alarms.some((a) => a.level !== 'info'));
-  const shown = filter === 'all' ? all : faulty;
-  return (
-    <div className="pr-col">
-      <div className="pr-mbar">
-        <span className="mono">{t('{n} sources · {f} at fault', { n: all.length, f: faulty.length })}</span>
-        <span className="pr-grow" />
-        <div className="pr-tg" role="group" aria-label={t('Filter')}>
-          <button type="button" className={filter === 'all' ? 'on' : ''} aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
-            {t('ALL')}
-          </button>
-          <button type="button" className={filter === 'fault' ? 'on' : ''} aria-pressed={filter === 'fault'} onClick={() => setFilter('fault')}>
-            {t('AT FAULT')}
-          </button>
-        </div>
-        <div className="pr-tg" role="group" aria-label={t('Grid')}>
-          {[2, 3, 4].map((c) => (
-            <button key={c} type="button" className={cols === c ? 'on' : ''} aria-pressed={cols === c} onClick={() => setCols(c)}>
-              {c === 2 ? '2×2' : c === 3 ? '3×3' : '4×4'}
-            </button>
-          ))}
-        </div>
-      </div>
-      {!over && <p className="pr-none">{t('Loading…')}</p>}
-      <div className="pr-tiles" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-        {shown.map((x, i) => (
-          <Tile key={x.source.key} x={x} live={i < cols * cols || x.source.key === current} listening={x.source.key === current} sound={sound} onOpen={() => onOpen(x.source.key)} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function Tile({ x, live, listening, sound, onOpen }: { x: Overview['sources'][number]; live: boolean; listening: boolean; sound: { muted: boolean; volume: number }; onOpen: () => void }) {
-  const video = useRef<HTMLVideoElement>(null);
-  const hasVideo = !!x.source.video;
-  const quiet = useMemo(() => ({ muted: true, volume: 0 }), []);
-  // La source écoutée garde son son dans la mosaïque ; les autres, l'image seule.
-  const url = listening ? `/api/analyze/live.mp4?source=${enc(x.source.key)}&w=480` : hasVideo && live ? `/api/analyze/live.mp4?source=${enc(x.source.key)}&w=480&audio=0` : null;
-  const lv = useLive(video, url, listening ? sound : quiet);
-  const bad = x.alarms.find((a) => a.level === 'error');
-  const warn = x.alarms.find((a) => a.level === 'warn');
-  return (
-    <button type="button" className={`pr-tile ${bad ? 'r' : warn ? 'a' : ''}`} onClick={onOpen} aria-label={`${x.source.label}${bad || warn ? `, ${t('at fault')}` : ''}`}>
-      <div className={hasVideo ? 'pr-tpic' : 'pr-tpic audio'}>
-        <video ref={video} playsInline muted={!listening} className={hasVideo ? '' : 'pr-hidden'} />
-        {hasVideo && lv.state !== 'playing' && <div className="pr-empty mono">{live ? t('Connecting…') : t('Live picture off (too many tiles)')}</div>}
-        <div className="pr-ov mono tl">{x.source.label}</div>
-        {x.timecode && <div className="pr-ov mono tr">{x.timecode}</div>}
-        {listening && <span className="pr-ov mono tc a">{t('listened')}</span>}
-        {x.levels.length > 0 && (
-          <div className={hasVideo ? 'pr-mini-vu' : 'pr-mini-vu big'} aria-hidden="true">
-            {x.levels.map((db, i) => (
-              <i key={i} style={{ background: LED }}>
-                <b style={{ height: `${(1 - dbPos(db)) * 100}%` }} />
-              </i>
-            ))}
-          </div>
-        )}
-        {(bad || warn) && <span className={`pr-flag mono ${bad ? 'r' : 'a'} solo`}>{flagText((bad ?? warn)!)}</span>}
-      </div>
-      <div className="pr-tfoot mono">
-        <span>{t(KIND[x.source.kind])}</span>
-        <span className="pr-grow" />
-        {x.format && <span>{x.format}</span>}
-        <span>
-          I <b>{fmt(x.integrated)}</b>
-        </span>
-        {x.lipsync != null && (
-          <span>
-            AV <b>{sgn(x.lipsync)}</b>
-          </span>
-        )}
-      </div>
-    </button>
   );
 }
 

@@ -1,7 +1,7 @@
 // La coquille de Probe : barre du haut (Strata Probe, la source, l'heure), rail des vues (sonde,
 // mosaïque, générateur, historique, réglages) et barre des sources suivies.
 import { useEffect, useState } from 'react';
-import { ChevronLeft, Clock, History as HistoryIcon, LayoutGrid, Monitor, Moon, RadioTower, Sun, Wrench } from 'lucide-react';
+import { Clock, History as HistoryIcon, LayoutGrid, Monitor, Moon, RadioTower, Sun, Wrench } from 'lucide-react';
 import { Dropdown, TopBar, UserMenu, setLang, setTheme, t, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
@@ -88,13 +88,6 @@ export function App() {
     <div className="pb-app">
       <TopBar
         module="Probe"
-        start={
-          view === 'probe' && (
-            <button type="button" className="pb-back" onClick={() => setView('mosaic')}>
-              <ChevronLeft size={16} /> {t('Sources')}
-            </button>
-          )
-        }
         end={
           <>
             <span className="pb-ptp" title={t('Server time')}>
@@ -124,8 +117,8 @@ export function App() {
         </aside>
         <main className="pb-main">
           {list && !list.mxl && <p className="core-warn pb-warn">{t('MXL is not available: the probe needs it.')}</p>}
-          {view === 'probe' && (src ? <ProbeView src={src} me={me} /> : <p className="st-muted pb-pad">{t('No source on this server')}</p>)}
-          {view === 'mosaic' && <MosaicView keys={pinned.map((s) => s.key)} current={src?.key ?? ''} onOpen={open} />}
+          {view === 'probe' && (src ? <ProbeView src={src} me={me} dimDb={settings?.dimDb ?? -20} /> : <p className="st-muted pb-pad">{t('No source on this server')}</p>)}
+          {view === 'mosaic' && <MosaicView keys={pinned.map((s) => s.key)} current={src?.key ?? ''} onOpen={open} onSettings={() => setView('settings')} />}
           {view === 'gen' && (
             <div className="pb-page">
               <TestPatternsPage />

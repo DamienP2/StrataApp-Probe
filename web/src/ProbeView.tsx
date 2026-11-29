@@ -34,9 +34,64 @@ const TABS: [Tab, string][] = [
   ['anc', 'Ancillary'],
 ];
 
-export function ProbeView({ src }: { src: Source; me: Me | null }) {
+/** La largeur de l'image (px), réglée à la poignée et gardée ; null : celle par défaut. */
+function useLeftWidth(): [number | null, (w: number | null) => void] {
+  const [w, setW] = useState<number | null>(() => {
+    const v = Number(localStorage.getItem('probe.left'));
+    return v > 0 ? v : null;
+  });
+  const set = (v: number | null) => {
+    setW(v);
+    try {
+      if (v == null) localStorage.removeItem('probe.left');
+      else localStorage.setItem('probe.left', String(Math.round(v)));
+    } catch {
+      /* rien */
+    }
+  };
+  return [w, set];
+}
+
+/** La poignée entre l'image et les infos : glissée, elle règle la largeur ; double-clic : par défaut. */
+function Gutter({ box, onWidth }: { box: React.RefObject<HTMLDivElement | null>; onWidth: (w: number | null) => void }) {
+  const [drag, setDrag] = useState(false);
+  const limit = (x: number) => {
+    const r = box.current?.getBoundingClientRect();
+    if (!r) return x;
+    return Math.max(420, Math.min(r.width - 380, x - r.left));
+  };
+  return (
+    <div
+      className={drag ? 'pb-gutter on' : 'pb-gutter'}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t('Width of the picture')}
+      title={t('Drag to change the width (double-click: default)')}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        (e.target as HTMLElement).setPointerCapture(e.pointerId);
+        setDrag(true);
+      }}
+      onPointerMove={(e) => drag && onWidth(limit(e.clientX))}
+      onPointerUp={() => setDrag(false)}
+      onPointerCancel={() => setDrag(false)}
+      onDoubleClick={() => onWidth(null)}
+      onKeyDown={(e) => {
+        const r = box.current?.querySelector('.pb-left')?.getBoundingClientRect();
+        if (!r || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+        e.preventDefault();
+        onWidth(limit(r.right + (e.key === 'ArrowLeft' ? -40 : 40)));
+      }}
+      tabIndex={0}
+    />
+  );
+}
+
+export function ProbeView({ src, dimDb }: { src: Source; me: Me | null; dimDb: number }) {
   const [sound, setSound] = useSound();
   const [dim, setDim] = useState(false);
+  const split = useRef<HTMLDivElement>(null);
+  const [leftW, setLeftW] = useLeftWidth();
   const [loud, setLoud] = useState('');
   const [tab, setTab] = useState<Tab>(() => (localStorage.getItem('probe.tab') as Tab) || 'audio');
   const st = usePoll<State>(`/api/analyze/state?source=${enc(src.key)}&loud=${enc(loud)}`, 150);
@@ -59,14 +114,14 @@ export function ProbeView({ src }: { src: Source; me: Me | null }) {
     setSolo(next);
     void api('POST', `/api/analyze/solo?source=${enc(src.key)}&solo=${next.join(',')}`).catch((e) => console.warn(friendly(e)));
   };
-  // L'image et le son en temps réel ; DIM : le son baissé de 20 dB.
+  // L'image et le son en temps réel ; DIM : le son baissé de l'atténuation réglée (-20 dB par défaut).
   const video = useRef<HTMLVideoElement>(null);
-  const live = useLive(video, `/api/analyze/live.mp4?source=${enc(src.key)}&w=1280`, { muted: sound.muted, volume: dim ? sound.volume * 0.1 : sound.volume });
+  const live = useLive(video, `/api/analyze/live.mp4?source=${enc(src.key)}&w=1280`, { muted: sound.muted, volume: dim ? sound.volume * 10 ** (dimDb / 20) : sound.volume });
   const played = usePlayedLevels(video, st, live.state === 'playing');
   const levels = played ?? st?.audio?.levels ?? [];
   return (
-    <div className="pb-split pr">
-      <section className="pb-left" aria-label={t('Picture')}>
+    <div className="pb-split pr" ref={split}>
+      <section className="pb-left" aria-label={t('Picture')} style={leftW ? { width: leftW } : undefined}>
         <Picture src={src} st={st} live={live} video={video} levels={levels} solo={solo} onSolo={toggleSolo} />
         <div className="pb-listen">
           <div className="who">
@@ -74,7 +129,7 @@ export function ProbeView({ src }: { src: Source; me: Me | null }) {
             <em>{levels.length > 2 ? `1-${levels.length}` : levels.length === 2 ? '1+2' : levels.length ? '1' : '—'}</em>
             {solo.length > 0 && <Badge tone="warn">SOLO {solo.join(',')}</Badge>}
           </div>
-          <button type="button" className={dim ? 'st-btn on' : 'st-btn'} aria-pressed={dim} title={t('Lower the sound by 20 dB')} onClick={() => setDim(!dim)}>
+          <button type="button" className={dim ? 'st-btn on' : 'st-btn'} aria-pressed={dim} title={t('Lower the sound by {n} dB', { n: -dimDb })} onClick={() => setDim(!dim)}>
             DIM
           </button>
           <button type="button" className={sound.muted ? 'st-btn spk' : 'st-btn spk on'} aria-pressed={!sound.muted} title={sound.muted ? t('Sound on') : t('Mute')} onClick={() => setSound({ ...sound, muted: !sound.muted })}>
@@ -90,6 +145,7 @@ export function ProbeView({ src }: { src: Source; me: Me | null }) {
           </div>
         </div>
       </section>
+      <Gutter box={split} onWidth={setLeftW} />
       <section className="pb-right">
         <div className="pb-tabs" role="tablist">
           {TABS.map(([k, label]) => (

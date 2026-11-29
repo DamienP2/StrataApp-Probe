@@ -71,6 +71,101 @@ pub struct Analyzer {
     pub solos: live::Solos,
 }
 
+/// Le texte d'une alarme pour le Core (et quand elle est finie).
+fn alarm_text(code: &str, label: &str) -> (String, String) {
+    let what = match code {
+        "noPicture" => "pas d'image",
+        "black" => "image noire",
+        "frozen" => "image figée",
+        "gamut" => "image hors gamut",
+        "noSound" => "pas de son",
+        "silence" => "silence",
+        "clip" => "son saturé",
+        "loudness" => "sonie hors cible",
+        "lipsync" => "décalage son / image",
+        "flowDown" => "flux ST 2110 absent",
+        "ptpUnlocked" => "PTP non verrouillé",
+        other => other,
+    };
+    (
+        format!("{label} : {what}"),
+        format!("{label} : fin de « {what} »"),
+    )
+}
+
+/// Les alarmes des sources suivies (sauf celles réglées sans) déclarées au Core, et retirées
+/// quand elles sont finies. Ces sources sont analysées en continu tant qu'elles en ont.
+/// `sent` : les alarmes déclarées ; `ours` : les sources mises en analyse continue ici.
+pub fn alert_round(app: &Arc<App>, sent: &mut HashMap<String, String>, ours: &mut Vec<String>) {
+    let set = app.settings();
+    let mut want: HashMap<String, (String, String)> = HashMap::new();
+    let mut keep: Vec<String> = Vec::new();
+    if set.core_alerts {
+        if let (Some(mxl), Ok(list)) = (app.mxl(), app.core.sources()) {
+            let t = now_ms();
+            for key in set.pinned.iter().filter(|k| !set.quiet.contains(k)) {
+                let Some(src) = list.sources.iter().find(|s| &s.key == key) else {
+                    continue;
+                };
+                let session = app.analyzer.session(src.clone(), mxl.clone(), app.clone());
+                session.pinned.store(true, Ordering::Relaxed);
+                keep.push(key.clone());
+                // La clé d'une alarme au Core : 64 caractères au plus.
+                let short = strata_mxl::flow_id(key).simple().to_string();
+                for a in session.history.lock().unwrap().active(t) {
+                    if a["level"] == "info" {
+                        continue;
+                    }
+                    let code = a["code"].as_str().unwrap_or("");
+                    want.insert(
+                        format!("{}:{code}", &short[..12]),
+                        alarm_text(code, &src.label),
+                    );
+                }
+            }
+        }
+    }
+    // Les sources qui n'en ont plus : plus d'analyse continue pour elles.
+    for k in ours.iter().filter(|k| !keep.contains(k)) {
+        if let Some(s) = app.analyzer.sessions.lock().unwrap().get(k) {
+            s.pinned.store(false, Ordering::Relaxed);
+        }
+    }
+    *ours = keep;
+    for (key, (text, over)) in &want {
+        if sent.contains_key(key) {
+            continue;
+        }
+        match app.core.send(
+            "POST",
+            "/api/health/alerts/app",
+            Some(
+                &json!({"app": app.app_id, "key": key, "text": text, "over": over, "active": true}),
+            ),
+        ) {
+            Ok(_) => {
+                sent.insert(key.clone(), over.clone());
+            }
+            Err(e) => tracing::debug!("alert {key}: {e}"),
+        }
+    }
+    let gone: Vec<String> = sent
+        .keys()
+        .filter(|k| !want.contains_key(*k))
+        .cloned()
+        .collect();
+    for key in gone {
+        let over = sent.remove(&key).unwrap_or_default();
+        let _ = app.core.send(
+            "POST",
+            "/api/health/alerts/app",
+            Some(
+                &json!({"app": app.app_id, "key": key, "text": "", "over": over, "active": false}),
+            ),
+        );
+    }
+}
+
 impl Analyzer {
     fn session(&self, src: Source, mxl: Arc<Mxl>, app: Arc<App>) -> Arc<Session> {
         let mut map = self.sessions.lock().unwrap();
@@ -129,9 +224,6 @@ impl Analyzer {
 /// Une mesure du calage : l'éclair (l'index de son de son image) et le repère du son le plus
 /// proche, jusqu'à ±400 ms.
 const LIP_SPAN: u64 = 19_200;
-
-/// Au-delà, le calage est signalé dans le journal (ms).
-const LIP_TOLERANCE_MS: f64 = 5.0;
 
 /// Les repères du son d'un canal pour le calage : où le son se coupe (mire Calage : un son
 /// continu coupé à l'éclair) et où il reprend après un silence (mire Synchro AV : un bip à
@@ -300,6 +392,10 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
     let mut per_channel: Vec<Option<f64>> = Vec::new();
     let mut lip: VecDeque<f64> = VecDeque::new();
     let mut lip_seen: Option<Instant> = None;
+    // Depuis quand un défaut dure (une alarme quand il a duré le seuil des réglages).
+    let mut black_from: Option<Instant> = None;
+    let mut silent_from: Option<Instant> = None;
+    let mut loud_from: Option<Instant> = None;
     let (mut tc, mut captions, mut afd, mut scte): (
         Option<String>,
         Option<Instant>,
@@ -630,6 +726,14 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             let mut values: Vec<(&'static str, Option<f32>)> = Vec::new();
             // Laisse aux lecteurs le temps de s'ouvrir avant de crier à l'absence.
             let warm = started.elapsed() >= Duration::from_secs(3);
+            let set = app.settings();
+            let lasted = |from: &mut Option<Instant>, on: bool, secs: u32| -> bool {
+                if !on {
+                    *from = None;
+                    return false;
+                }
+                from.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(secs as u64)
+            };
             let format = vr.as_ref().map(|r| crate::media::format_name(&r.video));
             if let Some(f) = &format {
                 if last_format.as_ref().is_some_and(|l| l != f) {
@@ -644,9 +748,11 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             }
             if src.video.is_some() {
                 let none = scopes.is_none();
-                let black = scopes.as_ref().is_some_and(|v| v.black);
-                let frozen =
-                    !black && still_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(2));
+                let black_now = scopes.as_ref().is_some_and(|v| v.black);
+                let black = lasted(&mut black_from, black_now, set.black_s);
+                let frozen = !black_now
+                    && still_since
+                        .is_some_and(|t| t.elapsed() >= Duration::from_secs(set.frozen_s as u64));
                 let gamut = scopes.as_ref().map_or(0.0, |v| v.gamut);
                 if warm {
                     h.watch(
@@ -685,9 +791,10 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                     .filter(|(_, x)| **x)
                     .map(|(i, _)| i + 1)
                     .collect();
+                let silent_long = lasted(&mut silent_from, !silent.is_empty(), set.silence_s);
                 h.watch(
                     t,
-                    !silent.is_empty(),
+                    silent_long,
                     Level::Warn,
                     "silence",
                     "silenceEnd",
@@ -702,6 +809,19 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                     }
                     | if sec.clip { history::CLIP } else { 0 };
                 let l = meter.as_ref().map(|m| m.loudness());
+                // La sonie à court terme hors de la cible des réglages pendant 30 s (hors silence).
+                let (target, tol) = set.loudness_target();
+                let st = l.as_ref().and_then(|l| l.short_term);
+                let off = st.is_some_and(|x| (x - target).abs() > tol) && silent.is_empty();
+                let loud_out = lasted(&mut loud_from, off, 30);
+                h.watch(
+                    t,
+                    loud_out,
+                    Level::Warn,
+                    "loudness",
+                    "loudnessEnd",
+                    json!({ "lufs": st.map(|x| (x * 10.0).round() / 10.0), "target": target }),
+                );
                 values.push((
                     "momentary",
                     l.as_ref().and_then(|l| l.momentary).map(|x| x as f32),
@@ -718,7 +838,11 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 // Deux mesures de suite hors tolérance (une seule : la mire qui se relance).
                 let out = fresh
                     && lip.len() >= 2
-                    && lip.iter().rev().take(2).all(|o| o.abs() > LIP_TOLERANCE_MS);
+                    && lip
+                        .iter()
+                        .rev()
+                        .take(2)
+                        .all(|o| o.abs() > set.lipsync_ms as f64);
                 h.watch(
                     t,
                     out,
