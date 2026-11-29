@@ -1,0 +1,12 @@
+id = "probe"
+name = "Strata Probe"
+version = "0.1.0"
+icon = "activity"
+port = 8130
+access = "/strata/access"
+
+[requires]
+core = ">=0.5.20, <1"
+
+[run]
+command = "bin/strata-probe"

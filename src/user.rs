@@ -1,0 +1,108 @@
+//! Qui fait la requête : le Core l'a vérifié et le dit par ses en-têtes (`X-Strata-*`) ; Probe
+//! n'a ni page de connexion ni comptes. Sans ces en-têtes (Probe lancé à part, en développement
+//! avec `STRATA_PROBE_DEV=1`), un administrateur local.
+use axum::{extract::FromRequestParts, http::request::Parts, http::StatusCode};
+use serde::Serialize;
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct User {
+    pub id: String,
+    /// Le nom d'utilisateur.
+    pub name: String,
+    /// Le nom affiché.
+    pub display: String,
+    /// Administrateur des serveurs.
+    pub admin: bool,
+    pub groups: Vec<String>,
+    pub lang: String,
+    pub theme: String,
+}
+
+/// Un en-tête encodé en pourcentage.
+fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+impl User {
+    pub fn from_headers(h: &axum::http::HeaderMap) -> Option<User> {
+        let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
+        let id = get("x-strata-user-id")?;
+        Some(User {
+            id,
+            name: decode(&get("x-strata-user").unwrap_or_default()),
+            display: decode(&get("x-strata-user-name").unwrap_or_default()),
+            admin: get("x-strata-admin").as_deref() == Some("1"),
+            groups: get("x-strata-groups")
+                .unwrap_or_default()
+                .split(',')
+                .filter(|g| !g.is_empty())
+                .map(str::to_string)
+                .collect(),
+            lang: get("x-strata-lang").unwrap_or_default(),
+            theme: get("x-strata-theme").unwrap_or_default(),
+        })
+    }
+
+    fn dev() -> User {
+        User {
+            id: "dev".into(),
+            name: "dev".into(),
+            display: "Développement".into(),
+            admin: true,
+            ..User::default()
+        }
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for User {
+    type Rejection = (StatusCode, String);
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        if let Some(u) = User::from_headers(&parts.headers) {
+            return Ok(u);
+        }
+        if std::env::var("STRATA_PROBE_DEV").is_ok_and(|v| v == "1") {
+            return Ok(User::dev());
+        }
+        Err((
+            StatusCode::UNAUTHORIZED,
+            "open Probe from the Strata cockpit".into(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headers() {
+        let mut h = axum::http::HeaderMap::new();
+        assert!(User::from_headers(&h).is_none());
+        h.insert("x-strata-user-id", "u1".parse().unwrap());
+        h.insert("x-strata-user-name", "Ann%20L%C3%A9vy".parse().unwrap());
+        h.insert("x-strata-admin", "1".parse().unwrap());
+        h.insert("x-strata-groups", "g1,g2".parse().unwrap());
+        let u = User::from_headers(&h).unwrap();
+        assert_eq!(
+            (u.display.as_str(), u.admin, u.groups.len()),
+            ("Ann Lévy", true, 2)
+        );
+        assert_eq!(decode("100%"), "100%");
+    }
+}
