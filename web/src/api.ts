@@ -1,5 +1,5 @@
 // Le client de l'API de Probe : JSON, erreurs avec leur statut HTTP. Le Core relaie Probe et
-// ajoute l'identité ; une session expirée (401) renvoie à la connexion du cockpit.
+// ajoute l'identité ; une session expirée (401) renvoie à la connexion du Core.
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);

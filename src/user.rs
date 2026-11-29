@@ -81,7 +81,7 @@ impl<S: Send + Sync> FromRequestParts<S> for User {
         }
         Err((
             StatusCode::UNAUTHORIZED,
-            "open Probe from the Strata cockpit".into(),
+            "open Probe from Strata Core".into(),
         ))
     }
 }
