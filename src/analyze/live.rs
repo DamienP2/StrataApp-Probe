@@ -439,6 +439,13 @@ fn encode(
     // sans l'autre, jamais un instant sauté ni compté deux fois.
     let mut next_grain: Option<u64> = None;
     let (mut filled, mut silent, mut resynced) = (0u64, 0u64, 0u64);
+    // La tête de l'écrivain et quand elle a avancé pour la dernière fois (notre horloge) ; la
+    // prochaine image d'attente quand il s'est arrêté. Aucune heure absolue : les index de MXL
+    // et l'heure TAI du système peuvent différer (37 s de secondes intercalaires comptées d'un
+    // côté et pas de l'autre).
+    let mut last_head: Option<u64> = None;
+    let mut advanced = Instant::now();
+    let mut next_held: Option<Instant> = None;
     let mut last_report = Instant::now();
     m.clock.lock().unwrap().clear();
     let stopped = |p: &ffmpeg::Proc| {
@@ -485,44 +492,48 @@ fn encode(
                 continue;
             };
             let lead = |h: u64| h.saturating_sub(per * LAG_FRAMES) / per * per;
-            let second = (gn / gd.max(1)).max(1);
-            let now = tai_index(gn, gd);
+            let frame_dur = Duration::from_secs_f64(per as f64 * gd as f64 / gn.max(1) as f64);
+            if last_head != Some(head) {
+                last_head = Some(head);
+                advanced = Instant::now();
+            }
+            // L'écrivain écrit (sa tête avance), ou il s'est arrêté (source coupée) depuis plus
+            // de 3 images : alors l'image d'avant continue, à la cadence, jamais plus vite.
+            let alive = advanced.elapsed() < frame_dur * (LAG_FRAMES as u32 + 3);
             // Le retard toléré derrière l'écrivain : le son que MXL garde (400 ms). Au-delà, ce
             // qu'on rattraperait ne serait qu'image figée et silence, envoyés en rafale (le flux
             // prendrait de l'avance sur le temps réel) : on repart au direct.
             let behind_max = (gn * 4 / (gd.max(1) * 10)).max(per * (LAG_FRAMES + 2));
-            // L'écrivain écrit (sa tête suit l'heure), ou il s'est arrêté (source coupée) : alors
-            // l'image d'avant continue au pas de l'heure, jamais plus vite.
-            let alive = head + behind_max >= now;
-            let held_at = now.saturating_sub(per * (LAG_FRAMES + 3)) / per * per;
             let g = match next_grain {
-                Some(g) if alive && g + behind_max < head => {
+                Some(g) if g + behind_max < head => {
                     resynced += 1;
                     lead(head)
                 }
-                Some(g) if !alive && g + behind_max < held_at => {
+                // Devant un écrivain qui écrit : ses index sont repartis plus bas (flux recréé).
+                Some(g) if alive && g > head + per * 2 * LAG_FRAMES => {
                     resynced += 1;
-                    held_at
-                }
-                // Loin devant l'heure : le flux a été recréé avec d'autres index.
-                Some(g) if g > now + second => {
-                    resynced += 1;
-                    if alive {
-                        lead(head)
-                    } else {
-                        held_at
-                    }
+                    lead(head)
                 }
                 Some(g) => g,
-                None if alive => lead(head),
-                None => held_at,
+                None => lead(head),
             };
             next_grain = Some(g);
             // Le grain et les suivants écrits (son son est posé juste après lui) ; ou l'écrivain
-            // en retard de 3 images sur l'heure (la source s'est arrêtée) : l'image d'avant
-            // continue, au pas de l'heure, pour que le temps du flux reste celui de la source.
+            // arrêté : l'image d'avant continue, une par période de notre horloge, pour que le
+            // temps du flux reste celui de la source.
             let written = head >= g + per * LAG_FRAMES;
-            let stalled = !written && now >= g + per * (LAG_FRAMES + 3);
+            let stalled = if written || alive {
+                next_held = None;
+                false
+            } else {
+                let due = *next_held.get_or_insert_with(Instant::now);
+                if Instant::now() >= due {
+                    next_held = Some(due + frame_dur);
+                    true
+                } else {
+                    false
+                }
+            };
             if !written && !stalled {
                 std::thread::sleep(Duration::from_millis(1));
                 continue;
@@ -671,18 +682,6 @@ const LAG_FRAMES: u64 = 2;
 /// L'instant d'un grain, en échantillons à 48 kHz (là où le Core a posé son son).
 fn at(g: u64, gn: u64, gd: u64) -> u64 {
     (g as u128 * 48_000 * gd as u128 / gn.max(1) as u128) as u64
-}
-
-/// L'index du grain de maintenant, à l'heure TAI de MXL (comme `mxlGetCurrentIndex`).
-fn tai_index(gn: u64, gd: u64) -> u64 {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: clock_gettime writes the timespec it is given.
-    unsafe { libc::clock_gettime(libc::CLOCK_TAI, &mut ts) };
-    let ns = ts.tv_sec as i128 * 1_000_000_000 + ts.tv_nsec as i128;
-    ((ns * gn as i128 + 500_000_000 * gd as i128) / (1_000_000_000 * gd.max(1) as i128)) as u64
 }
 
 /// Envoie à un fil d'écriture de l'encodeur, en attendant qu'il ait de la place (rien n'est
