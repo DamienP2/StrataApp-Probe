@@ -26,7 +26,7 @@ export interface Me {
   cockpit?: string | null;
 }
 
-type Tab = 'status' | 'network' | 'packets' | 'video' | 'audio' | 'anc';
+type Tab = 'status' | 'network' | 'packets' | 'video' | 'audio' | 'anc' | 'history';
 const TABS: [Tab, string][] = [
   ['status', 'Status'],
   ['network', 'Network'],
@@ -34,6 +34,7 @@ const TABS: [Tab, string][] = [
   ['video', 'Video'],
   ['audio', 'Audio'],
   ['anc', 'Ancillary'],
+  ['history', 'History'],
 ];
 
 /** La largeur de l'image (px), réglée à la poignée et gardée ; null : celle par défaut. */
@@ -142,9 +143,6 @@ export function ProbeView({ src, dimDb }: { src: Source; me: Me | null; dimDb: n
         <div className="pb-lfoot">
           <Kpis src={src} st={st} />
           {st?.stream && <EpgBlock stream={st.stream} />}
-          <div className="pb-evs">
-            <Journal src={src} hist={hist} cursor={cursor} setCursor={setCursor} />
-          </div>
         </div>
       </section>
       <Gutter box={split} onWidth={setLeftW} />
@@ -164,6 +162,12 @@ export function ProbeView({ src, dimDb }: { src: Source; me: Me | null; dimDb: n
           {tab === 'video' && <VideoTab src={src} video={video} on={live.state === 'playing'} st={st} />}
           {tab === 'audio' && <AudioTab src={src} st={st} levels={levels} solo={solo} onSolo={toggleSolo} loud={loud} setLoud={setLoud} />}
           {tab === 'anc' && <AncTab st={st} />}
+          {tab === 'history' && (
+            <>
+              <HistoryPanel hist={hist} big cursor={cursor} setCursor={setCursor} />
+              <Journal src={src} hist={hist} cursor={cursor} setCursor={setCursor} big />
+            </>
+          )}
         </div>
       </section>
     </div>
@@ -254,11 +258,6 @@ function Picture(p: { src: Source; st: State | null; live: ReturnType<typeof use
             </div>
           )}
         </div>
-        {levels.length > 0 && (
-          <div className="pb-vu">
-            <Meters levels={levels} solo={p.solo} onSolo={p.onSolo} silent={(has(st?.alarms, 'silence')?.args?.channels as number[]) ?? []} />
-          </div>
-        )}
       </div>
       {st?.data?.timecode && (
         <div className="pb-tc st-dark">
