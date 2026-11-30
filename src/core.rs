@@ -110,8 +110,11 @@ impl Core {
                 return Ok(v.clone());
             }
         }
-        let v: SourceList = serde_json::from_value(self.get("/api/sources")?)
+        let mut v: SourceList = serde_json::from_value(self.get("/api/sources")?)
             .map_err(|e| format!("Core /api/sources: {e}"))?;
+        // Ce qui part vers une sortie vient d'une source, déjà sondée comme telle : les sorties ne
+        // sont pas proposées.
+        v.sources.retain(|s| s.way != "out");
         let v = Arc::new(v);
         self.cache.lock().unwrap().sources = Some((Instant::now(), v.clone()));
         Ok(v)
