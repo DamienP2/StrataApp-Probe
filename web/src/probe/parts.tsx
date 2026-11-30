@@ -69,6 +69,8 @@ export interface State {
   frozen?: number | null;
   audio?: {
     levels: { peak: number; rms: number }[];
+    /** Chaque canal muet en ce moment (sous -60 dBFS). */
+    silent?: boolean[];
     loudness: { momentary?: number | null; shortTerm?: number | null; integrated?: number | null; lra?: number | null; truePeak?: number | null; channels: number[] };
     phase?: number | null;
     spectrum: number[];
@@ -419,7 +421,7 @@ export function Instruments(p: { src: Source; st: State | null; hist: History | 
                 {(st.data.ccText ?? []).length ? st.data.ccText!.map((l, i) => <span key={i}>{l}</span>) : <span className="dim">CC · CEA-608/708</span>}
               </div>
             )}
-            {(ov.levels || !hasVideo) && levels.length > 0 && <Meters levels={levels} solo={p.solo} onSolo={p.onSolo} big={!hasVideo} silent={(has(st?.alarms, 'silence')?.args?.channels as number[]) ?? []} />}
+            {(ov.levels || !hasVideo) && levels.length > 0 && <Meters levels={levels} solo={p.solo} onSolo={p.onSolo} big={!hasVideo} silent={silentChannels(st)} />}
           </div>
         </section>
         {hasVideo && (
@@ -589,32 +591,47 @@ export function videoSpec(src: Source, st: State | null): string {
 export const epgTime = (unix: number) => new Date(unix * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 /** Le service d'un flux TS et son EPG : le programme en cours (et sa progression), le suivant. */
-export function EpgBlock({ stream }: { stream: NonNullable<State['stream']> }) {
+/** Le guide des programmes d'un flux TS (tables EIT, DVB), présenté comme les autres données. */
+export function EpgCard({ stream }: { stream: NonNullable<State['stream']> }) {
   const now = stream.epg?.now;
   const next = stream.epg?.next;
   const pct = now ? Math.min(100, Math.max(0, ((Date.now() / 1000 - now.start) / Math.max(1, now.duration)) * 100)) : 0;
   return (
-    <div className="pr-spec-b pr-epg">
-      <span className="pr-spec-h">
-        {t('PROGRAMME')}
-        {stream.service ? ` · ${stream.service}` : ''}
-      </span>
-      {now ? (
-        <div className="pr-epg-now" title={now.text}>
-          <span className="mono">{`${epgTime(now.start)}–${epgTime(now.start + now.duration)}`}</span>
-          <b>{now.name}</b>
-          <i style={{ width: `${pct}%` }} />
-        </div>
-      ) : (
-        <div className="pr-epg-now">
-          <span className="st-muted">{t('No EPG in the stream')}</span>
-        </div>
-      )}
-      {next && (
-        <div className="pr-epg-next" title={next.text}>
-          <span className="mono">{epgTime(next.start)}</span> {next.name}
-        </div>
-      )}
+    <div className="st-card">
+      <header>
+        <h2>{t('Programme guide')}</h2>
+        <span className="st-spacer" />
+        <span className="st-muted st-mono">EIT · PID 0x12</span>
+      </header>
+      <div className="st-card-body">
+        <dl className="pb-kv pb-epg">
+          <dt>{t('Service')}</dt>
+          <dd>{stream.service ?? '—'}</dd>
+          <dt>{t('Provider')}</dt>
+          <dd>{stream.provider ?? '—'}</dd>
+          <dt>{t('Now')}</dt>
+          <dd>
+            {now ? (
+              <>
+                <span className="st-mono">{`${epgTime(now.start)}–${epgTime(now.start + now.duration)}`}</span> <b>{now.name}</b>
+                <i className="pb-epg-bar">
+                  <i style={{ width: `${pct}%` }} />
+                </i>
+              </>
+            ) : (
+              <span className="st-muted">{t('No EPG in the stream')}</span>
+            )}
+          </dd>
+          {now?.text && (
+            <>
+              <dt />
+              <dd className="st-muted pb-epg-text">{now.text}</dd>
+            </>
+          )}
+          <dt>{t('Next')}</dt>
+          <dd>{next ? <><span className="st-mono">{epgTime(next.start)}</span> {next.name}</> : '—'}</dd>
+        </dl>
+      </div>
     </div>
   );
 }
@@ -655,6 +672,11 @@ export function SpecBand({ src, st, channels, transfer, setTransfer, gamut, setG
       </div>
     </div>
   );
+}
+
+/** Les canaux muets en ce moment (numérotés à partir de 1). */
+export function silentChannels(st: State | null): number[] {
+  return (st?.audio?.silent ?? []).flatMap((x, i) => (x ? [i + 1] : []));
 }
 
 export function Meters({ levels, solo, onSolo, big, silent }: { levels: { peak: number; rms?: number }[]; solo: number[]; onSolo: (c: number) => void; big?: boolean; silent: number[] }) {

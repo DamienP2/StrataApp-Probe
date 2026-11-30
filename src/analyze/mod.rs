@@ -791,7 +791,11 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                     .filter(|(_, x)| **x)
                     .map(|(i, _)| i + 1)
                     .collect();
-                let silent_long = lasted(&mut silent_from, !silent.is_empty(), set.silence_s);
+                // Le silence du programme : tous les canaux muets. Un canal vide à côté d'autres
+                // qui jouent (les canaux 3-4 inutilisés d'une source à 4 canaux) n'est pas une
+                // alerte ; il se voit sur ses vumètres.
+                let all_silent = !sec.silent.is_empty() && silent.len() == sec.silent.len();
+                let silent_long = lasted(&mut silent_from, all_silent, set.silence_s);
                 h.watch(
                     t,
                     silent_long,
@@ -802,17 +806,13 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 );
                 h.watch(t, sec.clip, Level::Warn, "clip", "clipEnd", json!({}));
                 state |= if none && warm { history::NO_SOUND } else { 0 }
-                    | if !silent.is_empty() {
-                        history::SILENCE
-                    } else {
-                        0
-                    }
+                    | if all_silent { history::SILENCE } else { 0 }
                     | if sec.clip { history::CLIP } else { 0 };
                 let l = meter.as_ref().map(|m| m.loudness());
                 // La sonie à court terme hors de la cible des réglages pendant 30 s (hors silence).
                 let (target, tol) = set.loudness_target();
                 let st = l.as_ref().and_then(|l| l.short_term);
-                let off = st.is_some_and(|x| (x - target).abs() > tol) && silent.is_empty();
+                let off = st.is_some_and(|x| (x - target).abs() > tol) && !all_silent;
                 let loud_out = lasted(&mut loud_from, off, 30);
                 h.watch(
                     t,

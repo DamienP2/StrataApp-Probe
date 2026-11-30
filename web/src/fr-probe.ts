@@ -105,4 +105,7 @@ export const frProbe: Record<string, string> = {
   "Sound only": "Son seul",
   "after {n} s": "après {n} s",
   "Loudness": "Sonie",
+  "Programme guide": "Guide des programmes",
+  "Programme guide (DVB EIT)": "Guide des programmes (EIT DVB)",
+  "Next": "Suivant",
 };

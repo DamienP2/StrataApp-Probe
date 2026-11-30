@@ -20,10 +20,11 @@ export interface ScopeOpts {
   zoom: 1 | 2;
 }
 
-const SW = 384; // largeur échantillonnée
-const SH = 216; // hauteur échantillonnée
-const LV = 256; // niveaux de la forme d'onde
-const VS = 256; // côté du vecteurscope
+const SW = 640; // largeur échantillonnée
+const SH = 360; // hauteur échantillonnée
+// Les cases des traces suivent la taille affichée (un niveau par pixel de l'écran), bornées.
+const MAX_LV = 1200;
+const MAX_VS = 1200;
 
 const COLORS: Record<WaveMode, [number, number, number][]> = {
   Y: [[120, 255, 170]],
@@ -69,7 +70,7 @@ function phosphor(img: ImageData, counts: Uint32Array, cols: number, rows: numbe
     for (let y = 0; y < rows; y++) {
       const n = counts[x * rows + y];
       if (!n) continue;
-      const a = Math.min(1, (0.3 + Math.log1p(n) / norm) * gain);
+      const a = Math.min(1, (0.42 + Math.log1p(n) / norm) * gain);
       const o = ((rows - 1 - y) * img.width + x0 + x) * 4;
       let [r, g, b] = rgb;
       if (tint) {
@@ -111,10 +112,10 @@ function phosphor(img: ImageData, counts: Uint32Array, cols: number, rows: numbe
   }
 }
 
-function drawWave(c: HTMLCanvasElement, counts: Uint32Array[], per: number, mode: WaveMode, gain: number, buf: { img?: ImageData; tmp?: HTMLCanvasElement }) {
+/** La place de la forme d'onde dans son canevas : marges, sections, et les cases de la trace (une
+ * colonne par pixel affiché au plus, un niveau par pixel de 0 à 100 %). */
+function waveGeom(c: HTMLCanvasElement, sections: number) {
   const [W, H, dpr] = fit(c);
-  const ctx = c.getContext('2d');
-  if (!ctx) return;
   const L = 36 * dpr;
   const R = 44 * dpr;
   const T = 10 * dpr;
@@ -123,33 +124,43 @@ function drawWave(c: HTMLCanvasElement, counts: Uint32Array[], per: number, mode
   const ph = H - T - B;
   // −5 % à 110 % à l'écran.
   const yOf = (v: number) => T + ((1.1 - v) / 1.15) * ph;
+  const gap = sections > 1 ? 6 * dpr : 0;
+  const sw = Math.max(1, (pw - gap * (sections - 1)) / sections);
+  const cols = Math.max(32, Math.min(SW, Math.round(sw)));
+  const rows = Math.max(64, Math.min(MAX_LV, Math.round(yOf(0) - yOf(1))));
+  return { W, H, dpr, L, R, T, B, pw, ph, yOf, gap, sw, cols, rows };
+}
+
+function drawWave(c: HTMLCanvasElement, counts: Uint32Array[], cols: number, rows: number, mode: WaveMode, gain: number, buf: { img?: ImageData; tmp?: HTMLCanvasElement }) {
+  const sections = counts.length;
+  const { W, H, dpr, L, T, pw, ph, yOf, gap, sw } = waveGeom(c, sections);
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
   ctx.fillStyle = '#030405';
   ctx.fillRect(0, 0, W, H);
-  // La trace, dans une image des comptes, puis étirée sur la zone 0–100 %.
-  const sections = counts.length;
-  const iw = per * sections;
-  if (!buf.img || buf.img.width !== iw) buf.img = new ImageData(iw, LV);
+  // La trace, dans une image des comptes à la taille affichée (rien d'étiré en hauteur).
+  const iw = cols * sections;
+  if (!buf.img || buf.img.width !== iw || buf.img.height !== rows) buf.img = new ImageData(iw, rows);
   const img = buf.img;
   img.data.fill(0);
   let max = 1;
   for (const cnt of counts) for (let i = 0; i < cnt.length; i++) if (cnt[i] > max) max = cnt[i];
-  counts.forEach((cnt, s) => phosphor(img, cnt, per, LV, s * per, COLORS[mode][s], gain, max));
+  counts.forEach((cnt, s) => phosphor(img, cnt, cols, rows, s * cols, COLORS[mode][s], gain, max));
   if (!buf.tmp) buf.tmp = document.createElement('canvas');
   const tmp = buf.tmp;
-  if (tmp.width !== iw || tmp.height !== LV) {
+  if (tmp.width !== iw || tmp.height !== rows) {
     tmp.width = iw;
-    tmp.height = LV;
+    tmp.height = rows;
   }
   tmp.getContext('2d')?.putImageData(img, 0, 0);
   ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.globalCompositeOperation = 'lighter';
-  const gap = sections > 1 ? 6 * dpr : 0;
-  const sw = (pw - gap * (sections - 1)) / sections;
-  // Un halo (la trace floutée, ajoutée) puis la trace nette : l'aspect d'un tube à phosphore.
+  // Un halo léger (la trace floutée, ajoutée) puis la trace nette : l'aspect d'un tube à phosphore.
   for (const pass of [0, 1]) {
-    ctx.filter = pass === 0 ? `blur(${1.6 * dpr}px)` : 'none';
-    ctx.globalAlpha = pass === 0 ? 0.85 : 1;
-    for (let s = 0; s < sections; s++) ctx.drawImage(tmp, s * per, 0, per, LV, L + s * (sw + gap), yOf(1), sw, yOf(0) - yOf(1));
+    ctx.filter = pass === 0 ? `blur(${1.2 * dpr}px)` : 'none';
+    ctx.globalAlpha = pass === 0 ? 0.6 : 1;
+    for (let s = 0; s < sections; s++) ctx.drawImage(tmp, s * cols, 0, cols, rows, L + s * (sw + gap), yOf(1), sw, yOf(0) - yOf(1));
   }
   ctx.filter = 'none';
   ctx.globalAlpha = 1;
@@ -207,7 +218,13 @@ function drawWave(c: HTMLCanvasElement, counts: Uint32Array[], per: number, mode
   }
 }
 
-function drawVector(c: HTMLCanvasElement, vcount: Uint32Array, tint: Float32Array | undefined, opts: ScopeOpts, buf: { img?: ImageData; tmp?: HTMLCanvasElement }) {
+/** Le côté de la trace du vecteurscope : un pixel affiché par case (bornée). */
+function vecSide(c: HTMLCanvasElement, zoom: number): number {
+  const [W, H] = fit(c);
+  return Math.max(128, Math.min(MAX_VS, Math.round(2 * Math.min(W, H) * 0.44 * zoom)));
+}
+
+function drawVector(c: HTMLCanvasElement, vcount: Uint32Array, VS: number, tint: Float32Array | undefined, opts: ScopeOpts, buf: { img?: ImageData; tmp?: HTMLCanvasElement }) {
   const [W, H, dpr] = fit(c);
   const ctx = c.getContext('2d');
   if (!ctx) return;
@@ -220,14 +237,14 @@ function drawVector(c: HTMLCanvasElement, vcount: Uint32Array, tint: Float32Arra
   // Pb, Pr (−0,5…0,5) à l'écran ; la loupe agrandit autour du centre.
   const at = (pb: number, pr: number): [number, number] => [cx + pb * 2 * R * opts.zoom, cy - pr * 2 * R * opts.zoom];
   // La trace.
-  if (!buf.img) buf.img = new ImageData(VS, VS);
+  if (!buf.img || buf.img.width !== VS) buf.img = new ImageData(VS, VS);
   const img = buf.img;
   img.data.fill(0);
   let max = 1;
   for (let i = 0; i < vcount.length; i++) if (vcount[i] > max) max = vcount[i];
   phosphor(img, vcount, VS, VS, 0, [120, 255, 170], opts.gain, max, tint, true);
-  if (!buf.tmp) {
-    buf.tmp = document.createElement('canvas');
+  if (!buf.tmp) buf.tmp = document.createElement('canvas');
+  if (buf.tmp.width !== VS) {
     buf.tmp.width = VS;
     buf.tmp.height = VS;
   }
@@ -241,8 +258,8 @@ function drawVector(c: HTMLCanvasElement, vcount: Uint32Array, tint: Float32Arra
   const span = 2 * R * opts.zoom;
   // Chaque teinte est un point : un halo large, un plus serré, puis le point net.
   for (const [blur, alpha] of [
-    [4, 0.9],
-    [1.6, 1],
+    [3, 0.55],
+    [1, 0.8],
     [0, 1],
   ]) {
     ctx.filter = blur ? `blur(${blur * dpr}px)` : 'none';
@@ -336,64 +353,99 @@ export function useScopes(video: RefObject<HTMLVideoElement | null>, wave: RefOb
     let handle = 0;
     let last = 0;
     const sections = mode === 'Y' ? 1 : 3;
-    const per = mode === 'Y' ? SW : SW / 3;
-    const counts = Array.from({ length: sections }, () => new Uint32Array(per * LV));
-    const vcount = new Uint32Array(VS * VS);
-    const tint = color ? new Float32Array(VS * VS * 3) : undefined;
+    // Les comptes, à la taille affichée : refaits quand le canevas change de taille.
+    let cols = 0;
+    let rows = 0;
+    let VS = 0;
+    let counts: Uint32Array[] = [];
+    let vcount = new Uint32Array(0);
+    let tint: Float32Array | undefined;
     const wbuf: { img?: ImageData; tmp?: HTMLCanvasElement } = {};
     const vbuf: { img?: ImageData; tmp?: HTMLCanvasElement } = {};
-    const lv = (u: number) => (u <= 0 ? 0 : u >= 1 ? LV - 1 : Math.round(u * (LV - 1)));
+    // Un tramage d'un demi-pas : l'image du navigateur n'a que 256 niveaux par composante, la
+    // trace en a autant que de pixels à l'écran ; sans lui, elle serait faite de lignes.
+    let seed = 1;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296 - 0.5;
+    };
     const frame = () => {
       if (stop) return;
       const now = performance.now();
       const wc = wave.current;
       const vc = vec.current;
-      if (v.readyState >= 2 && v.videoWidth && now - last > 30 && (wc || vc)) {
+      if (v.readyState >= 2 && v.videoWidth && now - last > 40 && (wc || vc)) {
         last = now;
+        if (wc) {
+          const geo = waveGeom(wc, sections);
+          if (geo.cols !== cols || geo.rows !== rows) {
+            cols = geo.cols;
+            rows = geo.rows;
+            counts = Array.from({ length: sections }, () => new Uint32Array(cols * rows));
+          }
+        }
+        if (vc) {
+          const side = vecSide(vc, zoom);
+          if (side !== VS) {
+            VS = side;
+            vcount = new Uint32Array(VS * VS);
+            tint = color ? new Float32Array(VS * VS * 3) : undefined;
+          }
+        }
+        const top = rows - 1;
+        const lv = (u: number) => (u <= 0 ? 0 : u >= 1 ? top : Math.round(u * top));
+        // Une colonne de la trace pour chaque colonne de l'image (la parade : chaque section
+        // montre toute la largeur de l'image).
+        const colOf = cols / SW;
         g.drawImage(v, 0, 0, SW, SH);
         const px = g.getImageData(0, 0, SW, SH).data;
         for (const c of counts) c.fill(0);
         vcount.fill(0);
         tint?.fill(0);
+        const vmax = VS - 1;
         for (let y = 0; y < SH; y++) {
           for (let x = 0; x < SW; x++) {
             const i = (y * SW + x) * 4;
             const r8 = px[i];
             const g8 = px[i + 1];
             const b8 = px[i + 2];
-            const r = r8 / 255;
-            const gg = g8 / 255;
-            const b = b8 / 255;
+            const r = (r8 + rnd()) / 255;
+            const gg = (g8 + rnd()) / 255;
+            const b = (b8 + rnd()) / 255;
             const Y = 0.2126 * r + 0.7152 * gg + 0.0722 * b;
             const pb = (b - Y) / 1.8556;
             const pr = (r - Y) / 1.5748;
-            const col = mode === 'Y' ? x : Math.floor(x / 3);
-            if (mode === 'Y') counts[0][col * LV + lv(Y)]++;
-            else if (mode === 'RGB') {
-              counts[0][col * LV + lv(r)]++;
-              counts[1][col * LV + lv(gg)]++;
-              counts[2][col * LV + lv(b)]++;
-            } else {
-              counts[0][col * LV + lv(Y)]++;
-              counts[1][col * LV + lv(pb + 0.5)]++;
-              counts[2][col * LV + lv(pr + 0.5)]++;
+            if (wc && rows) {
+              const col = Math.floor(x * colOf) * rows;
+              if (mode === 'Y') counts[0][col + lv(Y)]++;
+              else if (mode === 'RGB') {
+                counts[0][col + lv(r)]++;
+                counts[1][col + lv(gg)]++;
+                counts[2][col + lv(b)]++;
+              } else {
+                counts[0][col + lv(Y)]++;
+                counts[1][col + lv(pb + 0.5)]++;
+                counts[2][col + lv(pr + 0.5)]++;
+              }
             }
-            const vx = Math.round((pb + 0.5) * (VS - 1));
-            const vy = Math.round((pr + 0.5) * (VS - 1));
-            if (vx >= 0 && vx < VS && vy >= 0 && vy < VS) {
-              // Rangé colonne par colonne, de bas en haut (comme la forme d'onde).
-              const k = vx * VS + vy;
-              vcount[k]++;
-              if (tint) {
-                tint[k * 3] += r8;
-                tint[k * 3 + 1] += g8;
-                tint[k * 3 + 2] += b8;
+            if (vc && VS) {
+              const vx = Math.round((pb + 0.5) * vmax);
+              const vy = Math.round((pr + 0.5) * vmax);
+              if (vx >= 0 && vx <= vmax && vy >= 0 && vy <= vmax) {
+                // Rangé colonne par colonne, de bas en haut (comme la forme d'onde).
+                const k = vx * VS + vy;
+                vcount[k]++;
+                if (tint) {
+                  tint[k * 3] += r8;
+                  tint[k * 3 + 1] += g8;
+                  tint[k * 3 + 2] += b8;
+                }
               }
             }
           }
         }
-        if (wc) drawWave(wc, counts, per, mode, gain, wbuf);
-        if (vc) drawVector(vc, vcount, tint, o, vbuf);
+        if (wc && rows) drawWave(wc, counts, cols, rows, mode, gain, wbuf);
+        if (vc && VS) drawVector(vc, vcount, VS, tint, o, vbuf);
         const oc = overlay?.current;
         if (oc && wc) {
           const [ow, oh] = fit(oc);

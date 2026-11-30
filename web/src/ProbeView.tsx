@@ -11,9 +11,9 @@ import { useLive } from './probe/live';
 import { useScopes, type WaveMode } from './probe/scopes';
 import { useGrade, type Gamut, type Transfer } from './probe/grade';
 import {
-  EpgBlock, HistoryPanel, Journal, LipSync, Loudness, Meters, Network, Phase, Reception, SpecBand, Spectrum,
-  TRANSFER_NAME, enc, flagText, fmt, has, sgn, usePlayedLevels, useSound,
-  type History, type Source, type State,
+  EpgCard, HistoryPanel, Journal, LipSync, Loudness, Meters, Network, Phase, Reception, SpecBand, Spectrum,
+  TRANSFER_NAME, enc, flagText, fmt, sgn, usePlayedLevels, useSound,
+  silentChannels, type History, type Source, type State,
 } from './probe/parts';
 
 export interface Me {
@@ -142,7 +142,6 @@ export function ProbeView({ src, dimDb }: { src: Source; me: Me | null; dimDb: n
         </div>
         <div className="pb-lfoot">
           <Kpis src={src} st={st} />
-          {st?.stream && <EpgBlock stream={st.stream} />}
         </div>
       </section>
       <Gutter box={split} onWidth={setLeftW} />
@@ -413,7 +412,7 @@ function AudioTab(p: { src: Source; st: State | null; levels: { peak: number; rm
         <div className="pb-group on">
           <header>{src.label}</header>
           <div className="pb-group-vu">
-            <Meters levels={p.levels} solo={p.solo} onSolo={p.onSolo} silent={(has(st?.alarms, 'silence')?.args?.channels as number[]) ?? []} />
+            <Meters levels={p.levels} solo={p.solo} onSolo={p.onSolo} silent={silentChannels(st)} />
           </div>
         </div>
         <Loudness st={st} loud={p.loud} setLoud={p.setLoud} source={src.key} />
@@ -450,19 +449,20 @@ function AudioTab(p: { src: Source; st: State | null; levels: { peak: number; rm
 
 function AncTab({ st }: { st: State | null }) {
   const d = st?.data;
-  if (st?.stream?.epg) return <EpgBlock stream={st.stream} />;
   const rows: [string, string, string][] = [
     ['60h / 60h', t('Timecode ATC (ST 12-2)'), d?.timecode ?? '—'],
     ['61h / 01h', t('Captions CEA-608 in CDP (ST 334-1)'), d?.captions ? (d.ccText ?? []).slice(-1)[0] ?? '…' : '—'],
     ['41h / 05h', t('AFD and bars (ST 2016-3)'), d?.afd != null ? String(d.afd) : '—'],
     ['41h / 07h', 'SCTE 104', d?.scte104 ?? '—'],
   ];
+  // Un flux TS : son guide des programmes (EIT) avec les autres données.
+  if (st?.stream) rows.push(['PID 0x12', t('Programme guide (DVB EIT)'), st.stream.epg?.now?.name ?? '—']);
   return (
     <>
       <table className="st-table">
         <thead>
           <tr>
-            <th>DID / SDID</th>
+            <th>DID / SDID · PID</th>
             <th>{t('Type')}</th>
             <th>{t('Last value')}</th>
           </tr>
@@ -506,6 +506,7 @@ function AncTab({ st }: { st: State | null }) {
           </div>
         </div>
       </div>
+      {st?.stream && <EpgCard stream={st.stream} />}
     </>
   );
 }

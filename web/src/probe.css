@@ -316,7 +316,7 @@ body { background: var(--bg); }
 .pb-hours { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-3); margin-left: 82px; }
 .pb-afd { aspect-ratio: 16 / 9; background: #000; border-radius: 6px; position: relative; display: grid; place-items: center; color: #8a90ad; font-size: 11px; }
 .pb-afd i { position: absolute; inset: 8% 4%; border: 1.5px dashed #8fa3ff; border-radius: 3px; }
-.pb-bigtc { font-family: var(--mono); font-size: 34px; text-align: center; letter-spacing: 0.02em; }
+.pb-bigtc { font-family: var(--mono); font-size: clamp(18px, 2.2vw, 34px); text-align: center; letter-spacing: 0.02em; white-space: nowrap; }
 .pb-hbars { display: flex; align-items: flex-end; gap: 4px; height: 90px; }
 .pb-hbars div { flex: 1; display: flex; flex-direction: column-reverse; gap: 1px; height: 100%; }
 .pb-hbars i { display: block; border-radius: 2px; }
@@ -364,3 +364,9 @@ body { background: var(--bg); }
 .pb-vu .pr-meters, .pb-group-vu .pr-meters { position: static; max-width: none; background: transparent; border: 0; backdrop-filter: none; padding: 0; }
 .pb-split.pr { flex-direction: row; border: 0; border-radius: 0; font-family: var(--font); color-scheme: inherit; }
 .pb-rail .pb-out { position: absolute; right: 4px; top: 4px; color: var(--accent-2); }
+
+/* Le guide des programmes (onglet Ancillaire). */
+.pb-epg dd { text-align: left; }
+.pb-epg-text { font-size: 12px; line-height: 1.45; }
+.pb-epg-bar { display: block; height: 3px; margin-top: 6px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.pb-epg-bar > i { display: block; height: 100%; background: var(--accent); }
