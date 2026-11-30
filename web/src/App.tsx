@@ -1,15 +1,15 @@
 // La coquille de Probe : barre du haut (Strata Probe, la source, l'heure), rail des vues (sonde,
 // mosaïque, générateur, réglages) et barre des sources suivies.
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, LayoutGrid, Monitor, Moon, RadioTower, Sun, Wrench } from 'lucide-react';
-import { Dropdown, TopBar, UserMenu, setLang, setTheme, t, useLang, type ThemePref } from '@strata/ui';
+import { ArrowUpRight, LayoutGrid, Monitor, Moon, Plus, RadioTower, Sun, Trash2, Wrench } from 'lucide-react';
+import { TopBar, UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
 import { ProbeView, type Me } from './ProbeView';
 import { ServerClock } from './clock';
 import { MosaicView, type Settings } from './Views';
 import { TestPatternsPage } from './gen-parts';
-import { sourceOptions, type Source } from './probe/parts';
+import { kindIcon, sourceGroups, type Source } from './probe/parts';
 
 export type View = 'probe' | 'mosaic' | 'gen';
 
@@ -55,8 +55,24 @@ export function App() {
     history.replaceState(null, '', `#${view}`);
   }, [view]);
   const sources = list?.sources ?? [];
-  // La barre du bas : les sources suivies (réglages), sinon les huit premières.
-  const pinned = (settings?.pinned?.length ? settings.pinned : sources.slice(0, 8).map((s) => s.key)).map((k) => sources.find((s) => s.key === k)).filter(Boolean) as Source[];
+  // La barre du bas : les sources suivies (réglages), sinon les huit premières. Un changement
+  // (ordre, retrait, ajout) s'affiche aussitôt, avant d'être relu dans les réglages.
+  const [order, setOrder] = useState<string[] | null>(null);
+  useEffect(() => setOrder(null), [JSON.stringify(settings?.pinned)]);
+  const keys = order ?? (settings?.pinned?.length ? settings.pinned : sources.slice(0, 8).map((s) => s.key));
+  const pinned = keys.map((k) => sources.find((s) => s.key === k)).filter(Boolean) as Source[];
+  const savePins = (next: string[]) => {
+    setOrder(next);
+    void api('PUT', '/api/settings', { ...(settings ?? { editors: [] }), pinned: next }).catch(() => setOrder(null));
+  };
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const moveTo = (k: string, target: string) => {
+    if (k === target) return;
+    const next = keys.filter((x) => x !== k);
+    next.splice(next.indexOf(target) + (keys.indexOf(k) < keys.indexOf(target) ? 1 : 0), 0, k);
+    savePins(next);
+  };
   const src = sources.find((s) => s.key === key) ?? pinned[0] ?? sources[0];
   const open = (k: string) => {
     setKey(k);
@@ -67,10 +83,20 @@ export function App() {
     }
     setView('probe');
   };
-  const pin = async (k: string) => {
-    const cur = settings?.pinned?.length ? settings.pinned : pinned.map((s) => s.key);
-    if (!cur.includes(k)) await api('PUT', '/api/settings', { ...(settings ?? { editors: [] }), pinned: [...cur, k] }).catch(() => {});
+  const pin = (k: string) => {
+    if (!keys.includes(k)) savePins([...keys, k]);
     open(k);
+  };
+  const unpin = (k: string) => savePins(keys.filter((x) => x !== k));
+  // Le « + » : les sources du Core pas encore suivies, rangées par type.
+  const addMenu = (): MenuEntry[] => {
+    const entries: MenuEntry[] = [];
+    for (const [group, items] of sourceGroups(sources.filter((s) => !keys.includes(s.key)))) {
+      if (entries.length) entries.push('sep');
+      entries.push({ note: group });
+      for (const s of items) entries.push({ label: s.label, icon: kindIcon(s), onClick: () => pin(s.key) });
+    }
+    return entries.length ? entries : [{ note: t('Every source is already watched') }];
   };
   const toggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark';
@@ -130,19 +156,42 @@ export function App() {
           {(view === 'probe' || view === 'mosaic') && (
             <nav className="pb-srcbar" aria-label={t('Watched sources')}>
               {pinned.map((s) => (
-                <button key={s.key} type="button" className={`s ${view === 'probe' && s.key === src?.key ? 'on' : ''}`} onClick={() => open(s.key)}>
+                <button
+                  key={s.key}
+                  type="button"
+                  draggable
+                  className={`s ${view === 'probe' && s.key === src?.key ? 'on' : ''}${dragged === s.key ? ' drag' : ''}${over === s.key && dragged && dragged !== s.key ? ' over' : ''}`}
+                  onClick={() => open(s.key)}
+                  onContextMenu={(e) => openContextMenu(e, [{ note: s.label }, { label: t('Remove from the watched sources'), icon: <Trash2 size={14} />, danger: true, onClick: () => unpin(s.key) }])}
+                  onDragStart={(e) => {
+                    setDragged(s.key);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', s.key);
+                  }}
+                  onDragOver={(e) => {
+                    if (!dragged) return;
+                    e.preventDefault();
+                    setOver(s.key);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragged) moveTo(dragged, s.key);
+                    setDragged(null);
+                    setOver(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragged(null);
+                    setOver(null);
+                  }}
+                  title={t('Drag to reorder · right click: remove')}
+                >
                   {s.label}
                   <small>{s.kind === '2110' ? '2110' : s.kind.toUpperCase()}</small>
                 </button>
               ))}
-              <Dropdown
-                className="pb-add"
-                value=""
-                options={sourceOptions(sources, list?.watched ?? [])}
-                onChange={(k) => void pin(k)}
-                title={t('Add a source of the Core')}
-                placeholder={t('+ Source')}
-              />
+              <button type="button" className="add" title={t('Add a source of the Core')} aria-label={t('Add a source of the Core')} onClick={(e) => openContextMenu(e, addMenu())}>
+                <Plus size={17} />
+              </button>
             </nav>
           )}
         </main>

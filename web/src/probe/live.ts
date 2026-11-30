@@ -108,6 +108,8 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
         }
       };
       sb.addEventListener('updateend', () => {
+        // La source a changé entre-temps : ce tampon n'est plus celui de la page.
+        if (ms.readyState !== 'open') return;
         const b = sb.buffered;
         if (b.length) {
           const s0 = b.start(0);

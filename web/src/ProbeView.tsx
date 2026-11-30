@@ -155,7 +155,7 @@ export function ProbeView({ src, dimDb }: { src: Source; me: Me | null; dimDb: n
           ))}
         </div>
         <div className="pb-pane">
-          {tab === 'status' && <StatusTab src={src} st={st} hist={hist} cursor={cursor} setCursor={setCursor} />}
+          {tab === 'status' && <StatusTab src={src} st={st} />}
           {tab === 'network' && <Network src={src} st={st} hist={hist} />}
           {tab === 'packets' && (st?.ip ? <Reception src={src} st={st} hist={hist} /> : <Nothing text={t('Packet measures are for ST 2110 flows.')} />)}
           {tab === 'video' && <VideoTab src={src} video={video} on={live.state === 'playing'} st={st} />}
@@ -301,7 +301,7 @@ function Kpis({ src, st }: { src: Source; st: State | null }) {
 
 // ---------- Les onglets ----------
 
-function StatusTab({ src, st, hist, cursor, setCursor }: { src: Source; st: State | null; hist: History | null; cursor: number | null; setCursor: (v: number | null) => void }) {
+function StatusTab({ src, st }: { src: Source; st: State | null }) {
   const lo = st?.audio?.loudness;
   const ptp = st?.ip?.ptp;
   const card = (title: string, rows: [string, string][], badge?: React.ReactNode) => (
@@ -332,7 +332,6 @@ function StatusTab({ src, st, hist, cursor, setCursor }: { src: Source; st: Stat
         {st?.ip && card(t('Clock'), [[t('PTP'), ptp?.locked ? t('locked · domain {d}', { d: ptp.domain }) : t('not locked')], [t('Grandmaster'), ptp?.grandmaster ?? '—'], [t('Offset'), ptp?.offsetNs != null ? `${fmt(ptp.offsetNs, 0)} ns` : '—']])}
         {card(t('Data'), [[t('Timecode'), st?.data?.timecode ?? '—'], [t('Captions'), st?.data?.captions ? 'CEA-608' : '—'], [t('AFD'), st?.data?.afd != null ? String(st.data.afd) : '—'], ['SCTE 104', st?.data?.scte104 ?? '—']])}
       </div>
-      <HistoryPanel hist={hist} big cursor={cursor} setCursor={setCursor} />
     </>
   );
 }

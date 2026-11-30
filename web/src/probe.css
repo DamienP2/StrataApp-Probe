@@ -127,9 +127,9 @@ body { background: var(--bg); }
 /* Son */
 .pb-groups { display: flex; gap: 10px; flex: none; align-items: flex-start; }
 .pb-group { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0 0 8px; cursor: pointer; }
-.pb-group.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.pb-group.on { border-color: var(--line); box-shadow: none; }
 .pb-group header { font-size: 12.5px; font-weight: 600; padding: 7px 12px; text-align: center; border-bottom: 1px solid var(--line); color: var(--text); }
-.pb-group.on header { color: var(--accent-2); }
+.pb-group.on header { color: var(--text); }
 .pb-group .pb-meters { background: transparent; padding: 8px 12px 0 8px; }
 .pb-group .pb-bar { width: 14px; background: var(--panel-3); }
 .pb-group .pb-bars { gap: 3px; }
@@ -191,6 +191,8 @@ body { background: var(--bg); }
 .pb-srcbar button.s small { font-size: 10px; color: var(--text-3); font-weight: 600; letter-spacing: 0.04em; }
 .pb-srcbar .add { border: 0; background: none; color: var(--text-3); padding: 0 12px; cursor: pointer; display: grid; place-items: center; }
 .pb-srcbar .add:hover { color: var(--text); background: var(--panel-2); }
+.pb-srcbar button.s.drag { opacity: 0.45; }
+.pb-srcbar button.s.over { box-shadow: inset 2px 0 0 var(--accent); }
 
 /* Choix d'une source (façon LiveCut) */
 .pb-pop { position: fixed; z-index: 60; width: 380px; max-height: 70vh; display: flex; flex-direction: column; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow-float); }
