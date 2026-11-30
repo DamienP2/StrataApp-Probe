@@ -485,19 +485,39 @@ fn encode(
                 continue;
             };
             let lead = |h: u64| h.saturating_sub(per * LAG_FRAMES) / per * per;
-            let second = gn / gd.max(1);
+            let second = (gn / gd.max(1)).max(1);
+            let now = tai_index(gn, gd);
+            // Le retard toléré derrière l'écrivain : le son que MXL garde (400 ms). Au-delà, ce
+            // qu'on rattraperait ne serait qu'image figée et silence, envoyés en rafale (le flux
+            // prendrait de l'avance sur le temps réel) : on repart au direct.
+            let behind_max = (gn * 4 / (gd.max(1) * 10)).max(per * (LAG_FRAMES + 2));
+            // L'écrivain écrit (sa tête suit l'heure), ou il s'est arrêté (source coupée) : alors
+            // l'image d'avant continue au pas de l'heure, jamais plus vite.
+            let alive = head + behind_max >= now;
+            let held_at = now.saturating_sub(per * (LAG_FRAMES + 3)) / per * per;
             let g = match next_grain {
-                // Une vraie rupture (plus d'une seconde d'écart : la source repartie ailleurs, la
-                // machine qui a calé) : on reprend sur l'écrivain. Rien d'autre ne recale.
-                Some(g) if g + second < head || g > head + second => {
+                Some(g) if alive && g + behind_max < head => {
                     resynced += 1;
                     lead(head)
                 }
+                Some(g) if !alive && g + behind_max < held_at => {
+                    resynced += 1;
+                    held_at
+                }
+                // Loin devant l'heure : le flux a été recréé avec d'autres index.
+                Some(g) if g > now + second => {
+                    resynced += 1;
+                    if alive {
+                        lead(head)
+                    } else {
+                        held_at
+                    }
+                }
                 Some(g) => g,
-                None => lead(head),
+                None if alive => lead(head),
+                None => held_at,
             };
             next_grain = Some(g);
-            let now = tai_index(gn, gd);
             // Le grain et les suivants écrits (son son est posé juste après lui) ; ou l'écrivain
             // en retard de 3 images sur l'heure (la source s'est arrêtée) : l'image d'avant
             // continue, au pas de l'heure, pour que le temps du flux reste celui de la source.

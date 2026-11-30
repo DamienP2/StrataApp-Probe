@@ -2,9 +2,9 @@
 // vidéo par MediaSource, comme LiveCut. Le son part tout seul : les navigateurs le refusent tant
 // qu'on n'a rien touché à la page, la vidéo démarre alors muette et le son revient au premier
 // clic ou à la première touche. La lecture ne saute jamais tant que le flux continue : un retard
-// qui s'est installé (le réseau, une machine chargée) se résorbe en lisant à peine plus vite
-// (2 % au plus, hauteur du son gardée : inaudible) ; un trou dans ce qui est reçu est enjambé. Un
-// saut seulement sur une vraie rupture (plus de 6 s de retard).
+// qui s'est installé (le réseau) se résorbe en lisant à peine plus vite (0,5 % au plus, hauteur
+// du son gardée : inaudible) ; un trou dans ce qui est reçu est enjambé. Un saut seulement sur une
+// vraie rupture (plus de 6 s de retard). Le serveur ne prend jamais d'avance sur le temps réel.
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
 export type LiveState = 'connecting' | 'playing' | 'waiting';
@@ -138,7 +138,7 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
             // Le retard le plus bas sur 4 s dit s'il s'est installé : lu un peu plus vite tant
             // qu'il dépasse la cible, à vitesse normale sinon.
             const extra = lowest - TARGET;
-            v.playbackRate = extra > 0.25 ? 1 + Math.min(0.02, 0.004 + extra * 0.01) : 1;
+            v.playbackRate = extra > 0.25 ? 1 + Math.min(0.005, 0.002 + extra * 0.002) : 1;
             lowest = Infinity;
             since = now;
           }
