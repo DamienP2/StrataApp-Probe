@@ -1,10 +1,10 @@
-// Les autres vues de Probe : la mosaïque des sources suivies et l'historique d'une source. Ses
-// réglages (seuils d'alarme, écoute, sources suivies, droits) sont dans Strata Core.
+// L'autre vue de Probe : la mosaïque des sources suivies (l'historique d'une source est un onglet
+// de la sonde). Ses réglages (seuils d'alarme, écoute, sources suivies, droits) sont dans Strata Core.
 import { useMemo, useRef, useState } from 'react';
 import { LayoutGrid, Volume2, Wrench } from 'lucide-react';
-import { Badge, Dot, Dropdown, Empty, Segmented, t } from '@strata/ui';
+import { Badge, Dot, Empty, Segmented, t } from '@strata/ui';
 import { usePoll } from './poll';
-import { HistoryPanel, Journal, LED, dbPos, enc, flagText, fmt, sgn, sourceOptions, typeOf, useSound, type History, type Overview, type Source } from './probe/parts';
+import { LED, dbPos, enc, flagText, fmt, sgn, typeOf, useSound, type Overview } from './probe/parts';
 import { useLive } from './probe/live';
 
 export interface Settings {
@@ -158,19 +158,5 @@ function Tile({ x, live, listening, sound, onOpen }: { x: Overview['sources'][nu
   );
 }
 
-export function HistoryView({ src, sources, onPick }: { src: Source; sources: Source[]; onPick: (k: string) => void }) {
-  const hist = usePoll<History>(`/api/analyze/history?source=${enc(src.key)}`, 2000);
-  const [cursor, setCursor] = useState<number | null>(null);
-  return (
-    <div className="pb-page">
-      <div className="pb-toolbar">
-        <h1>{t('History')}</h1>
-        <Dropdown className="pb-hsrc" value={src.key} options={sourceOptions(sources, [])} onChange={onPick} title={t('Source')} />
-      </div>
-      <HistoryPanel hist={hist} big cursor={cursor} setCursor={setCursor} />
-      <Journal src={src} hist={hist} cursor={cursor} setCursor={setCursor} big />
-    </div>
-  );
-}
 
 /** Les choix d'un réglage, avec sa valeur actuelle si elle n'y est pas. */

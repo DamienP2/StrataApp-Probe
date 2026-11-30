@@ -1,23 +1,22 @@
 // La coquille de Probe : barre du haut (Strata Probe, la source, l'heure), rail des vues (sonde,
-// mosaïque, générateur, historique, réglages) et barre des sources suivies.
+// mosaïque, générateur, réglages) et barre des sources suivies.
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, History as HistoryIcon, LayoutGrid, Monitor, Moon, RadioTower, Sun, Wrench } from 'lucide-react';
+import { ArrowUpRight, LayoutGrid, Monitor, Moon, RadioTower, Sun, Wrench } from 'lucide-react';
 import { Dropdown, TopBar, UserMenu, setLang, setTheme, t, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
 import { ProbeView, type Me } from './ProbeView';
 import { ServerClock } from './clock';
-import { MosaicView, HistoryView, type Settings } from './Views';
+import { MosaicView, type Settings } from './Views';
 import { TestPatternsPage } from './gen-parts';
 import { sourceOptions, type Source } from './probe/parts';
 
-export type View = 'probe' | 'mosaic' | 'gen' | 'history';
+export type View = 'probe' | 'mosaic' | 'gen';
 
 const RAIL: [View, typeof Monitor, string][] = [
   ['probe', Monitor, 'Probe'],
   ['mosaic', LayoutGrid, 'Mosaic'],
   ['gen', RadioTower, 'Test pattern generator'],
-  ['history', HistoryIcon, 'History'],
 ];
 
 function themeNow(): 'light' | 'dark' {
@@ -31,7 +30,7 @@ export function App() {
   const settings = usePoll<Settings>('/api/settings', 10000);
   const [view, setView] = useState<View>(() => {
     const h = location.hash.slice(1);
-    return (['probe', 'mosaic', 'gen', 'history'].includes(h) ? h : 'probe') as View;
+    return (['probe', 'mosaic', 'gen'].includes(h) ? h : 'probe') as View;
   });
   // Les réglages de Probe sont dans le Core (Strata Core › Probe), pour les administrateurs.
   const toCore = me?.user.admin
@@ -128,7 +127,6 @@ export function App() {
               <TestPatternsPage />
             </div>
           )}
-          {view === 'history' && src && <HistoryView src={src} sources={sources} onPick={setKey} />}
           {(view === 'probe' || view === 'mosaic') && (
             <nav className="pb-srcbar" aria-label={t('Watched sources')}>
               {pinned.map((s) => (
