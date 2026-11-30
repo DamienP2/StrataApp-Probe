@@ -22,6 +22,8 @@ export interface Me {
   version: string;
   server: string;
   mxl: boolean;
+  /** Le Core, vu du navigateur : les réglages de Probe y sont. */
+  cockpit?: string | null;
 }
 
 type Tab = 'status' | 'network' | 'packets' | 'video' | 'audio' | 'anc';

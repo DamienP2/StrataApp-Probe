@@ -17,6 +17,10 @@ pub struct User {
     pub groups: Vec<String>,
     pub lang: String,
     pub theme: String,
+    /// Ses droits dans Probe, donnés par le Core (`X-Strata-Rights`) ; None : un Core qui ne les
+    /// dit pas (les groupes réglés dans Probe alors).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rights: Option<Vec<String>>,
 }
 
 /// Un en-tête encodé en pourcentage.
@@ -55,6 +59,13 @@ impl User {
                 .collect(),
             lang: get("x-strata-lang").unwrap_or_default(),
             theme: get("x-strata-theme").unwrap_or_default(),
+            rights: get("x-strata-rights").map(|v| {
+                v.split(',')
+                    .map(str::trim)
+                    .filter(|x| !x.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            }),
         })
     }
 

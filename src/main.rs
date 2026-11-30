@@ -6,6 +6,7 @@ mod analyze;
 mod captions;
 mod core;
 mod media;
+mod strata;
 mod testgen;
 mod user;
 
@@ -90,7 +91,7 @@ impl Settings {
     }
 
     /// Les valeurs dans leurs bornes.
-    fn clamp(&mut self) {
+    pub(crate) fn clamp(&mut self) {
         self.editors.retain(|g| !g.trim().is_empty());
         self.pinned.truncate(32);
         self.quiet.retain(|k| self.pinned.contains(k));
@@ -113,7 +114,7 @@ impl Settings {
         }
     }
 
-    fn save(&self, dir: &Path) -> std::io::Result<()> {
+    pub(crate) fn save(&self, dir: &Path) -> std::io::Result<()> {
         let tmp = Self::file(dir).with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(self).unwrap_or_default())?;
         std::fs::rename(tmp, Self::file(dir))
@@ -165,9 +166,21 @@ impl App {
         self.settings.read().unwrap().clone()
     }
 
+    /// Garde de nouveaux réglages (bornés, enregistrés).
+    pub fn set_settings(&self, mut v: Settings) -> std::io::Result<Settings> {
+        v.clamp();
+        v.save(&self.data_dir)?;
+        *self.settings.write().unwrap() = v.clone();
+        Ok(v)
+    }
+
     /// Changer les générateurs et les réglages : les administrateurs des serveurs et les groupes
     /// réglés.
     pub fn can_edit(&self, u: &User) -> bool {
+        // Le Core dit les droits (Strata Core › Probe › Accès et droits).
+        if let Some(r) = &u.rights {
+            return u.admin || r.iter().any(|x| x == "gen.edit");
+        }
         u.admin || {
             let s = self.settings();
             u.groups.iter().any(|g| s.editors.contains(g))
@@ -213,7 +226,7 @@ async fn web(uri: Uri) -> Response {
 }
 
 /// Qui est connecté, ce qu'il peut faire, le serveur.
-async fn me(State(s): State<Arc<App>>, me: User) -> Json<Value> {
+async fn me(State(s): State<Arc<App>>, headers: axum::http::HeaderMap, me: User) -> Json<Value> {
     let can = s.can_edit(&me);
     // The server's time zone (the Core's) and its clock: the top bar shows its time.
     let s2 = s.clone();
@@ -238,6 +251,8 @@ async fn me(State(s): State<Arc<App>>, me: User) -> Json<Value> {
         "mxl": s.mxl().is_some(),
         "timezone": tz,
         "now": now,
+        // Le Core, vu du navigateur : les réglages de Probe y sont.
+        "cockpit": headers.get("x-strata-cockpit").and_then(|v| v.to_str().ok()),
     }))
 }
 
@@ -336,6 +351,7 @@ async fn main() {
         .route("/strata/access", get(access))
         .route("/api/me", get(me))
         .route("/api/settings", get(settings).put(save_settings))
+        .merge(strata::routes())
         .route("/api/groups", get(groups))
         .merge(analyze::routes())
         .merge(testgen::routes())

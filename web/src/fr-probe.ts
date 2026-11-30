@@ -39,6 +39,8 @@ export const frProbe: Record<string, string> = {
   Rights: 'Droits',
   Secondary: 'Secondaire',
   Settings: 'Réglages',
+  'Settings (in Strata Core)': 'Réglages (dans Strata Core)',
+  'Choose the watched sources and the alarm thresholds (in Strata Core)': 'Choisir les sources suivies et les seuils d’alarme (dans Strata Core)',
   Status: 'État',
   Sync: 'Synchro',
   'The sources of the bar at the bottom of the probe, in this order.': 'Les sources de la barre du bas de la sonde, dans cet ordre.',

@@ -4,9 +4,21 @@ version = "0.1.0"
 icon = "activity"
 port = 8130
 access = "/strata/access"
+settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.20, <1"
+core = ">=0.5.28, <1"
 
 [run]
 command = "bin/strata-probe"
+
+[[rights]]
+id = "probe.view"
+group = "Sonde"
+name = "Utiliser la sonde et la mosaïque"
+default = true
+
+[[rights]]
+id = "gen.edit"
+group = "Générateur"
+name = "Changer les mires"

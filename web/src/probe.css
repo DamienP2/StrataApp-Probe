@@ -362,3 +362,4 @@ body { background: var(--bg); }
 .pb-page .core-inputs { margin-top: 10px; }
 .pb-vu .pr-meters, .pb-group-vu .pr-meters { position: static; max-width: none; background: transparent; border: 0; backdrop-filter: none; padding: 0; }
 .pb-split.pr { flex-direction: row; border: 0; border-radius: 0; font-family: var(--font); color-scheme: inherit; }
+.pb-rail .pb-out { position: absolute; right: 4px; top: 4px; color: var(--accent-2); }

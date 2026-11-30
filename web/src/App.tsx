@@ -1,17 +1,17 @@
 // La coquille de Probe : barre du haut (Strata Probe, la source, l'heure), rail des vues (sonde,
 // mosaïque, générateur, historique, réglages) et barre des sources suivies.
 import { useEffect, useState } from 'react';
-import { History as HistoryIcon, LayoutGrid, Monitor, Moon, RadioTower, Sun, Wrench } from 'lucide-react';
+import { ArrowUpRight, History as HistoryIcon, LayoutGrid, Monitor, Moon, RadioTower, Sun, Wrench } from 'lucide-react';
 import { Dropdown, TopBar, UserMenu, setLang, setTheme, t, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
 import { ProbeView, type Me } from './ProbeView';
 import { ServerClock } from './clock';
-import { MosaicView, HistoryView, SettingsView, type Settings } from './Views';
+import { MosaicView, HistoryView, type Settings } from './Views';
 import { TestPatternsPage } from './gen-parts';
 import { sourceOptions, type Source } from './probe/parts';
 
-export type View = 'probe' | 'mosaic' | 'gen' | 'history' | 'settings';
+export type View = 'probe' | 'mosaic' | 'gen' | 'history';
 
 const RAIL: [View, typeof Monitor, string][] = [
   ['probe', Monitor, 'Probe'],
@@ -29,7 +29,20 @@ export function App() {
   const me = usePoll<Me>('/api/me', 30000);
   const list = usePoll<{ sources: Source[]; mxl: boolean; watched: string[] }>('/api/sources', 5000);
   const settings = usePoll<Settings>('/api/settings', 10000);
-  const [view, setView] = useState<View>(() => (location.hash.slice(1) as View) || 'probe');
+  const [view, setView] = useState<View>(() => {
+    const h = location.hash.slice(1);
+    return (['probe', 'mosaic', 'gen', 'history'].includes(h) ? h : 'probe') as View;
+  });
+  // Les réglages de Probe sont dans le Core (Strata Core › Probe), pour les administrateurs.
+  const toCore = me?.user.admin
+    ? () => {
+        try {
+          location.href = new URL('reglages/applis/probe', new URL(me.cockpit || '/', location.href)).toString();
+        } catch {
+          location.href = '/reglages/applis/probe';
+        }
+      }
+    : undefined;
   const [key, setKey] = useState<string>(() => localStorage.getItem('probe.source') ?? '');
   const [theme, setThemeState] = useState(themeNow());
   useEffect(() => {
@@ -99,21 +112,23 @@ export function App() {
           ))}
           <span className="st-spacer" />
           <span className="pb-rail-sep" />
-          <button type="button" className={view === 'settings' ? 'on' : ''} title={t('Settings')} aria-label={t('Settings')} onClick={() => setView('settings')}>
-            <Wrench size={18} />
-          </button>
+          {toCore && (
+            <button type="button" className="pb-rail-out" title={t('Settings (in Strata Core)')} aria-label={t('Settings (in Strata Core)')} onClick={toCore}>
+              <Wrench size={18} />
+              <ArrowUpRight size={10} className="pb-out" />
+            </button>
+          )}
         </aside>
         <main className="pb-main">
           {list && !list.mxl && <p className="core-warn pb-warn">{t('MXL is not available: the probe needs it.')}</p>}
           {view === 'probe' && (src ? <ProbeView src={src} me={me} dimDb={settings?.dimDb ?? -20} /> : <p className="st-muted pb-pad">{t('No source on this server')}</p>)}
-          {view === 'mosaic' && <MosaicView keys={pinned.map((s) => s.key)} current={src?.key ?? ''} onOpen={open} onSettings={() => setView('settings')} />}
+          {view === 'mosaic' && <MosaicView keys={pinned.map((s) => s.key)} current={src?.key ?? ''} onOpen={open} onSettings={toCore} />}
           {view === 'gen' && (
             <div className="pb-page">
               <TestPatternsPage />
             </div>
           )}
           {view === 'history' && src && <HistoryView src={src} sources={sources} onPick={setKey} />}
-          {view === 'settings' && <SettingsView me={me} sources={sources} settings={settings} />}
           {(view === 'probe' || view === 'mosaic') && (
             <nav className="pb-srcbar" aria-label={t('Watched sources')}>
               {pinned.map((s) => (
