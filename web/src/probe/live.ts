@@ -1,14 +1,17 @@
 // La sonde en temps réel : le MP4 fragmenté du Core (/api/analyze/live.mp4) joué dans une balise
 // vidéo par MediaSource, comme LiveCut. Le son part tout seul : les navigateurs le refusent tant
 // qu'on n'a rien touché à la page, la vidéo démarre alors muette et le son revient au premier
-// clic ou à la première touche. La lecture est toujours à vitesse normale (jamais accélérée : le
-// son ne saute pas) ; elle se recale d'un saut seulement si le retard reste au-dessus de 1,5 s
-// pendant plusieurs secondes (un vrai trou), pas pour un paquet arrivé en retard.
+// clic ou à la première touche. La lecture ne saute jamais tant que le flux continue : un retard
+// qui s'est installé (le réseau, une machine chargée) se résorbe en lisant à peine plus vite
+// (2 % au plus, hauteur du son gardée : inaudible) ; un trou dans ce qui est reçu est enjambé. Un
+// saut seulement sur une vraie rupture (plus de 6 s de retard).
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
 export type LiveState = 'connecting' | 'playing' | 'waiting';
 
 const TARGET = 0.5;
+/** Ce qu'il faut d'avance pour démarrer (ou repartir) : de quoi absorber la gigue. */
+const START = 0.3;
 
 export function useLive(video: RefObject<HTMLVideoElement | null>, url: string | null, sound: { muted: boolean; volume: number }): { state: LiveState; lag: number | null; blocked: boolean } {
   const [state, setState] = useState<LiveState>('connecting');
@@ -86,6 +89,7 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       objectUrl = URL.createObjectURL(ms);
       v.disableRemotePlayback = true;
+      v.preservesPitch = true;
       v.src = objectUrl;
       await new Promise((r) => ms.addEventListener('sourceopen', r, { once: true }));
       if (dead) return;
@@ -112,23 +116,34 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
             sb.remove(s0, v.currentTime - 5);
             return;
           }
+          // Arrêtée dans un trou de ce qui est reçu : à la suite, au début de la plage d'après.
+          const t = v.currentTime;
+          let inside = false;
+          let after = -1;
+          for (let i = 0; i < b.length; i++) {
+            if (t >= b.start(i) && t < b.end(i) - 0.05) inside = true;
+            else if (after < 0 && b.start(i) > t) after = b.start(i);
+          }
+          if (!inside && after >= 0 && after - t < 2) v.currentTime = after + 0.01;
           const l = end - v.currentTime;
           lowest = Math.min(lowest, l);
           const now = performance.now();
-          let jump = v.currentTime < s0 || l > 6;
-          if (now - since > 4000) {
-            jump ||= lowest > 1.5;
-            lowest = Infinity;
-            since = now;
-          }
-          if (jump) {
+          if (l > 6) {
+            // Une vraie rupture : on repart près du direct.
             v.currentTime = Math.max(s0, end - TARGET);
             lowest = Infinity;
             since = now;
+            v.playbackRate = 1;
+          } else if (now - since > 4000) {
+            // Le retard le plus bas sur 4 s dit s'il s'est installé : lu un peu plus vite tant
+            // qu'il dépasse la cible, à vitesse normale sinon.
+            const extra = lowest - TARGET;
+            v.playbackRate = extra > 0.25 ? 1 + Math.min(0.02, 0.004 + extra * 0.01) : 1;
+            lowest = Infinity;
+            since = now;
           }
-          v.playbackRate = 1;
           setLag(Math.round(l * 1000) / 1000);
-          if (v.paused && l > 0.1) start();
+          if (v.paused && l > START) start();
           setState('playing');
         }
         pump();

@@ -190,17 +190,24 @@ pub fn monitor_args(video: Option<&Video>, width: u32, audio: bool) -> Vec<Strin
         if audio {
             a.extend(s(&["-map", "1:a"]));
         }
-        let mut vf = vec!["format=yuv422p".to_string()];
-        if v.interlaced {
+        let w = (width.min(v.width).max(160) / 2) * 2;
+        let mut vf = Vec::new();
+        if v.interlaced && w * 2 <= v.width {
+            // Petite image (mosaïque) : une seule trame suffit, sans désentrelacer toute l'image.
+            vf.push("field=top".to_string());
+        } else if v.interlaced {
             vf.push("setfield=tff".into());
             vf.push("bwdif=mode=send_frame".into());
         }
-        let w = (width.min(v.width).max(160) / 2) * 2;
         vf.push(format!("scale={w}:-2:flags=fast_bilinear"));
+        vf.push("setsar=1".into());
         vf.push("format=yuv420p".into());
         a.extend(["-vf".into(), vf.join(",")]);
         let fps = (v.rate.0 / v.rate.1.max(1)).max(1);
         let kbps = (w as u64 * 4).clamp(800, 6000);
+        // Peu de fils : une sonde en ouvre beaucoup (mosaïque), chacun ne doit pas prendre
+        // toute la machine.
+        a.extend(s(&["-filter_threads", "1", "-threads", "2"]));
         a.extend(s(&[
             "-c:v",
             "libx264",
@@ -393,7 +400,7 @@ fn encode(
     let channel = m.channel.clone();
     let reader_thread = std::thread::spawn(move || channel.feed(stdout));
     // L'image et le son, écrits par deux fils : ffmpeg lit ses deux entrées à son rythme.
-    let (vtx, vrx) = mpsc::sync_channel::<Arc<Vec<u8>>>(2);
+    let (vtx, vrx) = mpsc::sync_channel::<Arc<Vec<u8>>>(4);
     let (atx, arx) = mpsc::sync_channel::<Vec<u8>>(64);
     let vwriter = p.child.stdin.take().map(|mut w| {
         std::thread::spawn(move || {
@@ -413,29 +420,36 @@ fn encode(
             }
         })
     });
-    let period = match &video {
-        Some(v) => Duration::from_secs_f64(v.rate.1.max(1) as f64 / v.rate.0.max(1) as f64),
-        None => Duration::from_millis(20),
-    };
     let rate = video.map_or((50, 1), |v| {
         (v.rate.0.max(1) as u64, v.rate.1.max(1) as u64)
     });
-    let mut pool: Vec<Arc<Vec<u8>>> = (0..3).map(|_| Arc::new(Vec::new())).collect();
+    let mut pool: Vec<Arc<Vec<u8>>> = (0..6).map(|_| Arc::new(Vec::new())).collect();
     let mut last: Option<Arc<Vec<u8>>> = None;
-    let mut audio_at: Option<u64> = None;
-    let mut next_grain: Option<u64> = None;
-    let mut acc = 0u64;
     let mut buf = Vec::new();
-    let mut next = Instant::now();
     let mut checked = Instant::now();
     // Le son envoyé depuis le début de ce flux (en échantillons) : le temps du flux.
     let mut sent = 0u64;
     let mut ticks = 0u32;
-    // L'image de cette période n'a pas pu partir (encodeur en retard) : son son non plus.
-    let mut video_skipped = false;
+    // Son seul : la prochaine période, sur notre horloge, et l'endroit lu.
+    let mut next = Instant::now();
+    let mut acc = 0u64;
+    let mut audio_at: Option<u64> = None;
+    // Image : le prochain grain à envoyer. Le flux avance grain après grain, au pas de
+    // l'écrivain du Core : chaque grain donne une image et le son de son instant, jamais l'un
+    // sans l'autre, jamais un instant sauté ni compté deux fois.
+    let mut next_grain: Option<u64> = None;
+    let (mut filled, mut silent, mut resynced) = (0u64, 0u64, 0u64);
+    let mut last_report = Instant::now();
     m.clock.lock().unwrap().clear();
+    let stopped = |p: &ffmpeg::Proc| {
+        p.log
+            .lock()
+            .unwrap()
+            .last_error()
+            .unwrap_or_else(|| "the encoder stopped".into())
+    };
     let result: Result<(), String>;
-    loop {
+    'run: loop {
         if m.finished() {
             result = Ok(());
             break;
@@ -448,127 +462,167 @@ fn encode(
                 result = Ok(());
                 break;
             }
+            if !p.running() {
+                result = Err(stopped(&p));
+                break;
+            }
+            if last_report.elapsed() >= Duration::from_secs(60) {
+                last_report = Instant::now();
+                if filled + silent + resynced > 0 {
+                    tracing::info!(
+                        "analyzer {}: the last minute, {filled} picture(s) gone before they were read (the one before shown), {silent} without their sound in time (silence), {resynced} jump(s) back onto the source",
+                        m.source.label
+                    );
+                }
+                (filled, silent, resynced) = (0, 0, 0);
+            }
         }
         if let (Some(r), Some(v)) = (readers.video.as_ref(), video.as_ref()) {
-            // Les images une par une, dans l'ordre, à quelques images derrière l'écrivain :
-            // chacune montrée une fois (ni doublée ni sautée quand les deux horloges se
-            // croisent), le son lu à l'instant exact de chacune.
             let (gn, gd) = r.grain_rate();
             let per = if v.interlaced { 2 } else { 1 };
-            if let Some(head) = r.head() {
-                let behind = per * LAG_FRAMES;
-                let lead = |h: u64| (h.saturating_sub(behind)) / per * per;
-                // Le retard toléré : MXL ne garde que 400 ms de son ; au-delà de 300 ms derrière
-                // l'écrivain, le son de l'image ne serait plus là (du silence à l'écoute).
-                let max_lag = (gn * 3 / (gd.max(1) * 10)).max(behind + per);
-                match next_grain {
-                    // Trop loin derrière (l'encodeur a calé) ou devant l'écrivain (la source
-                    // s'est arrêtée puis a repris) : on se recale.
-                    Some(g) if g + max_lag < head || g > head + per * 2 * LAG_FRAMES => {
-                        next_grain = Some(lead(head))
-                    }
-                    None => next_grain = Some(lead(head)),
-                    _ => {}
+            let Some(head) = r.head() else {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            };
+            let lead = |h: u64| h.saturating_sub(per * LAG_FRAMES) / per * per;
+            let second = gn / gd.max(1);
+            let g = match next_grain {
+                // Une vraie rupture (plus d'une seconde d'écart : la source repartie ailleurs, la
+                // machine qui a calé) : on reprend sur l'écrivain. Rien d'autre ne recale.
+                Some(g) if g + second < head || g > head + second => {
+                    resynced += 1;
+                    lead(head)
                 }
+                Some(g) => g,
+                None => lead(head),
+            };
+            next_grain = Some(g);
+            let now = tai_index(gn, gd);
+            // Le grain et les suivants écrits (son son est posé juste après lui) ; ou l'écrivain
+            // en retard de 3 images sur l'heure (la source s'est arrêtée) : l'image d'avant
+            // continue, au pas de l'heure, pour que le temps du flux reste celui de la source.
+            let written = head >= g + per * LAG_FRAMES;
+            let stalled = !written && now >= g + per * (LAG_FRAMES + 3);
+            if !written && !stalled {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
             }
-            if let Some(g) = next_grain {
-                let slot = pool.iter_mut().find(|b| {
+            let (a0, a1) = (at(g, gn, gd), at(g + per, gn, gd));
+            // Le son de ce grain : attendu jusqu'à 4 images de plus (un son qui arrive par
+            // paquets) plutôt que remplacé par du silence.
+            if written
+                && audio
+                && readers.written().is_some_and(|w| w + 1 < a1)
+                && head < g + per * (LAG_FRAMES + 4)
+            {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+            let mut got = false;
+            if written {
+                if let Some(b) = pool.iter_mut().find(|b| {
                     Arc::strong_count(b) == 1 && !last.as_ref().is_some_and(|l| Arc::ptr_eq(b, l))
-                });
-                let mut got = false;
-                if let Some(b) = slot {
+                }) {
                     if r.grain_into(g, Arc::get_mut(b).expect("only owner")) {
                         last = Some(b.clone());
                         got = true;
                     }
                 }
-                if got || r.head().is_some_and(|h| h >= g + 2 * per) {
-                    // Le son de cette image : à l'instant de son premier grain.
-                    audio_at = Some((g as u128 * 48_000 * gd as u128 / gn.max(1) as u128) as u64);
-                    next_grain = Some(g + per);
-                } else {
-                    // Pas encore écrite (on a rattrapé l'écrivain) : on l'attend, l'image d'avant
-                    // reste, sans son pour cette période.
-                    audio_at = None;
+                if !got {
+                    filled += 1;
                 }
             }
             let frame = last.clone().unwrap_or_else(|| Arc::new(black(v)));
-            // L'encodeur ne suit pas (file pleine) : l'image est sautée, et son son aussi plus
-            // bas — sans quoi le son prendrait de l'avance sur l'image à chaque saut.
-            match vtx.try_send(frame) {
-                Ok(()) => video_skipped = false,
-                Err(mpsc::TrySendError::Full(_)) => video_skipped = true,
-                Err(mpsc::TrySendError::Disconnected(_)) => {
-                    result = Err(p
-                        .log
-                        .lock()
-                        .unwrap()
-                        .last_error()
-                        .unwrap_or_else(|| "the encoder stopped".into()));
-                    break;
-                }
-            }
-        }
-        if audio && !video_skipped {
-            // Le son de cette période (48 000 × durée, au fil des fractions).
-            acc += 48_000 * rate.1;
-            let n = (acc / rate.0) as usize;
-            acc %= rate.0;
-            if video.is_none() {
-                // Son seul : 100 ms derrière ce qui est écrit, à la suite.
-                if let Some(w) = readers.written() {
-                    if audio_at.is_none_or(|a| w.abs_diff(a) > 9_600) {
-                        audio_at = Some(w.saturating_sub(4_800));
-                    }
-                }
-            }
-            // Un point de l'horloge du flux, cinq fois par seconde.
-            if let Some(at) = audio_at {
-                ticks += 1;
-                if ticks % 10 == 1 {
-                    let mut c = m.clock.lock().unwrap();
-                    c.push_back((sent as f64 / 48_000.0, at));
-                    while c.len() > 64 {
-                        c.pop_front();
-                    }
-                }
-            }
-            sent += n as u64;
-            let solo = solos
-                .lock()
-                .unwrap()
-                .get(&m.source.key)
-                .cloned()
-                .unwrap_or_default();
-            let pcm = audio_at
-                .and_then(|at| readers.stereo(at, n, &solo, &mut buf))
-                .unwrap_or_else(|| vec![0f32; n * 2]);
-            if video.is_none() {
-                if let Some(a) = audio_at.as_mut() {
-                    *a += n as u64;
-                }
-            }
-            let bytes: Vec<u8> = pcm.iter().flat_map(|x| x.to_le_bytes()).collect();
-            if let Err(mpsc::TrySendError::Disconnected(_)) = atx.try_send(bytes) {
-                result = Err(p
-                    .log
-                    .lock()
-                    .unwrap()
-                    .last_error()
-                    .unwrap_or_else(|| "the encoder stopped".into()));
+            if !send(&vtx, frame, m) {
+                result = if m.finished() {
+                    Ok(())
+                } else {
+                    Err(stopped(&p))
+                };
                 break;
             }
+            if audio {
+                let n = (a1 - a0) as usize;
+                let solo = solos
+                    .lock()
+                    .unwrap()
+                    .get(&m.source.key)
+                    .cloned()
+                    .unwrap_or_default();
+                let pcm = if written {
+                    readers.stereo(a0, n, &solo, &mut buf)
+                } else {
+                    None
+                };
+                if pcm.is_some() {
+                    // Un point de l'horloge du flux, cinq fois par seconde (vumètres).
+                    ticks += 1;
+                    if ticks % 10 == 1 {
+                        let mut c = m.clock.lock().unwrap();
+                        c.push_back((sent as f64 / 48_000.0, a0));
+                        while c.len() > 64 {
+                            c.pop_front();
+                        }
+                    }
+                } else if written {
+                    silent += 1;
+                }
+                let pcm = pcm.unwrap_or_else(|| vec![0f32; n * 2]);
+                sent += n as u64;
+                let bytes: Vec<u8> = pcm.iter().flat_map(|x| x.to_le_bytes()).collect();
+                if !send(&atx, bytes, m) {
+                    result = if m.finished() {
+                        Ok(())
+                    } else {
+                        Err(stopped(&p))
+                    };
+                    break 'run;
+                }
+            }
+            next_grain = Some(g + per);
+            continue;
         }
-        if !p.running() {
-            result = Err(p
-                .log
-                .lock()
-                .unwrap()
-                .last_error()
-                .unwrap_or_else(|| "the encoder stopped".into()));
+        // Son seul : une période de 20 ms à la fois, 100 ms derrière ce qui est écrit.
+        acc += 48_000 * rate.1;
+        let n = (acc / rate.0) as usize;
+        acc %= rate.0;
+        if let Some(w) = readers.written() {
+            if audio_at.is_none_or(|a| w.abs_diff(a) > 9_600) {
+                audio_at = Some(w.saturating_sub(4_800));
+            }
+        }
+        let solo = solos
+            .lock()
+            .unwrap()
+            .get(&m.source.key)
+            .cloned()
+            .unwrap_or_default();
+        let pcm = audio_at.and_then(|at| readers.stereo(at, n, &solo, &mut buf));
+        if let (Some(at), true) = (audio_at, pcm.is_some()) {
+            ticks += 1;
+            if ticks % 10 == 1 {
+                let mut c = m.clock.lock().unwrap();
+                c.push_back((sent as f64 / 48_000.0, at));
+                while c.len() > 64 {
+                    c.pop_front();
+                }
+            }
+        }
+        if let Some(a) = audio_at.as_mut() {
+            *a += n as u64;
+        }
+        sent += n as u64;
+        let pcm = pcm.unwrap_or_else(|| vec![0f32; n * 2]);
+        let bytes: Vec<u8> = pcm.iter().flat_map(|x| x.to_le_bytes()).collect();
+        if !send(&atx, bytes, m) {
+            result = if m.finished() {
+                Ok(())
+            } else {
+                Err(stopped(&p))
+            };
             break;
         }
-        next += period;
+        next += Duration::from_millis(20);
         let now = Instant::now();
         if next > now {
             std::thread::sleep(next - now);
@@ -590,8 +644,45 @@ fn encode(
 }
 
 /// Les images de retard de la sonde sur l'écrivain : de quoi ne jamais lire une image pas
-/// encore écrite (son son est posé juste après elle).
-const LAG_FRAMES: u64 = 3;
+/// encore écrite (son son est posé juste après elle). MXL garde 200 ms d'image : 2 images de
+/// retard laissent de la marge à un encodeur qui prend un peu de retard.
+const LAG_FRAMES: u64 = 2;
+
+/// L'instant d'un grain, en échantillons à 48 kHz (là où le Core a posé son son).
+fn at(g: u64, gn: u64, gd: u64) -> u64 {
+    (g as u128 * 48_000 * gd as u128 / gn.max(1) as u128) as u64
+}
+
+/// L'index du grain de maintenant, à l'heure TAI de MXL (comme `mxlGetCurrentIndex`).
+fn tai_index(gn: u64, gd: u64) -> u64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime writes the timespec it is given.
+    unsafe { libc::clock_gettime(libc::CLOCK_TAI, &mut ts) };
+    let ns = ts.tv_sec as i128 * 1_000_000_000 + ts.tv_nsec as i128;
+    ((ns * gn as i128 + 500_000_000 * gd as i128) / (1_000_000_000 * gd.max(1) as i128)) as u64
+}
+
+/// Envoie à un fil d'écriture de l'encodeur, en attendant qu'il ait de la place (rien n'est
+/// jeté : l'image et son son partent ensemble ou pas du tout). Faux : l'encodeur s'est arrêté ou
+/// plus personne ne regarde.
+fn send<T>(tx: &mpsc::SyncSender<T>, mut item: T, m: &Monitor) -> bool {
+    loop {
+        match tx.try_send(item) {
+            Ok(()) => return true,
+            Err(mpsc::TrySendError::Disconnected(_)) => return false,
+            Err(mpsc::TrySendError::Full(back)) => {
+                if m.finished() {
+                    return false;
+                }
+                item = back;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+}
 
 /// Une image noire v210.
 fn black(v: &Video) -> Vec<u8> {
@@ -622,8 +713,13 @@ mod tests {
             "{a}"
         );
         assert!(
-            a.contains("bwdif=mode=send_frame") && a.contains("scale=960:-2"),
+            a.contains("field=top") && !a.contains("bwdif") && a.contains("scale=960:-2"),
             "{a}"
+        );
+        let big = monitor_args(Some(&v), 1280, true).join(" ");
+        assert!(
+            big.contains("bwdif=mode=send_frame") && big.contains("scale=1280:-2"),
+            "{big}"
         );
         assert!(
             a.contains("-map 0:v -map 1:a") && a.contains("-g 25") && a.contains("-c:a aac"),
