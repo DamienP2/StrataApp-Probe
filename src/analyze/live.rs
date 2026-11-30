@@ -431,6 +431,8 @@ fn encode(
     // Le son envoyé depuis le début de ce flux (en échantillons) : le temps du flux.
     let mut sent = 0u64;
     let mut ticks = 0u32;
+    // L'image de cette période n'a pas pu partir (encodeur en retard) : son son non plus.
+    let mut video_skipped = false;
     m.clock.lock().unwrap().clear();
     let result: Result<(), String>;
     loop {
@@ -456,12 +458,13 @@ fn encode(
             if let Some(head) = r.head() {
                 let behind = per * LAG_FRAMES;
                 let lead = |h: u64| (h.saturating_sub(behind)) / per * per;
+                // Le retard toléré : MXL ne garde que 400 ms de son ; au-delà de 300 ms derrière
+                // l'écrivain, le son de l'image ne serait plus là (du silence à l'écoute).
+                let max_lag = (gn * 3 / (gd.max(1) * 10)).max(behind + per);
                 match next_grain {
                     // Trop loin derrière (l'encodeur a calé) ou devant l'écrivain (la source
                     // s'est arrêtée puis a repris) : on se recale.
-                    Some(g)
-                        if g + per * 4 * LAG_FRAMES < head || g > head + per * 2 * LAG_FRAMES =>
-                    {
+                    Some(g) if g + max_lag < head || g > head + per * 2 * LAG_FRAMES => {
                         next_grain = Some(lead(head))
                     }
                     None => next_grain = Some(lead(head)),
@@ -490,17 +493,23 @@ fn encode(
                 }
             }
             let frame = last.clone().unwrap_or_else(|| Arc::new(black(v)));
-            if let Err(mpsc::TrySendError::Disconnected(_)) = vtx.try_send(frame) {
-                result = Err(p
-                    .log
-                    .lock()
-                    .unwrap()
-                    .last_error()
-                    .unwrap_or_else(|| "the encoder stopped".into()));
-                break;
+            // L'encodeur ne suit pas (file pleine) : l'image est sautée, et son son aussi plus
+            // bas — sans quoi le son prendrait de l'avance sur l'image à chaque saut.
+            match vtx.try_send(frame) {
+                Ok(()) => video_skipped = false,
+                Err(mpsc::TrySendError::Full(_)) => video_skipped = true,
+                Err(mpsc::TrySendError::Disconnected(_)) => {
+                    result = Err(p
+                        .log
+                        .lock()
+                        .unwrap()
+                        .last_error()
+                        .unwrap_or_else(|| "the encoder stopped".into()));
+                    break;
+                }
             }
         }
-        if audio {
+        if audio && !video_skipped {
             // Le son de cette période (48 000 × durée, au fil des fractions).
             acc += 48_000 * rate.1;
             let n = (acc / rate.0) as usize;
