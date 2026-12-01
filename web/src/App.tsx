@@ -9,7 +9,7 @@ import { ProbeView, type Me } from './ProbeView';
 import { ServerClock } from './clock';
 import { MosaicView, type Settings } from './Views';
 import { TestPatternsPage } from './gen-parts';
-import { kindIcon, sourceGroups, type Source } from './probe/parts';
+import { SrcLogo, kindIcon, sourceGroups, type Source } from './probe/parts';
 
 export type View = 'probe' | 'mosaic' | 'gen';
 
@@ -94,7 +94,7 @@ export function App() {
     for (const [group, items] of sourceGroups(sources.filter((s) => !keys.includes(s.key)))) {
       if (entries.length) entries.push('sep');
       entries.push({ note: group });
-      for (const s of items) entries.push({ label: s.label, icon: kindIcon(s), onClick: () => pin(s.key) });
+      for (const s of items) entries.push({ label: s.label, icon: s.logo ? <SrcLogo s={s} size={14} /> : kindIcon(s), onClick: () => pin(s.key) });
     }
     return entries.length ? entries : [{ note: t('Every source is already watched') }];
   };
@@ -106,6 +106,7 @@ export function App() {
   const title =
     view === 'probe' && src ? (
       <>
+        <SrcLogo s={src} size={20} />
         {src.label}
         <span className="st-badge">{src.kind === '2110' ? 'ST 2110' : src.kind.toUpperCase()}</span>
       </>
@@ -200,6 +201,7 @@ export function App() {
                   }}
                   title={t('Drag to reorder · right click: remove')}
                 >
+                  <SrcLogo s={s} size={16} />
                   {s.label}
                   <small>{s.kind === '2110' ? '2110' : s.kind.toUpperCase()}</small>
                 </button>

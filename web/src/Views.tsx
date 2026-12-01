@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import { LayoutGrid, Maximize2, Volume2, Wrench } from 'lucide-react';
 import { Badge, Dot, Empty, Segmented, t } from '@strata/ui';
 import { usePoll } from './poll';
-import { LED, dbPos, enc, flagText, fmt, sgn, typeOf, useSound, type Overview } from './probe/parts';
+import { LED, SrcLogo, dbPos, enc, flagText, fmt, sgn, typeOf, useSound, type Overview } from './probe/parts';
 import { useLive } from './probe/live';
 
 export interface Settings {
@@ -169,6 +169,7 @@ function Tile({ x, live, listening, sound, onSelect, onOpen }: { x: Overview['so
       </div>
       <footer>
         <Dot tone={bad ? 'bad' : warn ? 'warn' : 'ok'} />
+        <SrcLogo s={x.source} size={16} />
         <b>{x.source.label}</b>
         {x.format && <Badge>{x.format}</Badge>}
         <Badge>{typeOf(x.source)}</Badge>

@@ -22,6 +22,13 @@ export interface Source {
   video?: string | null;
   audio: string[];
   data?: string | null;
+  /** Le logo donné dans le Core. */
+  logo?: string;
+}
+
+/** Le logo d'une source (donné dans le Core), s'il y en a un. */
+export function SrcLogo({ s, size = 18 }: { s: Pick<Source, 'logo'>; size?: number }) {
+  return s.logo ? <img className="pb-src-logo" src={s.logo} alt="" style={{ width: size, height: size }} /> : null;
 }
 
 export interface EpgEvent {

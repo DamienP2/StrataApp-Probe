@@ -26,6 +26,9 @@ pub struct Source {
     pub data: Option<String>,
     /// Reçue par le Core seulement quand on la regarde (NDI, AES67).
     pub on_demand: bool,
+    /// Le logo donné à la source dans le Core (`data:image/…;base64,…`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
