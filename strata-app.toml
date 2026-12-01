@@ -11,14 +11,3 @@ core = ">=0.5.28, <1"
 
 [run]
 command = "bin/strata-probe"
-
-[[rights]]
-id = "probe.view"
-group = "Sonde"
-name = "Utiliser la sonde et la mosaïque"
-default = true
-
-[[rights]]
-id = "gen.edit"
-group = "Générateur"
-name = "Changer les mires"

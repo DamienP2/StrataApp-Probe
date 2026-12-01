@@ -175,9 +175,10 @@ impl App {
     /// Changer les générateurs et les réglages : les administrateurs des serveurs et les groupes
     /// réglés.
     pub fn can_edit(&self, u: &User) -> bool {
-        // Le Core dit les droits (Strata Core › Probe › Accès et droits).
-        if let Some(r) = &u.rights {
-            return u.admin || r.iter().any(|x| x == "gen.edit");
+        // Avec le Core (il dit l'accès à l'appli, pas de droits à l'intérieur) : ses
+        // administrateurs.
+        if u.rights.is_some() {
+            return u.admin;
         }
         u.admin || {
             let s = self.settings();
