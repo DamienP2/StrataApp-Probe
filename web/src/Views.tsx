@@ -108,8 +108,9 @@ function Tile({ x, live, listening, sound, onSelect, onOpen }: { x: Overview['so
   const video = useRef<HTMLVideoElement>(null);
   const hasVideo = !!x.source.video;
   const quiet = useMemo(() => ({ muted: true, volume: 0 }), []);
-  // La source écoutée garde son son dans la mosaïque ; les autres, l'image seule.
-  const url = listening ? `/api/analyze/live.mp4?source=${enc(x.source.key)}&w=480` : hasVideo && live ? `/api/analyze/live.mp4?source=${enc(x.source.key)}&w=480&audio=0` : null;
+  // Chaque vignette vivante reçoit son image et son son : choisir une vignette ne fait que
+  // rendre le son à celle-ci et le couper aux autres, sans rouvrir aucun flux.
+  const url = (hasVideo && live) || listening ? `/api/analyze/live.mp4?source=${enc(x.source.key)}&w=480` : null;
   const lv = useLive(video, url, listening ? sound : quiet);
   const bad = x.alarms.find((a) => a.level === 'error');
   const warn = x.alarms.find((a) => a.level === 'warn');
