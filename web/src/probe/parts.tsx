@@ -4,7 +4,7 @@
 // l'image affichée, la sonie, la phase, le spectre, le calage, l'historique et le journal ; la
 // mosaïque de toutes les sources ; le réseau ; l'historique détaillé.
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Boxes, Cast, Download, Headphones, Maximize, MonitorPlay, Radio, RotateCcw, Waves } from 'lucide-react';
+import { AudioLines, Boxes, Cast, Download, Headphones, Maximize, MonitorPlay, Radio, RotateCcw, TvMinimal, Waves } from 'lucide-react';
 import { Dropdown, t, type DropOption } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
@@ -17,7 +17,7 @@ import { useGrade, type Gamut, type Transfer } from './grade';
 export interface Source {
   key: string;
   label: string;
-  kind: 'sdi' | '2110' | 'audio' | 'stream' | 'ndi' | 'mxl';
+  kind: 'sdi' | '2110' | 'audio' | 'stream' | 'ndi' | 'pattern' | 'mxl';
   way: 'in' | 'out' | 'app';
   video?: string | null;
   audio: string[];
@@ -127,10 +127,10 @@ export interface Overview {
 export type View = 'inst' | 'mosaic' | 'net' | 'hist';
 
 export const enc = encodeURIComponent;
-export const KIND: Record<Source['kind'], string> = { sdi: 'SDI', '2110': 'ST 2110', audio: 'ST 2110-30', stream: 'Network stream', ndi: 'NDI', mxl: 'MXL' };
+export const KIND: Record<Source['kind'], string> = { sdi: 'SDI', '2110': 'ST 2110', audio: 'ST 2110-30', stream: 'Network stream', ndi: 'NDI', pattern: 'Test patterns', mxl: 'MXL' };
 /** Le type d'une source, tel qu'on le range dans la liste. */
 export const typeOf = (s: Source) => (s.key.startsWith('aes67/') ? 'AES67' : s.key.startsWith('ndi-in/') || s.kind === 'ndi' ? 'NDI' : t(KIND[s.kind]));
-export const ORDER: string[] = ['sdi', '2110', 'audio', 'aes67', 'ndi', 'stream', 'mxl'];
+export const ORDER: string[] = ['sdi', '2110', 'audio', 'aes67', 'ndi', 'stream', 'pattern', 'mxl'];
 export const WAYS: Source['way'][] = ['in', 'out', 'app'];
 /** Les sources rangées par type (puis reçues, émises, des applications), dans l'ordre du menu. */
 export function sourceGroups(sources: Source[]): [string, Source[]][] {
@@ -151,6 +151,7 @@ export function kindIcon(s: Source) {
   if (s.kind === '2110') return <Waves size={14} />;
   if (s.kind === 'ndi') return <Radio size={14} />;
   if (s.kind === 'stream') return <Cast size={14} />;
+  if (s.kind === 'pattern') return <TvMinimal size={14} />;
   return <Boxes size={14} />;
 }
 
