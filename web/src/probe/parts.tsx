@@ -3,6 +3,7 @@
 // toute seule comme dans LiveCut), les informations en surimpression, les scopes calculés sur
 // l'image affichée, la sonie, la phase, le spectre, le calage, l'historique et le journal ; la
 // mosaïque de toutes les sources ; le réseau ; l'historique détaillé.
+import { getPref, setPref } from '../prefs';
 import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Boxes, Cast, Download, Headphones, Maximize, MonitorPlay, Radio, RotateCcw, TvMinimal, Waves } from 'lucide-react';
 import { Dropdown, t, type DropOption } from '@strata/ui';
@@ -268,7 +269,7 @@ export function leds(src: Source, st: State | null): { label: string; cls: strin
 export function useSound() {
   const read = () => {
     try {
-      return JSON.parse(localStorage.getItem('strata-probe-sound') ?? '') as { muted: boolean; volume: number };
+      return JSON.parse(getPref('sound') ?? '') as { muted: boolean; volume: number };
     } catch {
       return { muted: false, volume: 0.8 };
     }
@@ -276,7 +277,7 @@ export function useSound() {
   const [s, set] = useState(read);
   useEffect(() => {
     try {
-      localStorage.setItem('strata-probe-sound', JSON.stringify(s));
+      setPref('sound', JSON.stringify(s));
     } catch {
       /* rien */
     }

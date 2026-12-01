@@ -1,5 +1,6 @@
 // L'autre vue de Probe : la mosaïque des sources suivies (l'historique d'une source est un onglet
 // de la sonde). Ses réglages (seuils d'alarme, écoute, sources suivies, droits) sont dans Strata Core.
+import { getPref, setPref } from './prefs';
 import { useMemo, useRef, useState } from 'react';
 import { LayoutGrid, Maximize2, Volume2, Wrench } from 'lucide-react';
 import { Badge, Dot, Empty, Segmented, t } from '@strata/ui';
@@ -26,7 +27,7 @@ export interface Settings {
 function useCols(): [string, (v: string) => void] {
   const [c, setC] = useState(() => {
     try {
-      return localStorage.getItem('probe.cols') || '4';
+      return getPref('cols') || '4';
     } catch {
       return '4';
     }
@@ -34,7 +35,7 @@ function useCols(): [string, (v: string) => void] {
   const set = (v: string) => {
     setC(v);
     try {
-      localStorage.setItem('probe.cols', v);
+      setPref('cols', v);
     } catch {
       /* rien */
     }

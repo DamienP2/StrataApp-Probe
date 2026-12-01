@@ -1,6 +1,7 @@
 // La sonde, disposée comme la maquette : à gauche l'image (patte 2022-7, bandeau VIDÉO / SON /
 // ANC, vumètres à droite de l'image, timecode, écoute DIM / muet, chiffres clés, événements) ; à
 // droite les onglets État, Réseau, Flux de paquets, Vidéo, Son, Ancillaire.
+import { getPref, setPref } from './prefs';
 import { useEffect, useRef, useState } from 'react';
 import { Maximize, Volume2, VolumeX } from 'lucide-react';
 import { Badge, t } from '@strata/ui';
@@ -40,14 +41,14 @@ const TABS: [Tab, string][] = [
 /** La largeur de l'image (px), réglée à la poignée et gardée ; null : celle par défaut. */
 function useLeftWidth(): [number | null, (w: number | null) => void] {
   const [w, setW] = useState<number | null>(() => {
-    const v = Number(localStorage.getItem('probe.left'));
+    const v = Number(getPref('left'));
     return v > 0 ? v : null;
   });
   const set = (v: number | null) => {
     setW(v);
     try {
-      if (v == null) localStorage.removeItem('probe.left');
-      else localStorage.setItem('probe.left', String(Math.round(v)));
+      if (v == null) setPref('left', null);
+      else setPref('left', String(Math.round(v)));
     } catch {
       /* rien */
     }
@@ -96,7 +97,7 @@ export function ProbeView({ src, dimDb }: { src: Source; me: Me | null; dimDb: n
   const split = useRef<HTMLDivElement>(null);
   const [leftW, setLeftW] = useLeftWidth();
   const [loud, setLoud] = useState('');
-  const [tab, setTab] = useState<Tab>(() => (localStorage.getItem('probe.tab') as Tab) || 'audio');
+  const [tab, setTab] = useState<Tab>(() => (getPref('tab') as Tab) || 'audio');
   const st = usePoll<State>(`/api/analyze/state?source=${enc(src.key)}&loud=${enc(loud)}`, 150);
   const hist = usePoll<History>(`/api/analyze/history?source=${enc(src.key)}`, 2000);
   const [solo, setSolo] = useState<number[]>([]);
@@ -107,7 +108,7 @@ export function ProbeView({ src, dimDb }: { src: Source; me: Me | null; dimDb: n
   }, [src.key, JSON.stringify(st?.solo)]);
   useEffect(() => {
     try {
-      localStorage.setItem('probe.tab', tab);
+      setPref('tab', tab);
     } catch {
       /* rien */
     }

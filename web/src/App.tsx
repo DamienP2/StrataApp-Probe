@@ -1,5 +1,6 @@
 // La coquille de Probe : barre du haut (Strata Probe, la source, l'heure), rail des vues (sonde,
 // mosaïque, générateur, réglages) et barre des sources suivies.
+import { getPref, setPref, setPrefUser } from './prefs';
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, LayoutGrid, Monitor, Moon, Plus, Sun, Trash2, Wrench } from 'lucide-react';
 import { TopBar, UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
@@ -21,13 +22,20 @@ function themeNow(): 'light' | 'dark' {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 }
 
+/** Probe, une fois l'utilisateur connu (ce qu'il avait laissé est gardé à son nom). */
 export function App() {
-  useLang();
   const me = usePoll<Me>('/api/me', 30000);
+  if (!me) return null;
+  setPrefUser(me.user.name || me.user.id);
+  return <Main me={me} />;
+}
+
+function Main({ me }: { me: Me }) {
+  useLang();
   const list = usePoll<{ sources: Source[]; mxl: boolean; watched: string[] }>('/api/sources', 5000);
   const settings = usePoll<Settings>('/api/settings', 10000);
   const [view, setView] = useState<View>(() => {
-    const h = location.hash.slice(1);
+    const h = location.hash.slice(1) || getPref('view') || '';
     return (['probe', 'mosaic'].includes(h) ? h : 'probe') as View;
   });
   // Les réglages de Probe sont dans le Core (Strata Core › Probe), pour les administrateurs.
@@ -40,7 +48,7 @@ export function App() {
         }
       }
     : undefined;
-  const [key, setKey] = useState<string>(() => localStorage.getItem('probe.source') ?? '');
+  const [key, setKey] = useState<string>(() => getPref('source') ?? '');
   const [theme, setThemeState] = useState(themeNow());
   useEffect(() => {
     if (me) setLang((me.user.lang || 'fr') as 'fr' | 'en');
@@ -51,6 +59,7 @@ export function App() {
   }, [me?.user.lang, me?.user.theme]);
   useEffect(() => {
     history.replaceState(null, '', `#${view}`);
+    setPref('view', view);
   }, [view]);
   const sources = list?.sources ?? [];
   // La barre du bas : les sources suivies (réglages), sinon les huit premières. Un changement
@@ -75,7 +84,7 @@ export function App() {
   const open = (k: string) => {
     setKey(k);
     try {
-      localStorage.setItem('probe.source', k);
+      setPref('source', k);
     } catch {
       /* rien */
     }
@@ -153,7 +162,7 @@ export function App() {
               onSelect={(k) => {
                 setKey(k);
                 try {
-                  localStorage.setItem('probe.source', k);
+                  setPref('source', k);
                 } catch {
                   /* rien */
                 }
