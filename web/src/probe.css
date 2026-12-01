@@ -372,3 +372,7 @@ body { background: var(--bg); }
 .pb-epg-text { font-size: 12px; line-height: 1.45; }
 .pb-epg-bar { display: block; height: 3px; margin-top: 6px; background: var(--line); border-radius: 2px; overflow: hidden; }
 .pb-epg-bar > i { display: block; height: 100%; background: var(--accent); }
+
+.pb-tile .pic .open { position: absolute; right: 6px; top: 6px; width: 26px; height: 26px; border-radius: 6px; border: 0; background: #000a; color: #fff; display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity 0.12s; }
+.pb-tile:hover .pic .open, .pb-tile .pic .open:focus-visible { opacity: 1; }
+.pb-tile .pic .open:hover { background: #000d; }

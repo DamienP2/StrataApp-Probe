@@ -130,8 +130,8 @@ export function sourceGroups(sources: Source[]): [string, Source[]][] {
   const rank = (s: Source) => (s.key.startsWith('aes67/') ? 3 : ORDER.indexOf(s.kind)) * 10 + WAYS.indexOf(s.way);
   const out = new Map<string, Source[]>();
   for (const s of [...sources].sort((a, b) => rank(a) - rank(b))) {
-    const way = s.way === 'app' ? t('From applications') : s.way === 'in' ? t('Received') : t('Sent');
-    const label = `${typeOf(s)} — ${way}`;
+    // Seules les sources reçues et les flux des applis : le type suffit (sans « Reçu »).
+    const label = s.way === 'app' ? t('From applications') : typeOf(s);
     if (!out.has(label)) out.set(label, []);
     out.get(label)!.push(s);
   }

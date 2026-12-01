@@ -51,6 +51,8 @@ export const frProbe: Record<string, string> = {
   Up: 'Monter',
   Down: 'Descendre',
   Remove: 'Retirer',
+  'Click: listen to it · double-click: open it in the probe': 'Clic : l’écouter · double-clic : l’ouvrir dans la sonde',
+  'Open it in the probe': 'Ouvrir dans la sonde',
   'Remove from the watched sources': 'Ne plus surveiller',
   'Every source is already watched': 'Toutes les sources sont déjà surveillées',
   'Drag to reorder · right click: remove': 'Glisser pour ranger · clic droit : retirer',

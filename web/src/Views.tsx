@@ -1,7 +1,7 @@
 // L'autre vue de Probe : la mosaïque des sources suivies (l'historique d'une source est un onglet
 // de la sonde). Ses réglages (seuils d'alarme, écoute, sources suivies, droits) sont dans Strata Core.
 import { useMemo, useRef, useState } from 'react';
-import { LayoutGrid, Volume2, Wrench } from 'lucide-react';
+import { LayoutGrid, Maximize2, Volume2, Wrench } from 'lucide-react';
 import { Badge, Dot, Empty, Segmented, t } from '@strata/ui';
 import { usePoll } from './poll';
 import { LED, dbPos, enc, flagText, fmt, sgn, typeOf, useSound, type Overview } from './probe/parts';
@@ -45,7 +45,7 @@ function useCols(): [string, (v: string) => void] {
 /** Au-delà, les vignettes n'ont plus d'image animée (seulement les mesures). */
 const LIVE_TILES = 16;
 
-export function MosaicView({ keys, current, onOpen, onSettings }: { keys: string[]; current: string; onOpen: (k: string) => void; onSettings?: () => void }) {
+export function MosaicView({ keys, current, onSelect, onOpen, onSettings }: { keys: string[]; current: string; onSelect: (k: string) => void; onOpen: (k: string) => void; onSettings?: () => void }) {
   const over = usePoll<Overview>(keys.length ? `/api/analyze/overview?keys=${enc(keys.join(','))}` : null, 800);
   const [sound] = useSound();
   const [filter, setFilter] = useState<'all' | 'fault'>('all');
@@ -95,7 +95,7 @@ export function MosaicView({ keys, current, onOpen, onSettings }: { keys: string
       ) : (
         <div className="pb-mosaic" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
           {shown.map((x, i) => (
-            <Tile key={x.source.key} x={x} live={i < LIVE_TILES || x.source.key === current} listening={x.source.key === current} sound={sound} onOpen={() => onOpen(x.source.key)} />
+            <Tile key={x.source.key} x={x} live={i < LIVE_TILES || x.source.key === current} listening={x.source.key === current} sound={sound} onSelect={() => onSelect(x.source.key)} onOpen={() => onOpen(x.source.key)} />
           ))}
         </div>
       )}
@@ -103,7 +103,7 @@ export function MosaicView({ keys, current, onOpen, onSettings }: { keys: string
   );
 }
 
-function Tile({ x, live, listening, sound, onOpen }: { x: Overview['sources'][number]; live: boolean; listening: boolean; sound: { muted: boolean; volume: number }; onOpen: () => void }) {
+function Tile({ x, live, listening, sound, onSelect, onOpen }: { x: Overview['sources'][number]; live: boolean; listening: boolean; sound: { muted: boolean; volume: number }; onSelect: () => void; onOpen: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const hasVideo = !!x.source.video;
   const quiet = useMemo(() => ({ muted: true, volume: 0 }), []);
@@ -114,7 +114,24 @@ function Tile({ x, live, listening, sound, onOpen }: { x: Overview['sources'][nu
   const warn = x.alarms.find((a) => a.level === 'warn');
   const alarm = bad ?? warn;
   return (
-    <button type="button" className={`pb-tile ${bad ? 'bad' : warn ? 'warn' : ''} ${listening ? 'on' : ''}`} onClick={onOpen} aria-label={`${x.source.label}${alarm ? `, ${t('at fault')}` : ''}`}>
+    // Un clic : la vignette choisie (c'est elle qu'on entend) ; double-clic ou le bouton : la sonde.
+    <div
+      role="button"
+      tabIndex={0}
+      aria-pressed={listening}
+      className={`pb-tile ${bad ? 'bad' : warn ? 'warn' : ''} ${listening ? 'on' : ''}`}
+      onClick={onSelect}
+      onDoubleClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') onOpen();
+        else if (e.key === ' ') {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      title={t('Click: listen to it · double-click: open it in the probe')}
+      aria-label={`${x.source.label}${alarm ? `, ${t('at fault')}` : ''}`}
+    >
       <div className="img st-dark">
         <div className="pic">
           <video ref={video} playsInline muted={!listening} className={hasVideo ? '' : 'pr-hidden'} />
@@ -127,6 +144,18 @@ function Tile({ x, live, listening, sound, onOpen }: { x: Overview['sources'][nu
               <Volume2 size={12} />
             </span>
           )}
+          <button
+            type="button"
+            className="open"
+            title={t('Open it in the probe')}
+            aria-label={t('Open it in the probe')}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen();
+            }}
+          >
+            <Maximize2 size={13} />
+          </button>
         </div>
         {x.levels.length > 0 && (
           <div className="vu" aria-hidden="true">
@@ -154,7 +183,7 @@ function Tile({ x, live, listening, sound, onOpen }: { x: Overview['sources'][nu
           </span>
         )}
       </div>
-    </button>
+    </div>
   );
 }
 

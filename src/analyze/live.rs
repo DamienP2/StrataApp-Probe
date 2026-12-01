@@ -199,7 +199,10 @@ pub fn monitor_args(video: Option<&Video>, width: u32, audio: bool) -> Vec<Strin
             vf.push("setfield=tff".into());
             vf.push("bwdif=mode=send_frame".into());
         }
-        vf.push(format!("scale={w}:-2:flags=fast_bilinear"));
+        // La hauteur d'après le format de la source (une trame seule n'a que la moitié des
+        // lignes : la garder telle quelle écraserait l'image).
+        let h = ((w as u64 * v.height as u64 / v.width.max(1) as u64) / 2 * 2).max(2);
+        vf.push(format!("scale={w}:{h}:flags=fast_bilinear"));
         vf.push("setsar=1".into());
         vf.push("format=yuv420p".into());
         a.extend(["-vf".into(), vf.join(",")]);
@@ -732,12 +735,12 @@ mod tests {
             "{a}"
         );
         assert!(
-            a.contains("field=top") && !a.contains("bwdif") && a.contains("scale=960:-2"),
+            a.contains("field=top") && !a.contains("bwdif") && a.contains("scale=960:540"),
             "{a}"
         );
         let big = monitor_args(Some(&v), 1280, true).join(" ");
         assert!(
-            big.contains("bwdif=mode=send_frame") && big.contains("scale=1280:-2"),
+            big.contains("bwdif=mode=send_frame") && big.contains("scale=1280:720"),
             "{big}"
         );
         assert!(
@@ -765,7 +768,7 @@ mod tests {
         )
         .join(" ");
         assert!(
-            !p.contains("aac") && !p.contains("bwdif") && p.contains("scale=480:-2"),
+            !p.contains("aac") && !p.contains("bwdif") && p.contains("scale=480:270"),
             "{p}"
         );
     }

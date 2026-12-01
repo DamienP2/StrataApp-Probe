@@ -147,7 +147,22 @@ export function App() {
         <main className="pb-main">
           {list && !list.mxl && <p className="core-warn pb-warn">{t('MXL is not available: the probe needs it.')}</p>}
           {view === 'probe' && (src ? <ProbeView src={src} me={me} dimDb={settings?.dimDb ?? -20} /> : <p className="st-muted pb-pad">{t('No source on this server')}</p>)}
-          {view === 'mosaic' && <MosaicView keys={pinned.map((s) => s.key)} current={src?.key ?? ''} onOpen={open} onSettings={toCore} />}
+          {view === 'mosaic' && (
+            <MosaicView
+              keys={pinned.map((s) => s.key)}
+              current={src?.key ?? ''}
+              onSelect={(k) => {
+                setKey(k);
+                try {
+                  localStorage.setItem('probe.source', k);
+                } catch {
+                  /* rien */
+                }
+              }}
+              onOpen={open}
+              onSettings={toCore}
+            />
+          )}
           {view === 'gen' && (
             <div className="pb-page">
               <TestPatternsPage />
