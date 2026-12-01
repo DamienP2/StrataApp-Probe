@@ -113,6 +113,5 @@ export const frProbe: Record<string, string> = {
   "Programme guide": "Guide des programmes",
   "Programme guide (DVB EIT)": "Guide des programmes (EIT DVB)",
   "Next": "Suivant",
-  "Test patterns": "Mires",
   "Test pattern": "Mire",
 };

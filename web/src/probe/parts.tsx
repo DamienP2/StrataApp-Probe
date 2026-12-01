@@ -589,7 +589,7 @@ export function videoSpec(src: Source, st: State | null): string {
     const m = /Video:\s*([a-z0-9]+)/i.exec(line)?.[1]?.toLowerCase();
     return m === 'h264' ? 'H.264' : m === 'hevc' ? 'HEVC' : m === 'mpeg2video' ? 'MPEG-2' : m ? m.toUpperCase() : '';
   })();
-  const transport = { sdi: 'SDI', '2110': 'IP 2110-20', audio: 'IP', stream: codec ? `STREAM ${codec}` : 'STREAM', ndi: 'NDI', mxl: 'MXL' }[src.kind];
+  const transport = { sdi: 'SDI', '2110': 'IP 2110-20', audio: 'IP', stream: codec ? `STREAM ${codec}` : 'STREAM', ndi: 'NDI', pattern: 'MXL', mxl: 'MXL' }[src.kind];
   return [transport, st?.format].filter(Boolean).join(' ');
 }
 
@@ -648,7 +648,7 @@ export function SpecBand({ src, st, channels, transfer, setTransfer, gamut, setG
   const hasPic = !!st?.video;
   const hasSound = channels > 0;
   const anc = !!(st?.data?.timecode || st?.data?.captions || st?.data?.afd != null || st?.data?.scte104);
-  const audioTransport = src.key.startsWith('aes67/') ? 'AES67' : { sdi: 'SDI', '2110': 'IP 2110-30', audio: 'IP 2110-30', stream: 'STREAM', ndi: 'NDI', mxl: 'MXL' }[src.kind];
+  const audioTransport = src.key.startsWith('aes67/') ? 'AES67' : { sdi: 'SDI', '2110': 'IP 2110-30', audio: 'IP 2110-30', stream: 'STREAM', ndi: 'NDI', pattern: 'MXL', mxl: 'MXL' }[src.kind];
   return (
     <div className="pr-spec" role="group" aria-label={t('Signal')}>
       {src.video && (
