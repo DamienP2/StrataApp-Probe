@@ -80,9 +80,19 @@ mod tests {
 
     #[test]
     fn formats() {
-        let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
+        let v = Video {
+            width: 1920,
+            height: 1080,
+            rate: (25, 1),
+            interlaced: true,
+        };
         assert_eq!(format_name(&v), "1080i50");
-        let v = Video { width: 1280, height: 720, rate: (60000, 1001), interlaced: false };
+        let v = Video {
+            width: 1280,
+            height: 720,
+            rate: (60000, 1001),
+            interlaced: false,
+        };
         assert_eq!(format_name(&v), "720p59.94");
     }
 }

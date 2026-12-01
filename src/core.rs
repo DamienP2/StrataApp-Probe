@@ -41,6 +41,15 @@ pub struct SourceList {
 
 type Cached<T> = Option<(Instant, Arc<T>)>;
 
+/// L'en-tête qui nomme l'appli auprès du Core (ses quotas de sources s'appliquent alors).
+const APP_HEADER: &str = "X-Strata-App";
+
+/// L'identifiant de l'appli (`STRATA_APP_ID`, donné par le Core).
+fn app_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| std::env::var("STRATA_APP_ID").unwrap_or_default())
+}
+
 #[derive(Default)]
 struct Cache {
     sources: Cached<SourceList>,
@@ -83,6 +92,7 @@ impl Core {
         let mut res = self
             .agent
             .get(&url)
+            .header(APP_HEADER, app_id())
             .call()
             .map_err(|e| format!("Core {path}: {e}"))?;
         res.body_mut()
@@ -97,9 +107,17 @@ impl Core {
     pub fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
         let url = format!("{}{path}", self.base);
         let res = match (method, body) {
-            ("POST", Some(b)) => self.agent.post(&url).send_json(b),
-            ("POST", None) => self.agent.post(&url).send_empty(),
-            ("DELETE", _) => self.agent.delete(&url).call(),
+            ("POST", Some(b)) => self
+                .agent
+                .post(&url)
+                .header(APP_HEADER, app_id())
+                .send_json(b),
+            ("POST", None) => self
+                .agent
+                .post(&url)
+                .header(APP_HEADER, app_id())
+                .send_empty(),
+            ("DELETE", _) => self.agent.delete(&url).header(APP_HEADER, app_id()).call(),
             _ => return Err(format!("unsupported method {method}")),
         };
         let mut res = res.map_err(|e| format!("Core {path}: {e}"))?;
