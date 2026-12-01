@@ -49,7 +49,6 @@ jobs:
           mkdir -p "build/$NAME/bin" dist
           cp target/release/strata-probe "build/$NAME/bin/"
           cp strata-app.toml README.md "build/$NAME/"
-          cp assets/fonts/OFL.txt "build/$NAME/OFL-polices-des-mires.txt"
           "build/$NAME/bin/strata-probe" --version
           tar -C build -czf "dist/$NAME.tar.gz" "$NAME"
 

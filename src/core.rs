@@ -175,26 +175,9 @@ pub fn encode(s: &str) -> String {
         .collect()
 }
 
-/// La cadence interne du serveur, si elle compte (pas de synchro externe) : `(num, den)`.
-pub fn internal_rate(shared: &Value) -> Option<(u64, u64)> {
-    let clock = &shared["clock"];
-    let external = clock["source"] == "ptp"
-        || shared["sdi"]
-            .as_array()
-            .is_some_and(|c| c.iter().any(|c| c["genlock"].as_bool() == Some(true)));
-    if external {
-        return None;
-    }
-    let house: strata_core::timecode::HouseClock =
-        serde_json::from_value(clock["house"].clone()).ok()?;
-    let (n, d) = house.rate.ratio();
-    Some((n, d))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn helpers() {
@@ -203,11 +186,5 @@ mod tests {
         assert_eq!(flow_of("2110/rvid"), strata_mxl::flow_id("2110/rvid"));
         let id = strata_mxl::flow_id("x");
         assert_eq!(flow_of(&format!("uuid:{id}")), id);
-        let shared = json!({"clock": {"source": "ntp", "house": {"rate": "29.97"}}, "sdi": []});
-        assert_eq!(internal_rate(&shared), Some((30000, 1001)));
-        assert_eq!(
-            internal_rate(&json!({"clock": {"source": "ptp", "house": {"rate": "50"}}})),
-            None
-        );
     }
 }

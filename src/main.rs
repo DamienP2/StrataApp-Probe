@@ -7,7 +7,6 @@ mod captions;
 mod core;
 mod media;
 mod strata;
-mod testgen;
 mod user;
 
 use axum::{
@@ -126,7 +125,6 @@ pub struct App {
     pub data_dir: PathBuf,
     pub core: core::Core,
     pub analyzer: analyze::Analyzer,
-    pub testgen: testgen::Engine,
     /// Les réglages en mémoire (lus chaque seconde par l'analyse).
     settings: std::sync::RwLock<Settings>,
     mxl: OnceLock<Mutex<Option<Arc<Mxl>>>>,
@@ -319,7 +317,6 @@ async fn main() {
         data_dir: data_dir.clone(),
         core: core::Core::new(&core_url),
         analyzer: analyze::Analyzer::default(),
-        testgen: testgen::Engine::default(),
         settings: std::sync::RwLock::new(Settings::load(&data_dir)),
         mxl: OnceLock::new(),
         failed: Mutex::new(None),
@@ -328,14 +325,6 @@ async fn main() {
         "Strata Probe {} on {bind}, Core {core_url}",
         env!("CARGO_PKG_VERSION")
     );
-    // Les générateurs, tenus en accord avec leurs réglages et le matériel du serveur.
-    {
-        let a = app.clone();
-        std::thread::spawn(move || loop {
-            testgen::reconcile(&a);
-            std::thread::sleep(Duration::from_secs(10));
-        });
-    }
     // Les alarmes des sources suivies, au Core.
     {
         let a = app.clone();
@@ -354,7 +343,6 @@ async fn main() {
         .merge(strata::routes())
         .route("/api/groups", get(groups))
         .merge(analyze::routes())
-        .merge(testgen::routes())
         .fallback(web)
         .with_state(app.clone());
     let listener = match tokio::net::TcpListener::bind(&bind).await {
@@ -376,6 +364,5 @@ async fn main() {
         .with_graceful_shutdown(shutdown)
         .await;
     app.analyzer.stop_all();
-    app.testgen.stop_all();
     tracing::info!("Strata Probe stopped");
 }

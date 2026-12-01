@@ -3,8 +3,7 @@
 //!
 //! - `Decoder` : lit les paires du champ 1 (CC1) et tient le texte affiché (roll-up, pop-on,
 //!   paint-on), comme un téléviseur.
-//! - `Encoder` : fabrique des sous-titres de test en roll-up (le générateur de mires), une paire
-//!   par image dans un CDP.
+//! - `Encoder` (tests) : fabrique des sous-titres en roll-up, une paire par image dans un CDP.
 
 use std::collections::BTreeMap;
 
@@ -221,8 +220,9 @@ pub fn field1_pairs(sdid: u8, udw: &[u8]) -> Vec<(u8, u8)> {
     }
 }
 
-// ---------- Des sous-titres de test (le générateur) ----------
+// ---------- Des sous-titres de test (pour vérifier le décodeur) ----------
 
+#[cfg(test)]
 /// Un octet avec sa parité impaire (608).
 fn odd(b: u8) -> u8 {
     let b = b & 0x7f;
@@ -233,6 +233,7 @@ fn odd(b: u8) -> u8 {
     }
 }
 
+#[cfg(test)]
 /// L'octet 608 d'un caractère (les accents français du jeu de base ; les autres en ASCII).
 fn code_of(c: char) -> Vec<(u8, u8)> {
     match c {
@@ -253,6 +254,7 @@ fn code_of(c: char) -> Vec<(u8, u8)> {
     }
 }
 
+#[cfg(test)]
 /// Des sous-titres en roll-up (2 rangées) : une ligne à afficher, puis une paire à chaque image.
 #[derive(Default)]
 pub struct Encoder {
@@ -260,6 +262,7 @@ pub struct Encoder {
     started: bool,
 }
 
+#[cfg(test)]
 impl Encoder {
     /// Ajoute une ligne (affichée sous la précédente, qui monte).
     pub fn line(&mut self, text: &str) {
@@ -333,24 +336,6 @@ impl Encoder {
             ..Default::default()
         }
     }
-}
-
-/// Le code de cadence d'un CDP pour une cadence d'images.
-pub fn cdp_rate(rate: (u32, u32)) -> u8 {
-    let f = rate.0 as f64 / rate.1.max(1) as f64;
-    [
-        (23.976, 1),
-        (24.0, 2),
-        (25.0, 3),
-        (29.97, 4),
-        (30.0, 5),
-        (50.0, 6),
-        (59.94, 7),
-        (60.0, 8),
-    ]
-    .iter()
-    .min_by(|a, b| (a.0 - f).abs().total_cmp(&(b.0 - f).abs()))
-    .map_or(3, |x| x.1)
 }
 
 #[cfg(test)]

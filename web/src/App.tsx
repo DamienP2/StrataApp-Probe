@@ -1,22 +1,20 @@
 // La coquille de Probe : barre du haut (Strata Probe, la source, l'heure), rail des vues (sonde,
 // mosaïque, générateur, réglages) et barre des sources suivies.
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, LayoutGrid, Monitor, Moon, Plus, RadioTower, Sun, Trash2, Wrench } from 'lucide-react';
+import { ArrowUpRight, LayoutGrid, Monitor, Moon, Plus, Sun, Trash2, Wrench } from 'lucide-react';
 import { TopBar, UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
 import { ProbeView, type Me } from './ProbeView';
 import { ServerClock } from './clock';
 import { MosaicView, type Settings } from './Views';
-import { TestPatternsPage } from './gen-parts';
 import { SrcLogo, kindIcon, sourceGroups, type Source } from './probe/parts';
 
-export type View = 'probe' | 'mosaic' | 'gen';
+export type View = 'probe' | 'mosaic';
 
 const RAIL: [View, typeof Monitor, string][] = [
   ['probe', Monitor, 'Probe'],
   ['mosaic', LayoutGrid, 'Mosaic'],
-  ['gen', RadioTower, 'Test pattern generator'],
 ];
 
 function themeNow(): 'light' | 'dark' {
@@ -30,7 +28,7 @@ export function App() {
   const settings = usePoll<Settings>('/api/settings', 10000);
   const [view, setView] = useState<View>(() => {
     const h = location.hash.slice(1);
-    return (['probe', 'mosaic', 'gen'].includes(h) ? h : 'probe') as View;
+    return (['probe', 'mosaic'].includes(h) ? h : 'probe') as View;
   });
   // Les réglages de Probe sont dans le Core (Strata Core › Probe), pour les administrateurs.
   const toCore = me?.user.admin
@@ -163,11 +161,6 @@ export function App() {
               onOpen={open}
               onSettings={toCore}
             />
-          )}
-          {view === 'gen' && (
-            <div className="pb-page">
-              <TestPatternsPage />
-            </div>
           )}
           {(view === 'probe' || view === 'mosaic') && (
             <nav className="pb-srcbar" aria-label={t('Watched sources')}>

@@ -21,56 +21,6 @@ pub fn format_name(v: &Video) -> String {
     )
 }
 
-/// « 1080i50 » → 1920 × 1080, 25 images par seconde, entrelacé.
-pub fn parse_format(s: &str) -> Option<Video> {
-    let s = s.trim().to_ascii_lowercase();
-    let (h, rest, interlaced) = if let Some((h, r)) = s.split_once('i') {
-        (h, r, true)
-    } else {
-        let (h, r) = s.split_once('p')?;
-        (h, r, false)
-    };
-    let height: u32 = h.parse().ok()?;
-    let width = match height {
-        480 | 576 => 720,
-        720 => 1280,
-        1080 => 1920,
-        2160 => 3840,
-        4320 => 7680,
-        _ => return None,
-    };
-    let field_rate: f64 = rest.parse().ok()?;
-    let frame_rate = if interlaced {
-        field_rate / 2.0
-    } else {
-        field_rate
-    };
-    let rate = if (frame_rate - frame_rate.round()).abs() < 0.001 {
-        (frame_rate.round() as u32, 1)
-    } else {
-        ((frame_rate.ceil() as u32) * 1000, 1001)
-    };
-    Some(Video {
-        width,
-        height,
-        rate,
-        interlaced,
-    })
-}
-
-/// Le format d'un flux sans format : 1080 à la cadence interne du serveur (`house.rate` du Core,
-/// qui ne compte que sans synchro externe), entrelacé à 25 et 29,97 ; 1080i50 sinon.
-pub fn idle_video(internal: Option<(u64, u64)>) -> Video {
-    let (n, d) = internal.unwrap_or((25, 1));
-    let interlaced = matches!((n, d), (25, 1) | (30000, 1001));
-    Video {
-        width: 1920,
-        height: 1080,
-        rate: (n as u32, d as u32),
-        interlaced,
-    }
-}
-
 /// Un aperçu JPEG d'une image UYVY 8 bits, large d'environ `width` pixels.
 pub fn jpeg(buf: &[u8], w: u32, h: u32, stride: usize, width: u32) -> Result<Vec<u8>, String> {
     if w < 2 || h < 2 || buf.len() < stride * h as usize {
@@ -130,17 +80,9 @@ mod tests {
 
     #[test]
     fn formats() {
-        let v = parse_format("1080i50").unwrap();
-        assert_eq!(
-            (v.width, v.height, v.rate, v.interlaced),
-            (1920, 1080, (25, 1), true)
-        );
+        let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
         assert_eq!(format_name(&v), "1080i50");
-        let v = parse_format("720p59.94").unwrap();
-        assert_eq!(v.rate, (60000, 1001));
+        let v = Video { width: 1280, height: 720, rate: (60000, 1001), interlaced: false };
         assert_eq!(format_name(&v), "720p59.94");
-        assert!(parse_format("1081p50").is_none());
-        assert!(idle_video(None).interlaced);
-        assert!(!idle_video(Some((50, 1))).interlaced);
     }
 }
