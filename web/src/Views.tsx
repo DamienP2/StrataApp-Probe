@@ -5,7 +5,7 @@ import { useMemo, useRef, useState } from 'react';
 import { LayoutGrid, Maximize2, Volume2, Wrench } from 'lucide-react';
 import { Badge, Dot, Empty, Segmented, t } from '@strata/ui';
 import { usePoll } from './poll';
-import { LED, SrcLogo, dbPos, enc, flagText, fmt, sgn, typeOf, useSound, type Overview } from './probe/parts';
+import { LED, Receiving, SrcLogo, dbPos, enc, flagText, fmt, sgn, typeOf, useSound, type Overview } from './probe/parts';
 import { useLive } from './probe/live';
 
 export interface Settings {
@@ -138,7 +138,7 @@ function Tile({ x, live, listening, sound, onSelect, onOpen }: { x: Overview['so
         <div className="pic">
           <video ref={video} playsInline muted={!listening} className={hasVideo ? '' : 'pr-hidden'} />
           {!hasVideo && <span className="msg">{t('Sound only')}</span>}
-          {hasVideo && lv.state !== 'playing' && <span className="msg">{live ? t('Connecting…') : t('Live picture off (too many tiles)')}</span>}
+          {x.settling ? <Receiving /> : hasVideo && lv.state !== 'playing' && <span className="msg">{live ? t('Connecting…') : t('Live picture off (too many tiles)')}</span>}
           {x.timecode && <span className="tc">{x.timecode}</span>}
           {alarm && <span className={`flag ${bad ? 'r' : 'a'}`}>{flagText(alarm)}</span>}
           {listening && (

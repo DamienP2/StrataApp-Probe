@@ -1028,6 +1028,11 @@ async fn state(
                 v[k] = st[k].clone();
             }
         }
+        // Sa réception n'est pas encore stable (elle part, ou le Core vient de relancer sa
+        // lecture) : montrée comme « réception en cours » plutôt qu'une image qui va et vient.
+        if st["settling"] == true {
+            v["settling"] = json!(true);
+        }
         if !st["ip"].is_null() {
             v["ip"]["ptp"] = st["ptp"].clone();
         }
@@ -1270,6 +1275,7 @@ async fn overview(
                     "lipsync": snap["lipsync"]["offset"],
                     "alarms": session.history.lock().unwrap().active(t),
                     "watched": session.pinned.load(Ordering::Relaxed),
+                    "settling": st["settling"] == true,
                 })
             })
             .collect();

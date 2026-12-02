@@ -15,6 +15,7 @@ export const frProbe: Record<string, string> = {
   Channels: 'Canaux',
   Clock: 'Horloge',
   'Connecting…': 'Connexion…',
+  'Reception in progress': 'Réception en cours',
   Data: 'Données',
   Frozen: 'Figée',
   Grandmaster: 'Grand maître',
