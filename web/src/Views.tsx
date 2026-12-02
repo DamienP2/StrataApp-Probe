@@ -3,9 +3,9 @@
 import { getPref, setPref } from './prefs';
 import { useMemo, useRef, useState } from 'react';
 import { LayoutGrid, Maximize2, Volume2, Wrench } from 'lucide-react';
-import { Badge, Dot, Empty, Segmented, t } from '@strata/ui';
+import { Badge, Dot, Empty, Flag, Segmented, Vu, t } from '@strata/ui';
 import { usePoll } from './poll';
-import { LED, Receiving, SrcLogo, dbPos, enc, flagText, fmt, sgn, typeOf, useSound, type Overview } from './probe/parts';
+import { Receiving, SrcLogo, enc, flagText, fmt, sgn, typeOf, useSound, type Overview } from './probe/parts';
 import { useLive } from './probe/live';
 
 export interface Settings {
@@ -76,15 +76,15 @@ export function MosaicView({ keys, current, onSelect, onOpen, onSettings }: { ke
           options={['2', '3', '4'].map((c) => ({ value: c, label: t('{n} columns', { n: c }) }))}
         />
         {onSettings && (
-          <button type="button" className="st-btn small" onClick={onSettings} title={t('Choose the watched sources and the alarm thresholds (in Strata Core)')}>
-            <Wrench size={13} /> {t('Settings')}
+          <button type="button" className="st-btn ghost" onClick={onSettings} title={t('Choose the watched sources and the alarm thresholds (in Strata Core)')}>
+            <Wrench size={14} /> {t('Settings')}
           </button>
         )}
       </div>
       {keys.length === 0 ? (
         <Empty icon={LayoutGrid} text={t('No watched source')}>
           {onSettings && (
-            <button type="button" className="st-btn small" onClick={onSettings}>
+            <button type="button" className="st-btn" onClick={onSettings}>
               {t('Choose the watched sources')}
             </button>
           )}
@@ -140,7 +140,11 @@ function Tile({ x, live, listening, sound, onSelect, onOpen }: { x: Overview['so
           {!hasVideo && <span className="msg">{t('Sound only')}</span>}
           {x.settling ? <Receiving /> : hasVideo && lv.state !== 'playing' && <span className="msg">{live ? t('Connecting…') : t('Live picture off (too many tiles)')}</span>}
           {x.timecode && <span className="tc">{x.timecode}</span>}
-          {alarm && <span className={`flag ${bad ? 'r' : 'a'}`}>{flagText(alarm)}</span>}
+          {alarm && (
+            <Flag className="flag" tone={bad ? 'live' : 'warn'}>
+              {flagText(alarm)}
+            </Flag>
+          )}
           {listening && (
             <span className="ear" title={t('Listened')}>
               <Volume2 size={12} />
@@ -160,13 +164,7 @@ function Tile({ x, live, listening, sound, onSelect, onOpen }: { x: Overview['so
           </button>
         </div>
         {x.levels.length > 0 && (
-          <div className="vu" aria-hidden="true">
-            {x.levels.slice(0, 16).map((db, i) => (
-              <i key={i} style={{ background: LED }}>
-                <b style={{ height: `${(1 - dbPos(db)) * 100}%` }} />
-              </i>
-            ))}
-          </div>
+          <Vu className="vu" size="compact" overlay levels={x.levels.slice(0, 16)} />
         )}
       </div>
       <footer>

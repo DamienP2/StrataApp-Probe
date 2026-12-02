@@ -3,8 +3,8 @@
 // droite les onglets État, Réseau, Flux de paquets, Vidéo, Son, Ancillaire.
 import { getPref, setPref } from './prefs';
 import { useEffect, useRef, useState } from 'react';
-import { Maximize, Volume2, VolumeX } from 'lucide-react';
-import { Badge, t } from '@strata/ui';
+import { Maximize } from 'lucide-react';
+import { Badge, Kpi, Segmented, Volume, t } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
 import { usePoll } from './poll';
@@ -137,10 +137,7 @@ export function ProbeView({ src, dimDb }: { src: Source; me: Me | null; dimDb: n
           <button type="button" className={dim ? 'st-btn on' : 'st-btn'} aria-pressed={dim} title={t('Lower the sound by {n} dB', { n: -dimDb })} onClick={() => setDim(!dim)}>
             DIM
           </button>
-          <button type="button" className={sound.muted ? 'st-btn spk' : 'st-btn spk on'} aria-pressed={!sound.muted} title={sound.muted ? t('Sound on') : t('Mute')} onClick={() => setSound({ ...sound, muted: !sound.muted })}>
-            {sound.muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
-          </button>
-          <input className="pb-vol" type="range" min={0} max={1} step={0.01} value={sound.volume} aria-label={t('Volume')} onChange={(e) => setSound({ muted: false, volume: Number(e.target.value) })} />
+          <Volume value={sound.volume} muted={sound.muted} onChange={(volume) => setSound({ muted: false, volume })} onMuted={(muted) => setSound({ ...sound, muted })} muteTitle={t('Mute')} unmuteTitle={t('Sound on')} label={t('Volume')} />
         </div>
         <div className="pb-lfoot">
           <Kpis src={src} st={st} />
@@ -281,15 +278,7 @@ function Kpis({ src, st }: { src: Source; st: State | null }) {
   const lost = flows.reduce((n, f) => n + (f.io?.lost ?? 0), 0);
   const unrec = flows.reduce((n, f) => n + (f.io?.unrecovered ?? 0), 0);
   const mbps = flows.reduce((n, f) => n + (f.io?.mbps ?? 0), 0);
-  const kpi = (cls: string, label: string, value: string, unit: string) => (
-    <div className={`pb-kpi ${cls}`}>
-      <label>{label}</label>
-      <b>
-        {value}
-        <small>{unit}</small>
-      </b>
-    </div>
-  );
+  const kpi = (cls: string, label: string, value: string, unit: string) => <Kpi tone={cls === 'ok' || cls === 'warn' || cls === 'bad' ? cls : undefined} label={label} value={value} unit={unit} />;
   return (
     <div className="pb-kpis">
       {kpi(lo?.integrated != null ? 'ok' : '', t('Integrated loudness'), fmt(lo?.integrated), 'LUFS')}
@@ -352,14 +341,14 @@ function VideoTab({ src, video, on, st }: { src: Source; video: React.RefObject<
   return (
     <>
       <div className="pb-sub">
-        <div className="st-tabs">
-          <button type="button" className={sub === 'wave' ? 'on' : ''} onClick={() => setSub('wave')}>
-            {t('Waveform')}
-          </button>
-          <button type="button" className={sub === 'vector' ? 'on' : ''} onClick={() => setSub('vector')}>
-            {t('Vectorscope')}
-          </button>
-        </div>
+        <Segmented
+          value={sub}
+          onChange={setSub}
+          options={[
+            { value: 'wave', label: t('Waveform') },
+            { value: 'vector', label: t('Vectorscope') },
+          ]}
+        />
       </div>
       <div className="pb-scope st-dark">
         <canvas ref={wave} className={sub === 'wave' ? '' : 'pr-hidden'} role="img" aria-label={t('Waveform')} />
@@ -422,14 +411,14 @@ function AudioTab(p: { src: Source; st: State | null; levels: { peak: number; rm
         <header>
           <h2>{src.label}</h2>
           <span className="st-spacer" />
-          <div className="st-tabs">
-            <button type="button" className={sub === 'audio' ? 'on' : ''} onClick={() => setSub('audio')}>
-              {t('Audio')}
-            </button>
-            <button type="button" className={sub === 'sync' ? 'on' : ''} onClick={() => setSub('sync')}>
-              {t('Sync')}
-            </button>
-          </div>
+          <Segmented
+            value={sub}
+            onChange={setSub}
+            options={[
+              { value: 'audio', label: t('Audio') },
+              { value: 'sync', label: t('Sync') },
+            ]}
+          />
         </header>
         <div className="body">
           {sub === 'audio' ? (

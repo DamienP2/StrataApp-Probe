@@ -5,8 +5,8 @@
 // mosaïque de toutes les sources ; le réseau ; l'historique détaillé.
 import { getPref, setPref } from '../prefs';
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Boxes, Cast, Download, Headphones, Maximize, MonitorPlay, Radio, RotateCcw, TvMinimal, Waves } from 'lucide-react';
-import { Dropdown, t, type DropOption } from '@strata/ui';
+import { AudioLines, Boxes, Cast, Download, Maximize, MonitorPlay, Radio, RotateCcw, TvMinimal, Waves } from 'lucide-react';
+import { Dropdown, Vu, VU_LED, VU_SCALE, dbPos, t, type DropOption } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { useLive } from './live';
@@ -514,21 +514,8 @@ export function Instruments(p: { src: Source; st: State | null; hist: History | 
   );
 }
 
-/** La place d'un niveau (dBFS) sur l'échelle des vumètres (0 à 1) : plus fine en haut, comme
- * une échelle de crête (−60 à −40 : un quart, −40 à −20 : un bon tiers, −20 à 0 : le reste). */
-export const dbPos = (db: number) => {
-  if (!Number.isFinite(db) || db <= -60) return 0;
-  if (db >= 0) return 1;
-  if (db >= -20) return 0.6 + ((db + 20) / 20) * 0.4;
-  if (db >= -40) return 0.25 + ((db + 40) / 20) * 0.35;
-  return ((db + 60) / 20) * 0.25;
-};
-export const SCALE = [0, -3, -6, -9, -12, -18, -24, -30, -40, -50, -60];
-export const LED = (() => {
-  const a = (dbPos(-9) * 100).toFixed(1);
-  const r = (dbPos(-1) * 100).toFixed(1);
-  return `linear-gradient(to top, #1fcf6e 0%, #2fd27a ${a}%, #ffb020 ${a}%, #ffb020 ${r}%, #ff4458 ${r}%)`;
-})();
+// L'échelle et les couleurs des vumètres : celles de la bibliothèque commune.
+export { dbPos, VU_SCALE as SCALE, VU_LED as LED };
 
 /** Les vumètres par-dessus l'image (ou en grand pour le son seul) : barres à LED, crête
  * maintenue 2 s avec sa valeur, voyant OVER (au-delà de −0,5 dBFS, tenu 3 s), repère −18 dBFS
@@ -701,49 +688,22 @@ export function silentChannels(st: State | null): number[] {
   return (st?.audio?.silent ?? []).flatMap((x, i) => (x ? [i + 1] : []));
 }
 
+/** Les vumètres de la source : le vumètre commun, avec la crête chiffrée et l'écoute d'un canal. */
 export function Meters({ levels, solo, onSolo, big, silent }: { levels: { peak: number; rms?: number }[]; solo: number[]; onSolo: (c: number) => void; big?: boolean; silent: number[] }) {
-  const hold = useRef<{ v: number; at: number }[]>([]);
-  const over = useRef<number[]>([]);
-  const now = Date.now();
-  levels.forEach((l, i) => {
-    const h = hold.current[i];
-    if (!h || l.peak >= h.v || now - h.at > 2000) hold.current[i] = { v: l.peak, at: now };
-    if (l.peak > -0.5) over.current[i] = now;
-  });
   return (
-    <div className={big ? 'pr-meters big' : 'pr-meters'} role="group" aria-label={t('Levels per channel')}>
-      <div className="pr-mscale mono" aria-hidden="true">
-        {SCALE.filter((d) => big || ![-3, -50].includes(d)).map((d) => (
-          <span key={d} className={d === -18 ? 'ref' : ''} style={{ bottom: `${dbPos(d) * 100}%` }}>
-            {d}
-          </span>
-        ))}
-      </div>
-      {levels.map((l, i) => {
-        const c = i + 1;
-        const on = solo.includes(c);
-        const dead = silent.includes(c);
-        const hv = hold.current[i]?.v ?? -120;
-        const isOver = now - (over.current[i] ?? 0) < 3000;
-        return (
-          <div key={i} className="pr-ch">
-            <span className={`pr-pk mono ${hv > -1 ? 'r' : hv > -9 ? 'a' : ''}`}>{hv <= -60 ? '−∞' : fmt(hv, big ? 1 : 0)}</span>
-            <i className={isOver ? 'pr-over on' : 'pr-over'} title="OVER" />
-            <div className={dead ? 'pr-vbar dead' : 'pr-vbar'} title={`${fmt(l.peak)} dBFS`}>
-              <div className="pr-ledbar" style={{ background: LED }} />
-              <div className="pr-cover" style={{ height: `${(1 - dbPos(l.peak)) * 100}%` }} />
-              {l.rms != null && <div className="pr-rms" style={{ bottom: `${dbPos(l.rms) * 100}%` }} />}
-              <div className="pr-hold" style={{ bottom: `${dbPos(hv) * 100}%` }} />
-              <div className="pr-ref18" style={{ bottom: `${dbPos(-18) * 100}%` }} />
-            </div>
-            <span className={on || dead ? 'pr-chn a' : 'pr-chn'}>{c}</span>
-            <button type="button" className={on ? 'pr-solo on' : 'pr-solo'} aria-pressed={on} title={on ? t('Back to the mix') : t('Hear alone in the headphones')} aria-label={t('Channel {n}: hear alone in the headphones', { n: c })} onClick={() => onSolo(c)}>
-              <Headphones size={10} />
-            </button>
-          </div>
-        );
-      })}
-    </div>
+    <Vu
+      className={big ? 'pr-meters big' : 'pr-meters'}
+      levels={levels}
+      big={big}
+      overlay={!big}
+      numbers
+      names
+      solo={solo}
+      onSolo={onSolo}
+      soloTitle={(c, on) => (on ? t('Back to the mix') : t('Channel {n}: hear alone in the headphones', { n: c }))}
+      silent={silent}
+      label={t('Levels per channel')}
+    />
   );
 }
 
