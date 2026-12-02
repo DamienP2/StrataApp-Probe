@@ -146,16 +146,47 @@ impl Monitor {
     }
 }
 
+/// Une vignette (640 px au plus) d'une source au moins une fois et demie plus large : l'image
+/// est réduite ici avant d'aller à l'encodeur (`media::shrink_v210`), à la taille rendue. En
+/// entrelacé, pas plus haute qu'une trame (la seule lue) : ffmpeg l'étire ensuite.
+pub fn small_of(v: &Video, width: u32) -> Option<(u32, u32)> {
+    let w = (width.max(160) / 2) * 2;
+    let h = ((w as u64 * v.height as u64 / v.width.max(1) as u64) / 2 * 2).max(2) as u32;
+    let lines = if v.interlaced { v.height / 2 } else { v.height };
+    (width <= 640 && v.width * 2 >= w * 3).then_some((w, h.min(lines / 2 * 2)))
+}
+
+/// Une vignette d'une source à 50 images par seconde ou plus : une image sur deux suffit (le son,
+/// lui, reste entier).
+pub fn halved(v: &Video, small: Option<(u32, u32)>) -> bool {
+    small.is_some() && v.rate.0 >= 48 * v.rate.1.max(1)
+}
+
 /// Les options de ffmpeg : l'image v210 (si elle est là) et le son stéréo float32 en entrée, du
-/// H.264 sans images B et de l'AAC en MP4 fragmenté (un fragment par image) en sortie.
-pub fn monitor_args(video: Option<&Video>, width: u32, audio: bool) -> Vec<String> {
+/// H.264 sans images B et de l'AAC en MP4 fragmenté (un fragment par image) en sortie. `small` :
+/// l'image arrive déjà réduite, en UYVY, à cette taille.
+pub fn monitor_args(
+    video: Option<&Video>,
+    width: u32,
+    audio: bool,
+    small: Option<(u32, u32)>,
+) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     if let Some(v) = video {
-        a.extend(s(&["-f", "v210", "-video_size"]));
-        a.push(format!("{}x{}", v.width, v.height));
+        match small {
+            Some((w, h)) => {
+                a.extend(s(&["-f", "rawvideo", "-pix_fmt", "uyvy422", "-video_size"]));
+                a.push(format!("{w}x{h}"));
+            }
+            None => {
+                a.extend(s(&["-f", "v210", "-video_size"]));
+                a.push(format!("{}x{}", v.width, v.height));
+            }
+        }
         a.push("-framerate".into());
-        a.push(format!("{}/{}", v.rate.0, v.rate.1.max(1)));
+        let half = if halved(v, small) { 2 } else { 1 };
+        a.push(format!("{}/{}", v.rate.0, v.rate.1.max(1) * half));
         a.extend(s(&[
             "-probesize",
             "32",
@@ -192,7 +223,9 @@ pub fn monitor_args(video: Option<&Video>, width: u32, audio: bool) -> Vec<Strin
         }
         let w = (width.min(v.width).max(160) / 2) * 2;
         let mut vf = Vec::new();
-        if v.interlaced && w * 2 <= v.width {
+        if small.is_some() {
+            // Déjà réduite, d'une seule trame en entrelacé : rien à désentrelacer.
+        } else if v.interlaced && w * 2 <= v.width {
             // Petite image (mosaïque) : une seule trame suffit, sans désentrelacer toute l'image.
             vf.push("field=top".to_string());
         } else if v.interlaced {
@@ -202,11 +235,14 @@ pub fn monitor_args(video: Option<&Video>, width: u32, audio: bool) -> Vec<Strin
         // La hauteur d'après le format de la source (une trame seule n'a que la moitié des
         // lignes : la garder telle quelle écraserait l'image).
         let h = ((w as u64 * v.height as u64 / v.width.max(1) as u64) / 2 * 2).max(2);
-        vf.push(format!("scale={w}:{h}:flags=fast_bilinear"));
+        if small != Some((w, h as u32)) {
+            vf.push(format!("scale={w}:{h}:flags=fast_bilinear"));
+        }
         vf.push("setsar=1".into());
         vf.push("format=yuv420p".into());
         a.extend(["-vf".into(), vf.join(",")]);
-        let fps = (v.rate.0 / v.rate.1.max(1)).max(1);
+        let half = if halved(v, small) { 2 } else { 1 };
+        let fps = (v.rate.0 / (v.rate.1.max(1) * half)).max(1);
         let kbps = (w as u64 * 4).clamp(800, 6000);
         // Peu de fils : une sonde en ouvre beaucoup (mosaïque), chacun ne doit pas prendre
         // toute la machine.
@@ -388,7 +424,9 @@ fn encode(
     mxl: &Mxl,
     solos: &Solos,
 ) -> Result<(), String> {
-    let args = monitor_args(video.as_ref(), width, audio);
+    let small = video.as_ref().and_then(|v| small_of(v, width));
+    let args = monitor_args(video.as_ref(), width, audio, small);
+    let halve = video.as_ref().is_some_and(|v| halved(v, small));
     let mut p = ffmpeg::spawn(
         &args,
         video.is_some(),
@@ -538,7 +576,11 @@ fn encode(
                 }
             };
             if !written && !stalled {
-                std::thread::sleep(Duration::from_millis(1));
+                // Le grain suivant n'est pas encore écrit : attendu par petits pas, à la mesure
+                // de l'image (un huitième de sa durée, 1 à 5 ms) plutôt que mille fois par seconde.
+                std::thread::sleep(
+                    (frame_dur / 8).clamp(Duration::from_millis(1), Duration::from_millis(5)),
+                );
                 continue;
             }
             let (a0, a1) = (at(g, gn, gd), at(g + per, gn, gd));
@@ -552,12 +594,23 @@ fn encode(
                 std::thread::sleep(Duration::from_millis(1));
                 continue;
             }
+            // Une vignette d'une source à 50 images par seconde : une image sur deux (les grains
+            // pairs), le son de chacune.
+            let show = !halve || (g / per).is_multiple_of(2);
             let mut got = false;
-            if written {
+            if written && show {
                 if let Some(b) = pool.iter_mut().find(|b| {
                     Arc::strong_count(b) == 1 && !last.as_ref().is_some_and(|l| Arc::ptr_eq(b, l))
                 }) {
-                    if r.grain_into(g, Arc::get_mut(b).expect("only owner")) {
+                    let buf = Arc::get_mut(b).expect("only owner");
+                    let read = match small {
+                        // Une vignette : quelques points de l'image, lus en place dans MXL.
+                        Some((w, h)) => r
+                            .with_grain(g, |a, _| crate::media::shrink_v210(a, v, w, h, buf))
+                            .unwrap_or(false),
+                        None => r.grain_into(g, buf),
+                    };
+                    if read {
                         last = Some(b.clone());
                         got = true;
                     }
@@ -566,8 +619,13 @@ fn encode(
                     filled += 1;
                 }
             }
-            let frame = last.clone().unwrap_or_else(|| Arc::new(black(v)));
-            if !send(&vtx, frame, m) {
+            let frame = last.clone().unwrap_or_else(|| {
+                Arc::new(match small {
+                    Some((w, h)) => [128u8, 16].repeat((w * h) as usize),
+                    None => black(v),
+                })
+            });
+            if show && !send(&vtx, frame, m) {
                 result = if m.finished() {
                     Ok(())
                 } else {
@@ -729,7 +787,7 @@ mod tests {
             rate: (25, 1),
             interlaced: true,
         };
-        let a = monitor_args(Some(&v), 960, true).join(" ");
+        let a = monitor_args(Some(&v), 960, true, None).join(" ");
         assert!(
             a.contains("-f v210 -video_size 1920x1080 -framerate 25/1"),
             "{a}"
@@ -738,7 +796,7 @@ mod tests {
             a.contains("field=top") && !a.contains("bwdif") && a.contains("scale=960:540"),
             "{a}"
         );
-        let big = monitor_args(Some(&v), 1280, true).join(" ");
+        let big = monitor_args(Some(&v), 1280, true, None).join(" ");
         assert!(
             big.contains("bwdif=mode=send_frame") && big.contains("scale=1280:720"),
             "{big}"
@@ -751,7 +809,7 @@ mod tests {
             a.ends_with("-frag_duration 40000 -flush_packets 1 pipe:1"),
             "{a}"
         );
-        let s = monitor_args(None, 960, true).join(" ");
+        let s = monitor_args(None, 960, true, None).join(" ");
         assert!(
             s.contains("-map 0:a") && !s.contains("v210") && !s.contains("libx264"),
             "{s}"
@@ -765,11 +823,97 @@ mod tests {
             }),
             480,
             false,
+            None,
         )
         .join(" ");
         assert!(
             !p.contains("aac") && !p.contains("bwdif") && p.contains("scale=480:270"),
             "{p}"
         );
+    }
+
+    #[test]
+    fn a_tile_of_a_50p_source_shows_one_picture_in_two() {
+        let p50 = Video {
+            width: 1280,
+            height: 720,
+            rate: (50, 1),
+            interlaced: false,
+        };
+        let i50 = Video {
+            width: 1920,
+            height: 1080,
+            rate: (25, 1),
+            interlaced: true,
+        };
+        assert!(
+            halved(&p50, Some((480, 270)))
+                && !halved(&p50, None)
+                && !halved(&i50, Some((480, 270)))
+        );
+        let a = monitor_args(Some(&p50), 480, true, Some((480, 270))).join(" ");
+        assert!(
+            a.contains("-framerate 50/2") && a.contains("-g 25 -keyint_min 25"),
+            "{a}"
+        );
+        // L'image de la sonde garde sa cadence.
+        let b = monitor_args(Some(&p50), 1280, true, None).join(" ");
+        assert!(
+            b.contains("-framerate 50/1") && b.contains("-g 50 -keyint_min 50"),
+            "{b}"
+        );
+    }
+
+    #[test]
+    fn a_tile_gets_its_picture_already_small() {
+        let hd = Video {
+            width: 1920,
+            height: 1080,
+            rate: (25, 1),
+            interlaced: true,
+        };
+        // Une vignette de 480 px d'une source 1080 : réduite ici, plus rien à réduire ni à
+        // désentrelacer pour ffmpeg.
+        assert_eq!(small_of(&hd, 480), Some((480, 270)));
+        let a = monitor_args(Some(&hd), 480, true, Some((480, 270))).join(" ");
+        assert!(
+            a.starts_with("-f rawvideo -pix_fmt uyvy422 -video_size 480x270 -framerate 25/1"),
+            "{a}"
+        );
+        assert!(
+            !a.contains("scale=")
+                && !a.contains("field=")
+                && !a.contains("bwdif")
+                && a.contains("-vf setsar=1,format=yuv420p"),
+            "{a}"
+        );
+        // Une source 720 : à la même taille (pas de facteur entier exigé).
+        let p720 = Video {
+            width: 1280,
+            height: 720,
+            rate: (50, 1),
+            interlaced: false,
+        };
+        assert_eq!(small_of(&p720, 480), Some((480, 270)));
+        // L'image de la sonde (960 px et plus) et une source déjà petite : l'image entière.
+        assert_eq!(small_of(&hd, 960), None);
+        assert_eq!(small_of(&hd, 1280), None);
+        let sd = Video {
+            width: 720,
+            height: 576,
+            rate: (25, 1),
+            interlaced: true,
+        };
+        // Une source SD entrelacée : une trame (288 lignes), que ffmpeg étire à la hauteur voulue.
+        assert_eq!(small_of(&sd, 480), Some((480, 288)));
+        let c = monitor_args(Some(&sd), 480, false, Some((480, 288))).join(" ");
+        assert!(
+            c.contains("-video_size 480x288")
+                && c.contains("scale=480:384")
+                && !c.contains("bwdif"),
+            "{c}"
+        );
+        // Trop proche de la taille demandée : l'image entière.
+        assert_eq!(small_of(&sd, 640), None);
     }
 }

@@ -199,6 +199,18 @@ pub fn spawn(args: &[String], stdin: bool, stdout: bool, fd3: Fd3) -> Result<Pro
         .spawn()
         .map_err(|e| format!("cannot start ffmpeg ({}): {e}", program().display()))?;
     drop(theirs);
+    // Les images passent par ce tube : au plus large (1 Mo au lieu de 64 Ko), une image de 5 Mo
+    // s'écrit en quelques réveils au lieu de quatre-vingts. Refusé (plafond du système) : tant pis.
+    if let Some(i) = child.stdin.as_ref() {
+        // SAFETY: a valid pipe descriptor owned by `child`.
+        unsafe {
+            libc::fcntl(
+                std::os::fd::AsRawFd::as_raw_fd(i),
+                libc::F_SETPIPE_SZ,
+                1 << 20,
+            )
+        };
+    }
     let log = Arc::new(Mutex::new(Log::default()));
     if let Some(err) = child.stderr.take() {
         let log = log.clone();
