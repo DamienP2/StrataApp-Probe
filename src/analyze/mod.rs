@@ -339,6 +339,65 @@ struct IpTrack {
     name: String,
     lost: Option<u64>,
     unrecovered: Option<u64>,
+    recent: Recent,
+}
+
+/// La fenêtre des pertes affichées : les compteurs du Core courent depuis l'ouverture du flux, et
+/// les pertes du branchement y resteraient pour toujours.
+const RECENT: Duration = Duration::from_secs(300);
+
+/// Les pertes d'un flux sur les dernières minutes (`RECENT`), d'après ses compteurs cumulés :
+/// manquants, perdus pour de bon, manquants du réseau rouge, du bleu.
+#[derive(Default)]
+struct Recent {
+    samples: VecDeque<(Instant, [u64; 4])>,
+}
+
+impl Recent {
+    /// Les compteurs lus à `at` ; rend ce qui s'y est ajouté dans la fenêtre.
+    fn push(&mut self, at: Instant, now: [u64; 4]) -> [u64; 4] {
+        // Un compteur revenu en arrière : le flux a été rouvert, on repart de là.
+        if self
+            .samples
+            .back()
+            .is_some_and(|(_, last)| now.iter().zip(last).any(|(n, l)| n < l))
+        {
+            self.samples.clear();
+        }
+        self.samples.push_back((at, now));
+        // La référence : la dernière lecture d'avant la fenêtre (ou la première tout court).
+        while self.samples.len() > 1 && at.duration_since(self.samples[1].0) >= RECENT {
+            self.samples.pop_front();
+        }
+        let base = self.samples[0].1;
+        std::array::from_fn(|i| now[i] - base[i])
+    }
+}
+
+/// Ajoute à l'état d'une source les pertes récentes de chacun de ses flux (`io.recent`).
+fn note_recent(st: &mut Value, ips: &mut [IpTrack], at: Instant) {
+    st["ip"]["recentS"] = json!(RECENT.as_secs());
+    let Some(flows) = st["ip"]["flows"].as_array_mut() else {
+        return;
+    };
+    for f in flows {
+        let Some(track) = ips.iter_mut().find(|t| f["id"] == t.id.as_str()) else {
+            continue;
+        };
+        let io = &mut f["io"];
+        if io.is_null() {
+            continue;
+        }
+        let n = |v: &Value| v.as_u64().unwrap_or(0);
+        let now = [
+            n(&io["lost"]),
+            n(&io["unrecovered"]),
+            n(&io["legs"][0]["lost"]),
+            n(&io["legs"][1]["lost"]),
+        ];
+        let [lost, unrecovered, red, blue] = track.recent.push(at, now);
+        io["recent"] = json!({ "lost": lost, "unrecovered": unrecovered, "legs": [red, blue] });
+    }
 }
 
 fn now_ms() -> i64 {
@@ -416,6 +475,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             // L'état de la source (réception IP, PTP, flux réseau, timecode) ; le demander garde
             // reçue une source à la demande (NDI, AES67).
             if let Ok(st) = app.core.status(&src.key) {
+                let mut st = Arc::unwrap_or_clone(st);
                 if ips.is_empty() {
                     ips = st["ip"]["flows"]
                         .as_array()
@@ -426,12 +486,14 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                                     name: f["name"].as_str().unwrap_or("").to_string(),
                                     lost: None,
                                     unrecovered: None,
+                                    recent: Recent::default(),
                                 })
                                 .collect()
                         })
                         .unwrap_or_default();
                 }
-                *s.status.lock().unwrap() = st;
+                note_recent(&mut st, &mut ips, checked);
+                *s.status.lock().unwrap() = Arc::new(st);
             }
             if let Some(id) = vid {
                 if !mxl.is_active(id) {
@@ -1344,6 +1406,38 @@ async fn preview(
 
 #[cfg(test)]
 mod tests {
+    /// Les pertes du branchement sortent de l'affichage une fois la fenêtre passée ; un flux
+    /// rouvert (compteurs revenus à zéro) repart sans compter à l'envers.
+    #[test]
+    fn losses_are_counted_over_the_last_minutes() {
+        use super::{Recent, RECENT};
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut r = Recent::default();
+        // Déjà 1805 paquets perdus au branchement quand on commence à regarder : pas comptés.
+        assert_eq!(r.push(at(0), [1805, 0, 1805, 0]), [0; 4]);
+        assert_eq!(r.push(at(1), [1805, 0, 1805, 0]), [0; 4]);
+        // Une perte : là tant qu'elle est dans la fenêtre.
+        assert_eq!(r.push(at(10), [1812, 2, 1810, 2]), [7, 2, 5, 2]);
+        assert_eq!(
+            r.push(at(10 + RECENT.as_secs() - 1), [1812, 2, 1810, 2]),
+            [7, 2, 5, 2]
+        );
+        assert_eq!(
+            r.push(at(10 + RECENT.as_secs() + 1), [1812, 2, 1810, 2]),
+            [0; 4]
+        );
+        // Le flux rouvert : ses compteurs repartent de zéro.
+        assert_eq!(r.push(at(400), [3, 0, 3, 0]), [0; 4]);
+        assert_eq!(r.push(at(401), [4, 0, 4, 0]), [1, 0, 1, 0]);
+        // La mémoire ne grossit pas : une lecture par seconde sur la fenêtre, pas plus.
+        for s in 402..2000 {
+            r.push(at(s), [4, 0, 4, 0]);
+        }
+        assert!(r.samples.len() <= RECENT.as_secs() as usize + 2);
+    }
+
     use super::*;
 
     #[test]

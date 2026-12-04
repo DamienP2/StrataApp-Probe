@@ -56,6 +56,8 @@ export interface IoStatus {
   lost: number;
   unrecovered: number;
   legs: { packets: number; lost: number }[];
+  /** Les pertes des dernières minutes (`ip.recentS`) : les compteurs ci-dessus courent depuis l'ouverture du flux. */
+  recent?: { lost: number; unrecovered: number; legs: number[] };
   rtpLateUs?: number | null;
   rtpLateMinUs?: number | null;
   rtpLateMaxUs?: number | null;
@@ -102,6 +104,8 @@ export interface State {
   stream?: { state: string; source: string[]; format?: string | null; frames: number; fps: number; audio: boolean; decoder?: string | null; restarts: number; error?: string | null; bufferMs: number; repeated: number; dropped: number; service?: string | null; provider?: string | null; epg?: { now?: EpgEvent | null; next?: EpgEvent | null } | null } | null;
   ip?: {
     redundant: boolean;
+    /** La fenêtre des pertes récentes, en secondes. */
+    recentS?: number;
     ptp: { running: boolean; locked: boolean; portState?: string | null; grandmaster?: string | null; offsetNs?: number | null; jitterNs?: number | null; domain: number; message?: string | null };
     flows: { id: string; name: string; sender?: string | null; standard?: string; essence: string; red: string; blue?: string | null; io?: IoStatus | null }[];
   };
@@ -1150,6 +1154,7 @@ export function Network({ src, st, hist }: { src: Source; st: State | null; hist
         <div className="pr-ph">
           {t('RTP packets · {name}', { name: src.label })}
           {ip.redundant && <span className="pr-note">{t('red and blue (SMPTE 2022-7)')}</span>}
+          <span className="pr-note">{t('missing and lost: over the last {n} min', { n: Math.round((ip.recentS ?? 300) / 60) })}</span>
         </div>
         <div className="pr-table">
           <table className="mono">
@@ -1173,6 +1178,8 @@ export function Network({ src, st, hist }: { src: Source; st: State | null; hist
             <tbody>
               {ip.flows.map((f) => {
                 const io = f.io;
+                // Le total, depuis que le flux est ouvert (les pertes du branchement comprises).
+                const since = (n: number) => t('{n} since the flow was opened', { n: n.toLocaleString() });
                 return (
                   <tr key={f.id}>
                     <td title={f.sender ? f.name : undefined}>{f.standard ? `${f.sender || f.name} (${f.standard})` : f.name}</td>
@@ -1182,9 +1189,13 @@ export function Network({ src, st, hist }: { src: Source; st: State | null; hist
                     </td>
                     <td className={io?.state === 'running' ? 'g' : 'a'}>{io?.state ?? '—'}</td>
                     <td>{io ? io.packets.toLocaleString() : '—'}</td>
-                    <td>{io ? (ip.redundant ? io.legs[0]?.lost ?? 0 : io.lost).toLocaleString() : '—'}</td>
-                    {ip.redundant && <td>{io ? (io.legs[1]?.lost ?? 0).toLocaleString() : '—'}</td>}
-                    {ip.redundant && <td className={io?.unrecovered ? 'r' : 'g'}>{io ? io.unrecovered.toLocaleString() : '—'}</td>}
+                    <td title={io ? since(ip.redundant ? io.legs[0]?.lost ?? 0 : io.lost) : undefined}>{io ? (ip.redundant ? io.recent?.legs[0] ?? io.legs[0]?.lost ?? 0 : io.recent?.lost ?? io.lost).toLocaleString() : '—'}</td>
+                    {ip.redundant && <td title={io ? since(io.legs[1]?.lost ?? 0) : undefined}>{io ? (io.recent?.legs[1] ?? io.legs[1]?.lost ?? 0).toLocaleString() : '—'}</td>}
+                    {ip.redundant && (
+                      <td className={(io?.recent?.unrecovered ?? io?.unrecovered) ? 'r' : 'g'} title={io ? since(io.unrecovered) : undefined}>
+                        {io ? (io.recent?.unrecovered ?? io.unrecovered).toLocaleString() : '—'}
+                      </td>
+                    )}
                     <td>{us(io?.rtpLateUs)}</td>
                     <td className="dim">{io?.rtpLateMinUs != null ? `${us(io.rtpLateMinUs)} · ${us(io.rtpLateMaxUs)}` : '—'}</td>
                     <td>{io?.mbps != null ? `${fmt(io.mbps, 1)} Mb/s` : '—'}</td>
