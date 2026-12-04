@@ -12,6 +12,7 @@
 pub mod audio;
 pub mod history;
 pub mod live;
+pub mod ts;
 pub mod video;
 
 use history::{History, Level};
@@ -57,6 +58,8 @@ struct Session {
     frames: Mutex<VecDeque<audio::LevelFrame>>,
     /// Le dernier état donné par le Core (réception, PTP, flux réseau, timecode).
     status: Mutex<Arc<Value>>,
+    /// Le transport d'un flux réseau (MPEG-TS lu sur le relais du Core), chaque seconde.
+    ts: Mutex<Value>,
 }
 
 /// Les tranches de niveaux gardées (6 s).
@@ -189,7 +192,31 @@ impl Analyzer {
             pinned: AtomicBool::new(false),
             frames: Mutex::new(VecDeque::new()),
             status: Mutex::new(Arc::new(Value::Null)),
+            ts: Mutex::new(Value::Null),
         });
+        // Un flux réseau : son transport, tant que la session vit. Le flux d'origine (multicast,
+        // octet pour octet) quand le Core le donne ; sinon son relais, un nouveau multiplex qui dit
+        // ce que contient le flux mais pas dans quel état il arrive.
+        let tap = match (&src.raw, &src.relay) {
+            (Some(raw), _) => Some((raw.clone(), true)),
+            (None, Some(relay)) => Some((relay.clone(), false)),
+            _ => None,
+        };
+        if let Some((addr, original)) = tap.filter(|_| src.kind == "stream") {
+            let s3 = s.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("ts-{}", src.key))
+                .spawn(move || {
+                    ts::watch(&addr, original, &s3.stop, &s3.ts, |check, n| {
+                        s3.history.lock().unwrap().event(
+                            now_ms(),
+                            Level::Warn,
+                            "ts",
+                            json!({ "check": check, "n": n }),
+                        );
+                    });
+                });
+        }
         let s2 = s.clone();
         let _ = std::thread::Builder::new()
             .name(format!("analyze-{}", src.key))
@@ -1112,6 +1139,10 @@ async fn state(
         }
         let mut v = session.snap.lock().unwrap().clone();
         v["alarms"] = json!(session.history.lock().unwrap().active(now_ms()));
+        let ts = session.ts.lock().unwrap().clone();
+        if !ts.is_null() {
+            v["ts"] = ts;
+        }
         // Ce que dit le Core : la réception (NDI, AES67), le flux réseau, le réseau IP, le
         // timecode d'une entrée SDI.
         let st = session.status.lock().unwrap().clone();

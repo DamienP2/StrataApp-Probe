@@ -516,6 +516,28 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .pr-table td { color: var(--pr-hi); text-align: right; padding: 5px 8px; border-bottom: 1px solid #151820; }
 .pr-table th:first-child, .pr-table td:first-child { text-align: left; }
 .pr-ptp { flex: 1 1 300px; }
+/* Le transport MPEG-TS */
+.pr-ts-290 { flex: 3 1 560px; }
+.pr-ts-prog { flex: 2 1 360px; }
+.pr-ts-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); }
+.pr-ts-checks th, .pr-ts-checks td, .pr-ts-pids th, .pr-ts-pids td { white-space: nowrap; }
+.pr-ts-chk { font-size: 11.5px; font-weight: 500; letter-spacing: 0; color: var(--pr-hi); gap: 7px; }
+.pr-ts-foot { padding: 6px 12px 10px; font-size: 11px; }
+.pr-ts-origin { padding: 8px 12px 2px; font-size: 11.5px; }
+.pr-ts-origin.copy { color: var(--pr-a); }
+.pr-ts-svc { padding: 8px 12px; border-bottom: 1px solid #151820; display: flex; flex-direction: column; gap: 6px; }
+.pr-ts-svc:last-child { border-bottom: 0; }
+.pr-ts-svc-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12px; }
+.pr-ts-svc-h b { color: var(--pr-hi); font-weight: 600; }
+.pr-ts-svc-h .mono { font-size: 11px; }
+.pr-ts-es { display: flex; flex-wrap: wrap; gap: 4px; font-size: 11px; }
+.pr-ts-es span { display: inline-flex; align-items: center; gap: 6px; padding: 2px 7px; border: 1px solid var(--pr-line2); border-radius: 2px; color: var(--pr-hi); }
+.pr-ts-es em { font-style: normal; color: var(--pr-dim2); }
+.pr-ts-es i, .pr-ts-share i { display: inline-block; width: 7px; height: 7px; border-radius: 1px; background: #5b6175; }
+.pr .k-video { background: #6f8cff; } .pr .k-audio { background: #2fd27a; } .pr .k-subtitles, .pr .k-data { background: #c58cff; } .pr .k-table { background: #8b91a3; } .pr .k-null { background: #3a3f4d; }
+.pr-ts-share { display: inline-block; width: 44px; height: 6px; margin-right: 8px; background: #151820; border-radius: 1px; vertical-align: middle; overflow: hidden; }
+.pr-ts-share i { display: block; height: 100%; border-radius: 0; }
+.pr-table tr.pr-ts-missing td { background: rgba(255,176,32,.06); }
 
 /* La fenêtre de réglage d'un générateur : le réglage à gauche, l'aperçu à droite. */
 .st-modal.wide:has(.core-gen-edit) { width: min(1240px, 96vw); max-width: 96vw; }

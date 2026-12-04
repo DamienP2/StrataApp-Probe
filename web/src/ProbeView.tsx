@@ -12,7 +12,7 @@ import { useLive } from './probe/live';
 import { useScopes, type WaveMode } from './probe/scopes';
 import { useGrade, type Gamut, type Transfer } from './probe/grade';
 import {
-  EpgCard, HistoryPanel, Journal, LipSync, Loudness, Meters, Network, Phase, Reception, SpecBand, Spectrum,
+  EpgCard, HistoryPanel, Journal, LipSync, Loudness, Meters, Network, Phase, Reception, SpecBand, TransportPanels, Spectrum,
   TRANSFER_NAME, enc, flagText, fmt, sgn, usePlayedLevels, useSound,
   silentChannels, type History, type Source, type State,
   Receiving, deadLeg, lostOf, redundant,
@@ -156,7 +156,7 @@ export function ProbeView({ src, dimDb }: { src: Source; me: Me | null; dimDb: n
         <div className="pb-pane">
           {tab === 'status' && <StatusTab src={src} st={st} />}
           {tab === 'network' && <Network src={src} st={st} hist={hist} />}
-          {tab === 'packets' && (st?.ip ? <Reception src={src} st={st} hist={hist} /> : <Nothing text={t('Packet measures are for ST 2110 flows.')} />)}
+          {tab === 'packets' && (st?.ip ? <Reception src={src} st={st} hist={hist} /> : st?.ts ? <TransportPanels ts={st.ts} /> : <Nothing text={t('Packet measures are for ST 2110 flows and network streams.')} />)}
           {tab === 'video' && <VideoTab src={src} video={video} on={live.state === 'playing'} st={st} />}
           {tab === 'audio' && <AudioTab src={src} st={st} levels={levels} solo={solo} onSolo={toggleSolo} loud={loud} setLoud={setLoud} />}
           {tab === 'anc' && <AncTab st={st} />}
@@ -288,7 +288,14 @@ function Kpis({ src, st }: { src: Source; st: State | null }) {
     <div className="pb-kpis">
       {kpi(lo?.integrated != null ? 'ok' : '', t('Integrated loudness'), fmt(lo?.integrated), 'LUFS')}
       {kpi(lipOn ? (Math.abs(lip!.offset!) <= 5 ? 'ok' : 'warn') : '', t('AV sync'), lipOn ? sgn(lip!.offset) : '—', 'ms')}
-      {kpi(lost > 0 ? 'bad' : oneNet ? 'warn' : 'ok', t('Lost packets · {n} min', { n: window }), st?.ip ? String(lost) : '—', lost ? t('lost') : oneNet ? t('one network missing') : madeUp ? t('{n} made up by 2022-7', { n: madeUp.toLocaleString() }) : '')}
+      {st?.ts && !st.ip ? (
+        // Un flux réseau : les erreurs de continuité du transport (des paquets TS perdus).
+        (() => {
+          const cc = st.ts.checks?.find((c) => c.id === 'cc')?.recent ?? 0;
+          const min = Math.round((st.ts.recentS ?? 300) / 60);
+          return kpi(!st.ts.connected ? 'warn' : cc > 0 ? 'bad' : 'ok', t('Continuity · {n} min', { n: min }), st.ts.connected ? cc.toLocaleString() : '—', cc ? t('TS packets lost') : '');
+        })()
+      ) : kpi(lost > 0 ? 'bad' : oneNet ? 'warn' : 'ok', t('Lost packets · {n} min', { n: window }), st?.ip ? String(lost) : '—', lost ? t('lost') : oneNet ? t('one network missing') : madeUp ? t('{n} made up by 2022-7', { n: madeUp.toLocaleString() }) : '')}
       {kpi('', t('Bit rate'), st?.ip ? (mbps >= 1000 ? fmt(mbps / 1000, 2) : fmt(mbps, 1)) : '—', st?.ip ? (mbps >= 1000 ? 'Gb/s' : 'Mb/s') : '')}
       {src.audio.length === 0 && null}
     </div>

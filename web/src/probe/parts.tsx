@@ -102,6 +102,8 @@ export interface State {
   clock?: [number, number][];
   receiver?: { state: string; format?: string | null; frames: number; fps: number; channels: number; repeated: number; error?: string | null } | null;
   stream?: { state: string; source: string[]; format?: string | null; frames: number; fps: number; audio: boolean; decoder?: string | null; restarts: number; error?: string | null; bufferMs: number; repeated: number; dropped: number; service?: string | null; provider?: string | null; epg?: { now?: EpgEvent | null; next?: EpgEvent | null } | null } | null;
+  /** Le transport d'un flux réseau (MPEG-TS), lu sur le relais du Core. */
+  ts?: Transport | null;
   ip?: {
     redundant: boolean;
     /** La fenêtre des pertes récentes, en secondes. */
@@ -109,6 +111,20 @@ export interface State {
     ptp: { running: boolean; locked: boolean; portState?: string | null; grandmaster?: string | null; offsetNs?: number | null; jitterNs?: number | null; domain: number; message?: string | null };
     flows: { id: string; name: string; sender?: string | null; standard?: string; essence: string; red: string; blue?: string | null; io?: IoStatus | null }[];
   };
+}
+
+export interface Transport {
+  connected: boolean;
+  /** Le flux d'origine (multicast, tel qu'il arrive) ; sinon la copie remultiplexée par le Core. */
+  original?: boolean;
+  error?: string | null;
+  mbps?: number;
+  nullPct?: number;
+  packets?: number;
+  recentS?: number;
+  programs?: { number: number; pmtPid: number; pcrPid?: number | null; service?: string | null; provider?: string | null; streams: { pid: number; type: number; codec: string; kind: string; lang?: string | null }[] }[];
+  pids?: { pid: number; codec: string; kind: string; lang?: string | null; mbps: number; packets: number; cc: number; pcr: boolean; scrambled: boolean; missing: boolean }[];
+  checks?: { id: string; priority: number; total: number; recent: number; agoS?: number | null }[];
 }
 
 export interface Event {
@@ -266,6 +282,7 @@ export function eventText(e: { code: string; args: Record<string, unknown> }): s
     flowDownEnd: t('Flows receiving again'),
     ptpUnlocked: t('PTP not locked'),
     ptpUnlockedEnd: t('PTP locked again'),
+    ts: t('TR 101 290 {ref} {check}: {n} errors', { ...v, ref: TS_CHECKS[String(a.check)]?.[0] ?? '', check: TS_CHECKS[String(a.check)] ? t(TS_CHECKS[String(a.check)][1]) : String(a.check ?? '') }),
   };
   return m[e.code] ?? e.code;
 }
@@ -303,6 +320,12 @@ export function leds(src: Source, st: State | null): { label: string; cls: strin
     led('PTP', st.ip.ptp.locked ? 'g' : 'r', t('PTP clock'));
     const down = has(al, 'flowDown');
     led(st.ip.redundant ? 'R/B' : 'RTP', down ? 'r' : has(al, 'loss') ? 'a' : 'g', t('RTP packets'));
+  }
+  if (st?.ts) {
+    const c = st.ts.checks ?? [];
+    const p1 = c.some((x) => x.priority === 1 && x.recent > 0);
+    const p2 = c.some((x) => x.priority === 2 && x.recent > 0);
+    led('TS', !st.ts.connected ? 'o' : p1 ? 'r' : p2 ? 'a' : 'g', t('MPEG-TS transport (TR 101 290)'));
   }
   if (src.video && src.audio.length) {
     const o = st?.lipsync?.detected ? st.lipsync.offset : null;
@@ -1150,6 +1173,181 @@ export function Reception({ src, st, hist }: { src: Source; st: State; hist: His
         </section>
         <HistoryPanel hist={hist} big cursor={null} setCursor={() => {}} />
       </div>
+    </div>
+  );
+}
+
+/** Les contrôles ETSI TR 101 290 : (numéro, nom, ce qui est vérifié). */
+export const TS_CHECKS: Record<string, [string, string, string]> = {
+  syncLoss: ['1.1', 'TS sync loss', 'The 0x47 sync byte lost on several packets in a row'],
+  syncByte: ['1.2', 'Sync byte', 'A packet that does not start with 0x47'],
+  pat: ['1.3', 'PAT', 'PAT missing for more than 0.5 s, scrambled or wrong table on PID 0'],
+  cc: ['1.4', 'Continuity count', 'Packets lost, repeated twice or out of order on a PID'],
+  pmt: ['1.5', 'PMT', 'A PMT missing for more than 0.5 s or scrambled'],
+  pid: ['1.6', 'PID', 'A PID listed in a PMT not seen for 5 s'],
+  transport: ['2.1', 'Transport', 'Packets flagged as damaged by the sender (transport error indicator)'],
+  crc: ['2.2', 'CRC', 'A PAT, CAT, PMT, SDT or EIT table with a wrong CRC 32'],
+  pcrRepetition: ['2.3a', 'PCR repetition', 'More than 40 ms between two PCRs'],
+  pcrDiscontinuity: ['2.3b', 'PCR discontinuity', 'A PCR jump of more than 100 ms not announced'],
+  pts: ['2.5', 'PTS', 'More than 700 ms between two PTS of a stream'],
+  cat: ['2.6', 'CAT', 'A scrambled stream without CAT, or a wrong table on PID 1'],
+};
+
+const hexPid = (pid: number) => `0x${pid.toString(16).toUpperCase().padStart(4, '0')}`;
+const agoText = (s: number | null | undefined) => (s == null ? '—' : s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`);
+const KIND_LABEL: Record<string, string> = { video: 'Video', audio: 'Audio', data: 'Data', subtitles: 'Subtitles', table: 'Table', null: 'Padding', other: 'Other' };
+
+/** Le transport MPEG-TS d'un flux réseau : TR 101 290, programmes, PID. */
+export function TransportPanels({ ts }: { ts: Transport }) {
+  const checks = ts.checks ?? [];
+  const pids = ts.pids ?? [];
+  const programs = ts.programs ?? [];
+  const p1 = checks.filter((c) => c.priority === 1);
+  const p2 = checks.filter((c) => c.priority === 2);
+  const bad1 = p1.some((c) => c.recent > 0);
+  const bad2 = p2.some((c) => c.recent > 0);
+  const total = ts.mbps ?? 0;
+  const min = Math.round((ts.recentS ?? 300) / 60);
+  const table = (rows: typeof checks, prio: number) => (
+    <table className="mono">
+      <thead>
+        <tr>
+          <th scope="col">{t('Priority {n}', { n: prio })}</th>
+          <th scope="col">{t('Last {n} min', { n: min })}</th>
+          <th scope="col">{t('Total')}</th>
+          <th scope="col" title={t('Time since the last error')}>{t('Last')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((c) => {
+          const d = TS_CHECKS[c.id];
+          const cls = c.recent > 0 ? (prio === 1 ? 'r' : 'a') : 'g';
+          return (
+            <tr key={c.id}>
+              <td title={d ? t(d[2]) : undefined}>
+                <span className="pr-led pr-ts-chk">
+                  <i className={ts.connected ? cls : 'o'} />
+                  <span className="dim">{d?.[0]}</span> {d ? t(d[1]) : c.id}
+                </span>
+              </td>
+              <td className={c.recent > 0 ? cls : 'dim'}>{c.recent.toLocaleString()}</td>
+              <td className={c.total > 0 ? '' : 'dim'}>{c.total.toLocaleString()}</td>
+              <td className="dim">{agoText(c.agoS)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+  return (
+    <div className="pr-col">
+      <div className="pr-row">
+        <section className="pr-pn pr-ts-290" aria-label={t('ETSI TR 101 290')}>
+          <div className="pr-ph">
+            {t('ETSI TR 101 290')}
+            <span className="pr-note">{t('errors over the last {n} min, total since the probe opened', { n: min })}</span>
+            <span className="pr-grow" />
+            <span className="pr-led">
+              <i className={!ts.connected ? 'o' : bad1 ? 'r' : bad2 ? 'a' : 'g'} />
+              {!ts.connected ? t('NOT READ') : bad1 ? t('PRIORITY 1 ERRORS') : bad2 ? t('PRIORITY 2 ERRORS') : t('COMPLIANT')}
+            </span>
+          </div>
+          {!ts.connected && ts.error && <p className="pr-none">{t('The stream relay of the Core cannot be read: {e}', { e: friendly(ts.error) })}</p>}
+          <p className={`pr-none pr-ts-origin${ts.original ? '' : ' copy'}`}>
+            {ts.original
+              ? t('Measured on the original stream: the multicast packets as they arrive on the network.')
+              : t('Measured on the copy of the Core (remultiplexed when received): structure, bit rates and PTS are those of the source; continuity, PCR and tables are those of the copy. The original stream is read for UDP and RTP multicast inputs.')}
+          </p>
+          <div className="pr-ts-checks">
+            <div className="pr-table">{table(p1, 1)}</div>
+            <div className="pr-table">{table(p2, 2)}</div>
+          </div>
+          <p className="pr-none pr-ts-foot">{t('PCR accuracy (2.4) needs the arrival time of each packet on the network, which is not kept up to the probe: it is not measured.')}</p>
+        </section>
+        <section className="pr-pn pr-ts-prog" aria-label={t('Programs')}>
+          <div className="pr-ph">
+            {t('Programs')}
+            <span className="pr-count">{programs.length}</span>
+            <span className="pr-grow" />
+            <span className="pr-note mono">{`${fmt(total, 2)} Mb/s · ${t('{pct} % padding', { pct: fmt(ts.nullPct, 1) })}`}</span>
+          </div>
+          {programs.length === 0 && <p className="pr-none">{ts.connected ? t('No PAT received yet.') : '—'}</p>}
+          {programs.map((p) => (
+            <div key={p.number} className="pr-ts-svc">
+              <div className="pr-ts-svc-h">
+                <b>{p.service || t('Program {n}', { n: p.number })}</b>
+                {p.provider && <span className="dim">{p.provider}</span>}
+                <span className="pr-grow" />
+                <span className="dim mono">{`#${p.number} · PMT ${hexPid(p.pmtPid)}${p.pcrPid != null ? ` · PCR ${hexPid(p.pcrPid)}` : ''}`}</span>
+              </div>
+              <div className="pr-ts-es mono">
+                {p.streams.map((e) => (
+                  <span key={e.pid} title={`stream_type 0x${e.type.toString(16).padStart(2, '0')}`}>
+                    <i className={`k-${e.kind}`} />
+                    {e.codec}
+                    {e.lang ? ` · ${e.lang}` : ''}
+                    <em>{hexPid(e.pid)}</em>
+                  </span>
+                ))}
+                {p.streams.length === 0 && <span className="dim">{t('No PMT received yet.')}</span>}
+              </div>
+            </div>
+          ))}
+        </section>
+      </div>
+      <section className="pr-pn" aria-label={t('PIDs')}>
+        <div className="pr-ph">
+          {t('PIDs')}
+          <span className="pr-count">{pids.length}</span>
+          <span className="pr-note">{t('{n} packets read', { n: (ts.packets ?? 0).toLocaleString() })}</span>
+        </div>
+        <div className="pr-table pr-ts-pids">
+          <table className="mono">
+            <thead>
+              <tr>
+                <th scope="col">PID</th>
+                <th scope="col">{t('Content')}</th>
+                <th scope="col">{t('Type')}</th>
+                <th scope="col">{t('Bit rate')}</th>
+                <th scope="col">{t('Share')}</th>
+                <th scope="col">{t('Packets')}</th>
+                <th scope="col" title={t('Continuity errors')}>CC</th>
+                <th scope="col">PCR</th>
+                <th scope="col">{t('Scr.')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pids.map((p) => {
+                const share = total > 0 ? (p.mbps / total) * 100 : 0;
+                return (
+                  <tr key={p.pid} className={p.missing ? 'pr-ts-missing' : undefined}>
+                    <td>
+                      {hexPid(p.pid)} <span className="dim">{p.pid}</span>
+                    </td>
+                    <td className={p.missing ? 'a' : ''}>
+                      {p.kind === 'null' || p.codec === 'Unknown' ? t(p.codec) : p.codec}
+                      {p.lang ? ` · ${p.lang}` : ''}
+                      {p.missing ? ` · ${t('missing')}` : ''}
+                    </td>
+                    <td className="dim">{t(KIND_LABEL[p.kind] ?? p.kind)}</td>
+                    <td>{`${fmt(p.mbps, p.mbps < 0.1 ? 3 : 2)} Mb/s`}</td>
+                    <td>
+                      <span className="pr-ts-share">
+                        <i style={{ width: `${Math.min(100, share)}%` }} className={`k-${p.kind}`} />
+                      </span>
+                      {`${fmt(share, 1)} %`}
+                    </td>
+                    <td>{p.packets.toLocaleString()}</td>
+                    <td className={p.cc ? 'r' : 'dim'}>{p.cc.toLocaleString()}</td>
+                    <td className={p.pcr ? 'g' : 'dim'}>{p.pcr ? '●' : '—'}</td>
+                    <td className={p.scrambled ? 'a' : 'dim'}>{p.scrambled ? t('yes') : '—'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }

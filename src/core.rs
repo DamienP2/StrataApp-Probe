@@ -32,6 +32,14 @@ pub struct Source {
     /// ST 2110 reçu : le nom de l'émetteur et sa norme (« CAM 1 (2110-20) »).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sender: Option<String>,
+    /// Le relais du flux encodé (`tcp://127.0.0.1:<port>`, MPEG-TS) : le flux d'origine d'un
+    /// flux réseau, que l'analyse de transport lit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+    /// Le flux d'origine d'une entrée UDP ou RTP multicast, octet pour octet (le relais est un
+    /// nouveau multiplex) : ce que l'analyse du transport lit d'abord.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
