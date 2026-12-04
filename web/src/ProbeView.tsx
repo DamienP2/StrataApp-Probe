@@ -215,7 +215,7 @@ function Picture(p: { src: Source; st: State | null; live: ReturnType<typeof use
         <div className={hasVideo ? 'pic' : 'pic audio'}>
           <video ref={video} playsInline className={hasVideo ? '' : 'pr-hidden'} />
           {hasVideo && <canvas ref={graded} className={gradeOn ? 'pr-graded' : 'pr-graded off'} aria-hidden="true" />}
-          {st?.settling ? <Receiving /> : hasVideo && live.state !== 'playing' && <div className="pb-lost">{live.state === 'connecting' ? t('Connecting…') : t('No picture')}</div>}
+          {st?.settling || st?.disconnected ? <Receiving off={st?.disconnected} /> : hasVideo && live.state !== 'playing' && <div className="pb-lost">{live.state === 'connecting' ? t('Connecting…') : t('No picture')}</div>}
           {cc && st?.data?.captions && (
             <div className="pb-cc" aria-live="polite">
               {(st.data.ccText ?? []).map((l, i) => (

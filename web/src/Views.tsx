@@ -138,7 +138,7 @@ function Tile({ x, live, listening, sound, onSelect, onOpen }: { x: Overview['so
         <div className="pic">
           <video ref={video} playsInline muted={!listening} className={hasVideo ? '' : 'pr-hidden'} />
           {!hasVideo && <span className="msg">{t('Sound only')}</span>}
-          {x.settling ? <Receiving /> : hasVideo && lv.state !== 'playing' && <span className="msg">{live ? t('Connecting…') : t('Live picture off (too many tiles)')}</span>}
+          {x.settling || x.disconnected ? <Receiving off={x.disconnected} /> : hasVideo && lv.state !== 'playing' && <span className="msg">{live ? t('Connecting…') : t('Live picture off (too many tiles)')}</span>}
           {x.timecode && <span className="tc">{x.timecode}</span>}
           {alarm && (
             <Flag className="flag" tone={bad ? 'live' : 'warn'}>

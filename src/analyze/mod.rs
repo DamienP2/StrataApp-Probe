@@ -1033,6 +1033,10 @@ async fn state(
         if st["settling"] == true {
             v["settling"] = json!(true);
         }
+        // Un récepteur 2110 que le contrôleur NMOS a débranché : « Non connecté ».
+        if st["source"]["disconnected"] == true {
+            v["disconnected"] = json!(true);
+        }
         if !st["ip"].is_null() {
             v["ip"]["ptp"] = st["ptp"].clone();
         }
@@ -1276,6 +1280,7 @@ async fn overview(
                     "alarms": session.history.lock().unwrap().active(t),
                     "watched": session.pinned.load(Ordering::Relaxed),
                     "settling": st["settling"] == true,
+                    "disconnected": st["source"]["disconnected"] == true,
                 })
             })
             .collect();

@@ -75,6 +75,8 @@ export interface State {
   starting?: boolean;
   /** La réception n'est pas encore stable (elle part, ou le Core vient de relancer sa lecture). */
   settling?: boolean;
+  /** Un récepteur 2110 que le contrôleur NMOS a débranché. */
+  disconnected?: boolean;
   source?: Source;
   format?: string | null;
   video?: { luma: number; black: boolean; gamut: number } | null;
@@ -126,12 +128,19 @@ export interface History {
 }
 
 export interface Overview {
-  sources: { source: Source; format?: string | null; picture: boolean; levels: number[]; integrated?: number | null; timecode?: string | null; lipsync?: number | null; alarms: Alarm[]; watched: boolean; settling?: boolean }[];
+  sources: { source: Source; format?: string | null; picture: boolean; levels: number[]; integrated?: number | null; timecode?: string | null; lipsync?: number | null; alarms: Alarm[]; watched: boolean; settling?: boolean; disconnected?: boolean }[];
 }
 
 /** « Réception en cours » : une source qui part, ou dont le Core vient de reprendre la lecture.
  * Un panneau le dit sur son image, qui va et vient pendant ce temps. */
-export function Receiving() {
+export function Receiving({ off = false }: { off?: boolean }) {
+  // Débranchée par le contrôleur NMOS : « Non connecté », sans rotation.
+  if (off)
+    return (
+      <div className="pb-rx" role="status">
+        {t('Not connected')}
+      </div>
+    );
   return (
     <div className="pb-rx" role="status">
       <i className="pb-rx-spin" />
@@ -389,7 +398,7 @@ export function Instruments(p: { src: Source; st: State | null; hist: History | 
                 </button>
               </div>
             )}
-            {st?.settling ? <Receiving /> : hasVideo && live.state !== 'playing' && <div className="pr-empty mono">{live.state === 'connecting' ? t('Connecting…') : t('No picture')}</div>}
+            {st?.settling || st?.disconnected ? <Receiving off={st?.disconnected} /> : hasVideo && live.state !== 'playing' && <div className="pr-empty mono">{live.state === 'connecting' ? t('Connecting…') : t('No picture')}</div>}
             {hasVideo && ov.zones && (
               <>
                 <div className="pr-safe a" aria-hidden="true" />
