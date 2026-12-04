@@ -57,7 +57,7 @@ export interface IoStatus {
   unrecovered: number;
   legs: { packets: number; lost: number }[];
   /** Les pertes des dernières minutes (`ip.recentS`) : les compteurs ci-dessus courent depuis l'ouverture du flux. */
-  recent?: { lost: number; unrecovered: number; legs: number[] };
+  recent?: { lost: number; unrecovered: number; legs: number[]; legPackets?: number[] };
   rtpLateUs?: number | null;
   rtpLateMinUs?: number | null;
   rtpLateMaxUs?: number | null;
@@ -156,6 +156,25 @@ export function Receiving({ off = false }: { off?: boolean }) {
 export type View = 'inst' | 'mosaic' | 'net' | 'hist';
 
 export const enc = encodeURIComponent;
+
+/** Un flux reçu sur les deux réseaux (SMPTE 2022-7). */
+export const redundant = (io: IoStatus | null | undefined) => (io?.legs?.length ?? 0) >= 2;
+
+/** En 2022-7, le réseau `i` ne reçoit rien (l'autre, si) : MTL y compte chaque paquet comme manquant. */
+export function deadLeg(io: IoStatus | null | undefined, i: number): boolean {
+  if (!io || !redundant(io)) return false;
+  if ((io.legs[i]?.packets ?? 0) === 0) return true;
+  const p = io.recent?.legPackets;
+  return !!p && p[i] === 0 && p.some((n) => n > 0);
+}
+
+/** Les paquets perdus d'un flux sur les dernières minutes, comme le Core les compte : en 2022-7,
+ *  seulement ceux qu'aucun des deux réseaux n'a apportés. */
+export function lostOf(io: IoStatus | null | undefined): number {
+  if (!io) return 0;
+  const unrec = io.recent?.unrecovered ?? io.unrecovered;
+  return redundant(io) ? unrec : Math.max(io.recent?.lost ?? io.lost, unrec);
+}
 export const KIND: Record<Source['kind'], string> = { sdi: 'SDI', '2110': 'ST 2110', audio: 'ST 2110-30', stream: 'Network stream', ndi: 'NDI', pattern: 'Test patterns', mxl: 'MXL' };
 /** Le type d'une source, tel qu'on le range dans la liste. */
 export const typeOf = (s: Source) => (s.key.startsWith('aes67/') ? 'AES67' : s.key.startsWith('ndi-in/') || s.kind === 'ndi' ? 'NDI' : t(KIND[s.kind]));
@@ -1189,8 +1208,8 @@ export function Network({ src, st, hist }: { src: Source; st: State | null; hist
                     </td>
                     <td className={io?.state === 'running' ? 'g' : 'a'}>{io?.state ?? '—'}</td>
                     <td>{io ? io.packets.toLocaleString() : '—'}</td>
-                    <td title={io ? since(ip.redundant ? io.legs[0]?.lost ?? 0 : io.lost) : undefined}>{io ? (ip.redundant ? io.recent?.legs[0] ?? io.legs[0]?.lost ?? 0 : io.recent?.lost ?? io.lost).toLocaleString() : '—'}</td>
-                    {ip.redundant && <td title={io ? since(io.legs[1]?.lost ?? 0) : undefined}>{io ? (io.recent?.legs[1] ?? io.legs[1]?.lost ?? 0).toLocaleString() : '—'}</td>}
+                    {deadLeg(io, 0) ? <td className="a">{t('nothing received')}</td> : <td title={io ? since(ip.redundant ? io.legs[0]?.lost ?? 0 : io.lost) : undefined}>{io ? (ip.redundant ? io.recent?.legs[0] ?? io.legs[0]?.lost ?? 0 : io.recent?.lost ?? io.lost).toLocaleString() : '—'}</td>}
+                    {ip.redundant && (deadLeg(io, 1) ? <td className="a">{t('nothing received')}</td> : <td title={io ? since(io.legs[1]?.lost ?? 0) : undefined}>{io ? (io.recent?.legs[1] ?? io.legs[1]?.lost ?? 0).toLocaleString() : '—'}</td>)}
                     {ip.redundant && (
                       <td className={(io?.recent?.unrecovered ?? io?.unrecovered) ? 'r' : 'g'} title={io ? since(io.unrecovered) : undefined}>
                         {io ? (io.recent?.unrecovered ?? io.unrecovered).toLocaleString() : '—'}

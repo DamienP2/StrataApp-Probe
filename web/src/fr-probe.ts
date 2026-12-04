@@ -68,6 +68,8 @@ export const frProbe: Record<string, string> = {
   'no sync test pattern': 'pas de mire de synchro',
   'not locked': 'non verrouillé',
   recovered: 'récupérés',
+  'one network missing': 'un réseau manque',
+  '{n} made up by 2022-7': '{n} rattrapés (2022-7)',
   'Server time': 'Heure du serveur',
   'Server administrator': 'Administrateur des serveurs',
   Sources: 'Sources',

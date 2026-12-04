@@ -15,7 +15,7 @@ import {
   EpgCard, HistoryPanel, Journal, LipSync, Loudness, Meters, Network, Phase, Reception, SpecBand, Spectrum,
   TRANSFER_NAME, enc, flagText, fmt, sgn, usePlayedLevels, useSound,
   silentChannels, type History, type Source, type State,
-  Receiving,
+  Receiving, deadLeg, lostOf, redundant,
 } from './probe/parts';
 
 export interface Me {
@@ -276,8 +276,11 @@ function Kpis({ src, st }: { src: Source; st: State | null }) {
   const lipOn = !!lip?.detected && lip.offset != null;
   const flows = st?.ip?.flows ?? [];
   // Sur les dernières minutes : les compteurs du Core gardent pour toujours les pertes du branchement.
-  const lost = flows.reduce((n, f) => n + (f.io?.recent?.lost ?? f.io?.lost ?? 0), 0);
-  const unrec = flows.reduce((n, f) => n + (f.io?.recent?.unrecovered ?? f.io?.unrecovered ?? 0), 0);
+  // Perdus : comme le Core, en 2022-7 seulement ce qu'aucun des deux réseaux n'a apporté.
+  const lost = flows.reduce((n, f) => n + lostOf(f.io), 0);
+  const oneNet = flows.some((f) => deadLeg(f.io, 0) || deadLeg(f.io, 1));
+  // Manquants sur un réseau, rattrapés par l'autre (hors réseau qui ne reçoit rien).
+  const madeUp = flows.reduce((n, f) => n + (redundant(f.io) && !oneNet ? Math.max(0, (f.io?.recent?.lost ?? 0) - (f.io?.recent?.unrecovered ?? 0)) : 0), 0);
   const window = Math.round((st?.ip?.recentS ?? 300) / 60);
   const mbps = flows.reduce((n, f) => n + (f.io?.mbps ?? 0), 0);
   const kpi = (cls: string, label: string, value: string, unit: string) => <Kpi tone={cls === 'ok' || cls === 'warn' || cls === 'bad' ? cls : undefined} label={label} value={value} unit={unit} />;
@@ -285,7 +288,7 @@ function Kpis({ src, st }: { src: Source; st: State | null }) {
     <div className="pb-kpis">
       {kpi(lo?.integrated != null ? 'ok' : '', t('Integrated loudness'), fmt(lo?.integrated), 'LUFS')}
       {kpi(lipOn ? (Math.abs(lip!.offset!) <= 5 ? 'ok' : 'warn') : '', t('AV sync'), lipOn ? sgn(lip!.offset) : '—', 'ms')}
-      {kpi(unrec > 0 ? 'bad' : lost > 0 ? 'warn' : 'ok', t('Lost packets · {n} min', { n: window }), st?.ip ? String(unrec || lost) : '—', unrec ? t('lost') : lost ? t('recovered') : '')}
+      {kpi(lost > 0 ? 'bad' : oneNet ? 'warn' : 'ok', t('Lost packets · {n} min', { n: window }), st?.ip ? String(lost) : '—', lost ? t('lost') : oneNet ? t('one network missing') : madeUp ? t('{n} made up by 2022-7', { n: madeUp.toLocaleString() }) : '')}
       {kpi('', t('Bit rate'), st?.ip ? (mbps >= 1000 ? fmt(mbps / 1000, 2) : fmt(mbps, 1)) : '—', st?.ip ? (mbps >= 1000 ? 'Gb/s' : 'Mb/s') : '')}
       {src.audio.length === 0 && null}
     </div>

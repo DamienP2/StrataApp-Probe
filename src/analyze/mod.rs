@@ -339,7 +339,7 @@ struct IpTrack {
     name: String,
     lost: Option<u64>,
     unrecovered: Option<u64>,
-    recent: Recent,
+    recent: Recent<6>,
 }
 
 /// La fenêtre des pertes affichées : les compteurs du Core courent depuis l'ouverture du flux, et
@@ -347,15 +347,16 @@ struct IpTrack {
 const RECENT: Duration = Duration::from_secs(300);
 
 /// Les pertes d'un flux sur les dernières minutes (`RECENT`), d'après ses compteurs cumulés :
-/// manquants, perdus pour de bon, manquants du réseau rouge, du bleu.
+/// manquants, perdus pour de bon, manquants du réseau rouge, du bleu, paquets reçus du rouge,
+/// du bleu.
 #[derive(Default)]
-struct Recent {
-    samples: VecDeque<(Instant, [u64; 4])>,
+struct Recent<const N: usize> {
+    samples: VecDeque<(Instant, [u64; N])>,
 }
 
-impl Recent {
+impl<const N: usize> Recent<N> {
     /// Les compteurs lus à `at` ; rend ce qui s'y est ajouté dans la fenêtre.
-    fn push(&mut self, at: Instant, now: [u64; 4]) -> [u64; 4] {
+    fn push(&mut self, at: Instant, now: [u64; N]) -> [u64; N] {
         // Un compteur revenu en arrière : le flux a été rouvert, on repart de là.
         if self
             .samples
@@ -372,6 +373,23 @@ impl Recent {
         let base = self.samples[0].1;
         std::array::from_fn(|i| now[i] - base[i])
     }
+}
+
+/// Les paquets perdus d'une seconde, comme le Core les compte : en 2022-7, seulement ceux
+/// qu'aucun des deux réseaux n'a apportés (`u`). Ceux qui manquent sur un réseau sont rattrapés
+/// par l'autre ; sur un réseau qui ne reçoit rien, MTL les compte même tous un par un.
+/// Sans 2022-7, les trous dans la suite des paquets (`d`) sont des pertes.
+fn lost_in(io: &Value, d: u64, u: u64) -> u64 {
+    if redundant(io) {
+        u
+    } else {
+        d.max(u)
+    }
+}
+
+/// Un flux reçu sur les deux réseaux (SMPTE 2022-7).
+fn redundant(io: &Value) -> bool {
+    io["legs"].as_array().is_some_and(|l| l.len() >= 2)
 }
 
 /// Ajoute à l'état d'une source les pertes récentes de chacun de ses flux (`io.recent`).
@@ -399,9 +417,16 @@ fn note_recent(st: &mut Value, ips: &mut [IpTrack], at: Instant) {
             n(&io["unrecovered"]),
             n(&io["legs"][0]["lost"]),
             n(&io["legs"][1]["lost"]),
+            n(&io["legs"][0]["packets"]),
+            n(&io["legs"][1]["packets"]),
         ];
-        let [lost, unrecovered, red, blue] = track.recent.push(at, now);
-        io["recent"] = json!({ "lost": lost, "unrecovered": unrecovered, "legs": [red, blue] });
+        let [lost, unrecovered, red, blue, red_in, blue_in] = track.recent.push(at, now);
+        io["recent"] = json!({
+            "lost": lost,
+            "unrecovered": unrecovered,
+            "legs": [red, blue],
+            "legPackets": [red_in, blue_in],
+        });
     }
 }
 
@@ -953,10 +978,10 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                             "unrecovered",
                             json!({ "flow": f.name, "n": u }),
                         );
-                    } else if d > 0 {
+                    } else if d > 0 && !redundant(io) {
                         h.event(t, Level::Warn, "loss", json!({ "flow": f.name, "n": d }));
                     }
-                    lost_s += d.max(u);
+                    lost_s += lost_in(io, d, u);
                     f.lost = Some(lost);
                     f.unrecovered = Some(unrec);
                     if Some(&f.id) == video_flow.as_ref()
@@ -1419,7 +1444,7 @@ mod tests {
         use std::time::{Duration, Instant};
         let t0 = Instant::now();
         let at = |s: u64| t0 + Duration::from_secs(s);
-        let mut r = Recent::default();
+        let mut r = Recent::<4>::default();
         // Déjà 1805 paquets perdus au branchement quand on commence à regarder : pas comptés.
         assert_eq!(r.push(at(0), [1805, 0, 1805, 0]), [0; 4]);
         assert_eq!(r.push(at(1), [1805, 0, 1805, 0]), [0; 4]);
@@ -1468,6 +1493,19 @@ mod tests {
         note_recent(&mut st, &mut ips, at);
         assert_eq!(st["ip"]["recentS"], json!(RECENT.as_secs()));
         assert!(st["ip"]["flows"][0]["io"]["recent"].is_object(), "{st}");
+    }
+
+    /// En 2022-7, les paquets qui manquent sur un réseau et que l'autre apporte ne sont pas des
+    /// pertes (le Core n'en signale pas) ; un réseau qui ne reçoit rien non plus.
+    #[test]
+    fn only_packets_lost_on_both_networks_count() {
+        let both =
+            json!({ "legs": [{ "packets": 9000, "lost": 0 }, { "packets": 0, "lost": 9000 }] });
+        assert_eq!(lost_in(&both, 9000, 0), 0);
+        assert_eq!(lost_in(&both, 9000, 3), 3);
+        let one = json!({ "legs": [{ "packets": 9000, "lost": 4 }] });
+        assert_eq!(lost_in(&one, 4, 0), 4);
+        assert_eq!(lost_in(&one, 4, 6), 6);
     }
 
     #[test]
