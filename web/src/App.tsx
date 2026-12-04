@@ -115,7 +115,7 @@ function Main({ me }: { me: Me }) {
       <>
         <SrcLogo s={src} size={20} />
         {src.label}
-        <span className="st-badge">{src.kind === '2110' ? 'ST 2110' : src.kind === 'pattern' ? t('Test pattern') : src.kind.toUpperCase()}</span>
+        <span className="st-badge">{src.sender ?? (src.kind === '2110' ? 'ST 2110' : src.kind === 'pattern' ? t('Test pattern') : src.kind.toUpperCase())}</span>
       </>
     ) : (
       t(RAIL.find(([v]) => v === view)?.[2] ?? 'Settings')
@@ -205,7 +205,7 @@ function Main({ me }: { me: Me }) {
                 >
                   <SrcLogo s={s} size={16} />
                   {s.label}
-                  <small>{s.kind === '2110' ? '2110' : s.kind === 'pattern' ? t('Test pattern') : s.kind.toUpperCase()}</small>
+                  <small>{s.sender ?? (s.kind === '2110' ? '2110' : s.kind === 'pattern' ? t('Test pattern') : s.kind.toUpperCase())}</small>
                 </button>
               ))}
               <button type="button" className="add" title={t('Add a source of the Core')} aria-label={t('Add a source of the Core')} onClick={(e) => openContextMenu(e, addMenu())}>

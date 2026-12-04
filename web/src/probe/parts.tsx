@@ -25,6 +25,8 @@ export interface Source {
   data?: string | null;
   /** Le logo donné dans le Core. */
   logo?: string;
+  /** ST 2110 reçu : le nom de l'émetteur et sa norme (« CAM 1 (2110-20) »). */
+  sender?: string;
 }
 
 /** Le logo d'une source (donné dans le Core), s'il y en a un. */
@@ -99,7 +101,7 @@ export interface State {
   ip?: {
     redundant: boolean;
     ptp: { running: boolean; locked: boolean; portState?: string | null; grandmaster?: string | null; offsetNs?: number | null; jitterNs?: number | null; domain: number; message?: string | null };
-    flows: { id: string; name: string; essence: string; red: string; blue?: string | null; io?: IoStatus | null }[];
+    flows: { id: string; name: string; sender?: string | null; standard?: string; essence: string; red: string; blue?: string | null; io?: IoStatus | null }[];
   };
 }
 
@@ -1164,7 +1166,7 @@ export function Network({ src, st, hist }: { src: Source; st: State | null; hist
                 const io = f.io;
                 return (
                   <tr key={f.id}>
-                    <td>{f.name}</td>
+                    <td title={f.sender ? f.name : undefined}>{f.standard ? `${f.sender || f.name} (${f.standard})` : f.name}</td>
                     <td className="dim">
                       {f.red}
                       {f.blue ? ` · ${f.blue}` : ''}

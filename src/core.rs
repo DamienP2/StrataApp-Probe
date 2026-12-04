@@ -29,6 +29,9 @@ pub struct Source {
     /// Le logo donné à la source dans le Core (`data:image/…;base64,…`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
+    /// ST 2110 reçu : le nom de l'émetteur et sa norme (« CAM 1 (2110-20) »).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
