@@ -280,7 +280,7 @@ export function leds(src: Source, st: State | null): { label: string; cls: strin
   if (src.video) led('VID', has(al, 'noPicture') ? 'r' : has(al, 'black', 'frozen', 'gamut') ? 'a' : st?.video ? 'g' : 'o', t('Picture'));
   if (src.audio.length) led('AUD', has(al, 'noSound') ? 'r' : has(al, 'silence', 'clip') ? 'a' : st?.audio ? 'g' : 'o', t('Sound'));
   if (src.data) led('ANC', st?.data?.timecode || st?.data?.captions ? 'g' : 'o', t('Ancillary data'));
-  if (st?.ip) {
+  if (st?.ip?.ptp) {
     led('PTP', st.ip.ptp.locked ? 'g' : 'r', t('PTP clock'));
     const down = has(al, 'flowDown');
     led(st.ip.redundant ? 'R/B' : 'RTP', down ? 'r' : has(al, 'loss') ? 'a' : 'g', t('RTP packets'));

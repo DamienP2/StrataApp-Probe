@@ -375,9 +375,14 @@ impl Recent {
 }
 
 /// Ajoute à l'état d'une source les pertes récentes de chacun de ses flux (`io.recent`).
+/// Rien pour une source qui n'est pas en IP : écrire `ip` lui en créerait un, et l'interface la
+/// prendrait pour un flux ST 2110.
 fn note_recent(st: &mut Value, ips: &mut [IpTrack], at: Instant) {
-    st["ip"]["recentS"] = json!(RECENT.as_secs());
-    let Some(flows) = st["ip"]["flows"].as_array_mut() else {
+    let Some(ip) = st.get_mut("ip").filter(|ip| ip.is_object()) else {
+        return;
+    };
+    ip["recentS"] = json!(RECENT.as_secs());
+    let Some(flows) = ip["flows"].as_array_mut() else {
         return;
     };
     for f in flows {
@@ -1439,6 +1444,31 @@ mod tests {
     }
 
     use super::*;
+
+    /// Une source qui n'est pas en IP (mire, SDI, NDI…) n'a pas de bloc `ip` : les pertes récentes
+    /// ne lui en créent pas (l'interface la prendrait pour un flux ST 2110 et planterait).
+    #[test]
+    fn recent_losses_leave_other_sources_alone() {
+        let at = std::time::Instant::now();
+        let mut st = json!({ "frames": [] });
+        note_recent(&mut st, &mut [], at);
+        assert!(st.get("ip").is_none(), "{st}");
+        let mut st = json!({ "ip": null });
+        note_recent(&mut st, &mut [], at);
+        assert!(st["ip"].is_null(), "{st}");
+        // Une source IP : la fenêtre et les pertes de chaque flux.
+        let mut st = json!({ "ip": { "flows": [{ "id": "v", "io": { "lost": 3, "unrecovered": 0, "legs": [] } }] } });
+        let mut ips = [IpTrack {
+            id: "v".into(),
+            name: "v".into(),
+            lost: None,
+            unrecovered: None,
+            recent: Recent::default(),
+        }];
+        note_recent(&mut st, &mut ips, at);
+        assert_eq!(st["ip"]["recentS"], json!(RECENT.as_secs()));
+        assert!(st["ip"]["flows"][0]["io"]["recent"].is_object(), "{st}");
+    }
 
     #[test]
     fn channel_lists() {

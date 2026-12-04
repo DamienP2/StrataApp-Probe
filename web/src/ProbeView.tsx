@@ -194,7 +194,7 @@ function Picture(p: { src: Source; st: State | null; live: ReturnType<typeof use
   // source HDR ou en Rec. 2020, les sous-titres seulement s'il y en a.
   const converts = lut && (transfer !== 'sdr' || gamut === '2020');
   const alarms = (st?.alarms ?? []).filter((x) => x.level !== 'info');
-  const legs = st?.ip?.flows.find((f) => f.essence === 'video')?.io?.legs ?? [];
+  const legs = st?.ip?.flows?.find((f) => f.essence === 'video')?.io?.legs ?? [];
   return (
     <>
       <div className="pb-lhead">
