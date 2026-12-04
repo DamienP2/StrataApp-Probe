@@ -101,7 +101,7 @@ export interface State {
   /** L'horloge du flux joué : [temps dans le flux (s), index MXL du son à cet instant]. */
   clock?: [number, number][];
   receiver?: { state: string; format?: string | null; frames: number; fps: number; channels: number; repeated: number; error?: string | null } | null;
-  stream?: { state: string; source: string[]; format?: string | null; frames: number; fps: number; audio: boolean; decoder?: string | null; restarts: number; error?: string | null; bufferMs: number; repeated: number; dropped: number; service?: string | null; provider?: string | null; epg?: { now?: EpgEvent | null; next?: EpgEvent | null } | null } | null;
+  stream?: { state: string; source: string[]; format?: string | null; frames: number; fps: number; audio: boolean; decoder?: string | null; restarts: number; error?: string | null; bufferMs: number; repeated: number; dropped: number; service?: string | null; provider?: string | null; epg?: { now?: EpgEvent | null; next?: EpgEvent | null } | null; srt?: SrtLink | null } | null;
   /** Le transport d'un flux réseau (MPEG-TS), lu sur le relais du Core. */
   ts?: Transport | null;
   ip?: {
@@ -111,6 +111,31 @@ export interface State {
     ptp: { running: boolean; locked: boolean; portState?: string | null; grandmaster?: string | null; offsetNs?: number | null; jitterNs?: number | null; domain: number; message?: string | null };
     flows: { id: string; name: string; sender?: string | null; standard?: string; essence: string; red: string; blue?: string | null; io?: IoStatus | null }[];
   };
+}
+
+/** Le lien SRT d'une entrée que le Core reçoit lui-même (libsrt), mesuré chaque seconde. */
+export interface SrtLink {
+  mode: 'caller' | 'listener' | 'rendezvous';
+  state: 'connecting' | 'listening' | 'connected';
+  error?: string | null;
+  peer?: string | null;
+  streamId?: string | null;
+  peerVersion?: string | null;
+  connectedSince?: number | null;
+  connections: number;
+  encryption?: string | null;
+  rttMs: number;
+  rateMbps: number;
+  linkMbps: number;
+  latencyMs: number;
+  bufferMs: number;
+  received: number;
+  lost: number;
+  retransmitted: number;
+  dropped: number;
+  belated: number;
+  undecrypted: number;
+  history: { t: number; rttMs: number; mbps: number; lost: number; retransmitted: number; dropped: number; bufferMs: number }[];
 }
 
 export interface Transport {
@@ -1173,7 +1198,128 @@ export function Reception({ src, st, hist }: { src: Source; st: State; hist: His
         </section>
         <HistoryPanel hist={hist} big cursor={null} setCursor={() => {}} />
       </div>
+      {s?.srt && <SrtPanel link={s.srt} />}
     </div>
+  );
+}
+
+const SRT_MODE: Record<SrtLink['mode'], string> = { caller: 'caller', listener: 'listener', rendezvous: 'rendezvous' };
+const SRT_CRYPT: Record<string, string> = { none: 'none', secured: 'AES, secured', securing: 'securing', 'no passphrase': 'the sender has no passphrase', 'bad passphrase': 'wrong passphrase' };
+
+/** Une courbe sur les 5 dernières minutes (une valeur par seconde ; les trous restent vides). */
+function SrtChart({ link, label, series, unit, color, bars }: { link: SrtLink; label: string; series: (h: SrtLink['history'][number]) => number; unit: string; color: string; bars?: boolean }) {
+  const w = 300;
+  const h = 46;
+  const now = link.history.length ? link.history[link.history.length - 1].t : 0;
+  const pts = link.history.map((x) => ({ x: w - (now - x.t), v: series(x) })).filter((p) => p.x >= 0);
+  const max = Math.max(...pts.map((p) => p.v), bars ? 1 : 0.001);
+  const y = (v: number) => h - 2 - (v / max) * (h - 6);
+  let d = '';
+  pts.forEach((p, i) => {
+    const prev = pts[i - 1];
+    d += `${prev && p.x - prev.x === 1 ? 'L' : 'M'}${p.x} ${y(p.v).toFixed(1)}`;
+  });
+  const last = pts.length ? pts[pts.length - 1].v : null;
+  return (
+    <div className="pr-srt-chart">
+      <div className="pr-srt-cap">
+        <span>{label}</span>
+        <b className="mono">{last == null ? '—' : `${fmt(last, unit === 'ms' ? 1 : bars ? 0 : 1)} ${unit}`}</b>
+        <span className="dim mono">{`max ${fmt(max, bars ? 0 : 1)}`}</span>
+      </div>
+      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label={label}>
+        <line x1="0" x2={w} y1={h - 2} y2={h - 2} className="pr-srt-base" />
+        {bars ? pts.filter((p) => p.v > 0).map((p) => <rect key={p.x} x={p.x - 0.5} y={y(p.v)} width="1.6" height={h - 2 - y(p.v)} fill={color} />) : <path d={d} fill="none" stroke={color} strokeWidth="1.5" vectorEffect="non-scaling-stroke" />}
+      </svg>
+    </div>
+  );
+}
+
+/** Le lien SRT : état, aller-retour, débit, latence négociée, pertes et retransmissions. */
+export function SrtPanel({ link }: { link: SrtLink }) {
+  const on = link.state === 'connected';
+  const since = link.connectedSince ? Math.max(0, Math.round((Date.now() - link.connectedSince) / 1000)) : null;
+  const recent = link.history.slice(-300);
+  const sum = (k: 'lost' | 'retransmitted' | 'dropped') => recent.reduce((a, x) => a + x[k], 0);
+  const lostPct = link.received + link.lost > 0 ? (100 * link.lost) / (link.received + link.lost) : 0;
+  const crypt = link.encryption ? SRT_CRYPT[link.encryption] ?? link.encryption : null;
+  return (
+    <section className="pr-pn pr-srt" aria-label={t('SRT link')}>
+      <div className="pr-ph">
+        {t('SRT link · {mode}', { mode: t(SRT_MODE[link.mode]) })}
+        <span className="pr-note">{t('measured by the Core, once a second')}</span>
+        <span className="pr-grow" />
+        <span className="pr-led">
+          <i className={on ? 'g' : link.error ? 'r' : 'a'} />
+          {on ? t('CONNECTED') : link.state === 'listening' ? t('WAITING FOR THE CALLER') : t('CONNECTING')}
+        </span>
+      </div>
+      <div className="pr-srt-body">
+        <div className="pr-kv mono">
+          <span>{t('Other end')}</span>
+          <b>{link.peer ?? '—'}</b>
+          {link.streamId && (
+            <>
+              <span>{t('Stream ID')}</span>
+              <b>{link.streamId}</b>
+            </>
+          )}
+          <span>{t('Connected for')}</span>
+          <b>{since == null ? '—' : agoText(since)}</b>
+          <span>{t('Connections')}</span>
+          <b className={link.connections > 1 ? 'a' : ''} title={t('Since the input started: more than one means the link has dropped')}>
+            {link.connections}
+          </b>
+          <span>{t('Encryption')}</span>
+          <b className={link.encryption === 'bad passphrase' || link.encryption === 'no passphrase' ? 'r' : ''}>{crypt ? t(crypt) : '—'}</b>
+          <span>{t('SRT version (other end)')}</span>
+          <b>{link.peerVersion ?? '—'}</b>
+        </div>
+        <div className="pr-kv mono">
+          <span>{t('Round trip')}</span>
+          <b>{on ? `${fmt(link.rttMs, 1)} ms` : '—'}</b>
+          <span>{t('Latency (negotiated)')}</span>
+          <b className={on && link.latencyMs > 0 && link.rttMs * 4 > link.latencyMs ? 'a' : ''} title={t('SRT has this much time to get a lost packet sent again: at least 4 round trips is advised')}>
+            {link.latencyMs ? `${link.latencyMs} ms` : '—'}
+          </b>
+          <span>{t('Held in the buffer')}</span>
+          <b>{on ? `${link.bufferMs} ms` : '—'}</b>
+          <span>{t('Bit rate received')}</span>
+          <b>{on ? `${fmt(link.rateMbps, 2)} Mb/s` : '—'}</b>
+          <span>{t('Link capacity (estimated)')}</span>
+          <b>{on && link.linkMbps > 0 ? `${fmt(link.linkMbps, link.linkMbps >= 100 ? 0 : 1)} Mb/s` : '—'}</b>
+        </div>
+        <div className="pr-kv mono">
+          <span>{t('Packets received')}</span>
+          <b>{link.received.toLocaleString()}</b>
+          <span>{t('Lost on the way')}</span>
+          <b className={link.lost ? 'a' : 'g'} title={t('{n} over the last 5 min', { n: sum('lost').toLocaleString() })}>
+            {`${link.lost.toLocaleString()} (${fmt(lostPct, 2)} %)`}
+          </b>
+          <span>{t('Sent again')}</span>
+          <b title={t('{n} over the last 5 min', { n: sum('retransmitted').toLocaleString() })}>{link.retransmitted.toLocaleString()}</b>
+          <span>{t('Missing (too late)')}</span>
+          <b className={link.dropped ? 'r' : 'g'} title={t('Packets still missing when their time came: the picture or the sound is damaged. {n} over the last 5 min', { n: sum('dropped').toLocaleString() })}>
+            {link.dropped.toLocaleString()}
+          </b>
+          <span>{t('Arrived too late')}</span>
+          <b className={link.belated ? 'a' : ''}>{link.belated.toLocaleString()}</b>
+          {link.undecrypted > 0 && (
+            <>
+              <span>{t('Not decrypted')}</span>
+              <b className="r">{link.undecrypted.toLocaleString()}</b>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="pr-srt-charts">
+        <SrtChart link={link} label={t('Round trip')} unit="ms" color="var(--pr-acc)" series={(x) => x.rttMs} />
+        <SrtChart link={link} label={t('Bit rate received')} unit="Mb/s" color="var(--pr-g)" series={(x) => x.mbps} />
+        <SrtChart link={link} label={t('Lost on the way, per second')} unit="" color="var(--pr-a)" bars series={(x) => x.lost} />
+        <SrtChart link={link} label={t('Missing (too late), per second')} unit="" color="var(--pr-r)" bars series={(x) => x.dropped} />
+      </div>
+      {link.error && !on && <p className="pr-none">{friendly(link.error)}</p>}
+    </section>
   );
 }
 

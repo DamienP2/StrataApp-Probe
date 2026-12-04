@@ -612,3 +612,14 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .pr-cc-text { position: absolute; left: 50%; bottom: 70px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; z-index: 2; pointer-events: none; }
 .pr-cc-text span { background: rgba(0, 0, 0, .82); color: #fff; font: 600 18px 'JetBrains Mono', monospace; padding: 1px 8px; white-space: pre; }
 .pr-cc-text span.dim { font-size: 11px; color: #c9ccd6; }
+/* Le lien SRT (mesuré par le Core). */
+.pr-srt-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.pr-srt-body .pr-kv + .pr-kv { border-left: 1px solid var(--pr-line); }
+.pr-srt-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1px; background: var(--pr-line); border-top: 1px solid var(--pr-line); }
+.pr-srt-chart { background: var(--pr-pn); padding: 6px 10px 8px; min-width: 0; }
+.pr-srt-cap { display: flex; align-items: baseline; gap: 8px; font-size: 10.5px; color: var(--pr-dim); margin-bottom: 4px; }
+.pr-srt-cap b { color: var(--pr-hi); font-weight: 500; }
+.pr-srt-cap .dim { margin-left: auto; font-size: 10px; }
+.pr-srt-chart svg { display: block; width: 100%; height: 46px; }
+.pr-srt-base { stroke: var(--pr-line2); stroke-width: 1; vector-effect: non-scaling-stroke; }
+@media (max-width: 600px) { .pr-srt-body .pr-kv + .pr-kv { border-left: 0; border-top: 1px solid var(--pr-line); } }
