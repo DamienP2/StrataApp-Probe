@@ -1119,7 +1119,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 [[package]]
 name = "strata-mxl"
 version = "0.1.0"
-source = "git+https://github.com/DamienP2/Strata-Core?rev=767c7ee19b4cca13a907ddea702e9acd718d5e73#767c7ee19b4cca13a907ddea702e9acd718d5e73"
+source = "git+https://github.com/DamienP2/Strata-Core?rev=c8427f314cc905e484bb3ca550c35b6ccdac2e08#c8427f314cc905e484bb3ca550c35b6ccdac2e08"
 dependencies = [
  "mxl",
  "serde_json",

@@ -8,7 +8,7 @@ rust-version = "1.88"
 
 [dependencies]
 # Les briques communes du Core : flux MXL, timecode maison.
-strata-mxl = { git = "https://github.com/DamienP2/Strata-Core", rev = "767c7ee19b4cca13a907ddea702e9acd718d5e73" }
+strata-mxl = { git = "https://github.com/DamienP2/Strata-Core", rev = "c8427f314cc905e484bb3ca550c35b6ccdac2e08" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tracing = "0.1"
