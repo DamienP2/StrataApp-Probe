@@ -170,9 +170,10 @@ function Tile({ x, live, listening, sound, onSelect, onOpen }: { x: Overview['so
       <footer>
         <Dot tone={bad ? 'bad' : warn ? 'warn' : 'ok'} />
         <SrcLogo s={x.source} size={16} />
+        {/* Une source d'appli : « <appli> · <flux> », l'appli tient lieu de type. */}
         <b>{x.source.label}</b>
         {x.format && <Badge>{x.format}</Badge>}
-        <Badge>{typeOf(x.source)}</Badge>
+        {x.source.way !== 'app' && <Badge>{typeOf(x.source)}</Badge>}
       </footer>
       <div className="m">
         <span title={t('Integrated loudness')}>

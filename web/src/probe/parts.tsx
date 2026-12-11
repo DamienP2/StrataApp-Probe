@@ -27,7 +27,26 @@ export interface Source {
   logo?: string;
   /** ST 2110 reçu : le nom de l'émetteur et sa norme (« CAM 1 (2110-20) »). */
   sender?: string;
+  /** Écrite par une appli (`way` = `app`) : le nom de l'appli ; le libellé est « <appli> · <flux> ». */
+  app?: string;
 }
+
+/** L'appli qui écrit une source (`way` = `app`) : donnée par le Core, sinon tirée du libellé
+ *  « <appli> · <flux> ». */
+export function appOf(s: Pick<Source, 'way' | 'label' | 'app'>): string | undefined {
+  if (s.way !== 'app') return undefined;
+  if (s.app) return s.app;
+  const i = s.label.indexOf(' · ');
+  return i > 0 ? s.label.slice(0, i) : undefined;
+}
+/** Le nom d'une source à côté de son type : pour une source d'appli, le flux seul (l'appli est
+ *  son type). */
+export function nameOf(s: Pick<Source, 'way' | 'label' | 'app'>): string {
+  const app = appOf(s);
+  return app && s.label.startsWith(`${app} · `) ? s.label.slice(app.length + 3) : s.label;
+}
+/** L'émetteur ST 2110 reçu, sans la norme (« CAM 1 (2110-20) » → « CAM 1 »). */
+export const senderOf = (s: Pick<Source, 'sender'>) => s.sender?.replace(/\s*\((?:ST )?2110-\d+\)$/, '') || undefined;
 
 /** Le logo d'une source (donné dans le Core), s'il y en a un. */
 export function SrcLogo({ s, size = 18 }: { s: Pick<Source, 'logo'>; size?: number }) {
@@ -216,18 +235,19 @@ export function lostOf(io: IoStatus | null | undefined): number {
   const unrec = io.recent?.unrecovered ?? io.unrecovered;
   return redundant(io) ? unrec : Math.max(io.recent?.lost ?? io.lost, unrec);
 }
-export const KIND: Record<Source['kind'], string> = { sdi: 'SDI', '2110': 'ST 2110', audio: 'ST 2110-30', stream: 'Network stream', ndi: 'NDI', pattern: 'Test patterns', mxl: 'MXL' };
+export const KIND: Record<Source['kind'], string> = { sdi: 'SDI', '2110': 'ST 2110', audio: 'ST 2110', stream: 'Network stream', ndi: 'NDI', pattern: 'Test patterns', mxl: 'App' };
 /** Le type d'une source, tel qu'on le range dans la liste. */
-export const typeOf = (s: Source) => (s.key.startsWith('aes67/') ? 'AES67' : s.key.startsWith('ndi-in/') || s.kind === 'ndi' ? 'NDI' : t(KIND[s.kind]));
+export const typeOf = (s: Source) => (s.way === 'app' ? (appOf(s) ?? t('App')) : s.key.startsWith('aes67/') ? 'AES67' : s.key.startsWith('ndi-in/') || s.kind === 'ndi' ? 'NDI' : t(KIND[s.kind]));
 export const ORDER: string[] = ['sdi', '2110', 'audio', 'aes67', 'ndi', 'stream', 'pattern', 'mxl'];
 export const WAYS: Source['way'][] = ['in', 'out', 'app'];
 /** Les sources rangées par type (puis reçues, émises, des applications), dans l'ordre du menu. */
 export function sourceGroups(sources: Source[]): [string, Source[]][] {
-  const rank = (s: Source) => (s.key.startsWith('aes67/') ? 3 : ORDER.indexOf(s.kind)) * 10 + WAYS.indexOf(s.way);
+  // Les sources des applis à la fin, rangées par appli.
+  const rank = (s: Source) => (s.way === 'app' ? ORDER.length : s.key.startsWith('aes67/') ? 3 : ORDER.indexOf(s.kind)) * 10 + WAYS.indexOf(s.way);
   const out = new Map<string, Source[]>();
   for (const s of [...sources].sort((a, b) => rank(a) - rank(b))) {
     // Seules les sources reçues et les flux des applis : le type suffit (sans « Reçu »).
-    const label = s.way === 'app' ? t('From applications') : typeOf(s);
+    const label = s.way === 'app' ? (appOf(s) ?? t('From applications')) : typeOf(s);
     if (!out.has(label)) out.set(label, []);
     out.get(label)!.push(s);
   }
@@ -249,7 +269,7 @@ export function sourceOptions(sources: Source[], watched: string[]): DropOption[
   return sourceGroups(sources).flatMap(([group, list]) =>
     list.map((s) => ({
       value: s.key,
-      label: s.label,
+      label: nameOf(s),
       group,
       icon: kindIcon(s),
       sub: s.video ? (s.audio.length ? t('Picture and sound') : t('Picture')) : t('Sound only'),
@@ -480,7 +500,7 @@ export function Instruments(p: { src: Source; st: State | null; hist: History | 
             {hasVideo && ov.infos && (
               <>
                 <div className="pr-ov mono tl">
-                  {src.label} · {t(KIND[src.kind])}
+                  {nameOf(src)} · {typeOf(src)}
                   {st?.format ? ` · ${st.format}` : ''}
                 </div>
                 {st?.data?.timecode && <div className="pr-ov mono tr big">{st.data.timecode}</div>}
@@ -665,14 +685,14 @@ export function usePlayedLevels(video: React.RefObject<HTMLVideoElement | null>,
 
 export const TRANSFER_NAME: Record<Transfer, string> = { sdr: 'SDR', hlg: 'HLG', pq: 'PQ', slog3: 'S-Log3' };
 
-/** Le transport, le codec et le format d'une source, en bref (« IP 2110-20 1080i50 », « SRT H.264 720p25 »). */
+/** Le transport, le codec et le format d'une source, en bref (« IP 2110 1080i50 », « SRT H.264 720p25 »). */
 export function videoSpec(src: Source, st: State | null): string {
   const codec = (() => {
     const line = st?.stream?.source.find((l) => l.startsWith('Video:')) ?? '';
     const m = /Video:\s*([a-z0-9]+)/i.exec(line)?.[1]?.toLowerCase();
     return m === 'h264' ? 'H.264' : m === 'hevc' ? 'HEVC' : m === 'mpeg2video' ? 'MPEG-2' : m ? m.toUpperCase() : '';
   })();
-  const transport = { sdi: 'SDI', '2110': 'IP 2110-20', audio: 'IP', stream: codec ? `STREAM ${codec}` : 'STREAM', ndi: 'NDI', pattern: 'MXL', mxl: 'MXL' }[src.kind];
+  const transport = src.way === 'app' ? typeOf(src) : { sdi: 'SDI', '2110': 'IP 2110', audio: 'IP', stream: codec ? `STREAM ${codec}` : 'STREAM', ndi: 'NDI', pattern: t('Test pattern'), mxl: t('App') }[src.kind];
   return [transport, st?.format].filter(Boolean).join(' ');
 }
 
@@ -731,7 +751,7 @@ export function SpecBand({ src, st, channels, transfer, setTransfer, gamut, setG
   const hasPic = !!st?.video;
   const hasSound = channels > 0;
   const anc = !!(st?.data?.timecode || st?.data?.captions || st?.data?.afd != null || st?.data?.scte104);
-  const audioTransport = src.key.startsWith('aes67/') ? 'AES67' : { sdi: 'SDI', '2110': 'IP 2110-30', audio: 'IP 2110-30', stream: 'STREAM', ndi: 'NDI', pattern: 'MXL', mxl: 'MXL' }[src.kind];
+  const audioTransport = src.way === 'app' ? typeOf(src) : src.key.startsWith('aes67/') ? 'AES67' : { sdi: 'SDI', '2110': 'IP 2110', audio: 'IP 2110', stream: 'STREAM', ndi: 'NDI', pattern: t('Test pattern'), mxl: t('App') }[src.kind];
   return (
     <div className="pr-spec" role="group" aria-label={t('Signal')}>
       {src.video && (
@@ -1545,7 +1565,7 @@ export function Network({ src, st, hist }: { src: Source; st: State | null; hist
                 const since = (n: number) => t('{n} since the flow was opened', { n: n.toLocaleString() });
                 return (
                   <tr key={f.id}>
-                    <td title={f.sender ? f.name : undefined}>{f.standard ? `${f.sender || f.name} (${f.standard})` : f.name}</td>
+                    <td title={f.sender ? f.name : undefined}>{f.standard ? `${f.sender || f.name} (${t(KIND_LABEL[f.essence] ?? f.essence)})` : f.name}</td>
                     <td className="dim">
                       {f.red}
                       {f.blue ? ` · ${f.blue}` : ''}

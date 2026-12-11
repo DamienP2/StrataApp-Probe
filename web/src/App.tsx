@@ -9,7 +9,7 @@ import { usePoll } from './poll';
 import { ProbeView, type Me } from './ProbeView';
 import { ServerClock } from './clock';
 import { MosaicView, type Settings } from './Views';
-import { SrcLogo, kindIcon, sourceGroups, type Source } from './probe/parts';
+import { SrcLogo, kindIcon, nameOf, senderOf, sourceGroups, typeOf, type Source } from './probe/parts';
 
 export type View = 'probe' | 'mosaic';
 
@@ -17,6 +17,10 @@ const RAIL: [View, typeof Monitor, string][] = [
   ['probe', Monitor, 'Probe'],
   ['mosaic', LayoutGrid, 'Mosaic'],
 ];
+
+/** Ce qu'on montre à côté du nom d'une source : l'appli qui l'écrit (avant le nom du flux),
+ *  l'émetteur ST 2110, son type. */
+const badgeOf = (s: Source) => (s.way === 'app' ? typeOf(s) : (senderOf(s) ?? (s.kind === '2110' ? '2110' : s.kind === 'pattern' ? t('Test pattern') : s.kind.toUpperCase())));
 
 function themeNow(): 'light' | 'dark' {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
@@ -101,7 +105,7 @@ function Main({ me }: { me: Me }) {
     for (const [group, items] of sourceGroups(sources.filter((s) => !keys.includes(s.key)))) {
       if (entries.length) entries.push('sep');
       entries.push({ note: group });
-      for (const s of items) entries.push({ label: s.label, icon: s.logo ? <SrcLogo s={s} size={14} /> : kindIcon(s), onClick: () => pin(s.key) });
+      for (const s of items) entries.push({ label: nameOf(s), icon: s.logo ? <SrcLogo s={s} size={14} /> : kindIcon(s), onClick: () => pin(s.key) });
     }
     return entries.length ? entries : [{ note: t('Every source is already watched') }];
   };
@@ -114,8 +118,9 @@ function Main({ me }: { me: Me }) {
     view === 'probe' && src ? (
       <>
         <SrcLogo s={src} size={20} />
-        {src.label}
-        <span className="st-badge">{src.sender ?? (src.kind === '2110' ? 'ST 2110' : src.kind === 'pattern' ? t('Test pattern') : src.kind.toUpperCase())}</span>
+        {src.way === 'app' && <span className="st-badge">{badgeOf(src)}</span>}
+        {nameOf(src)}
+        {src.way !== 'app' && <span className="st-badge">{badgeOf(src)}</span>}
       </>
     ) : (
       t(RAIL.find(([v]) => v === view)?.[2] ?? 'Settings')
@@ -204,8 +209,9 @@ function Main({ me }: { me: Me }) {
                   title={t('Drag to reorder · right click: remove')}
                 >
                   <SrcLogo s={s} size={16} />
-                  {s.label}
-                  <small>{s.sender ?? (s.kind === '2110' ? '2110' : s.kind === 'pattern' ? t('Test pattern') : s.kind.toUpperCase())}</small>
+                  {s.way === 'app' && <small>{badgeOf(s)}</small>}
+                  {nameOf(s)}
+                  {s.way !== 'app' && <small>{badgeOf(s)}</small>}
                 </button>
               ))}
               <button type="button" className="add" title={t('Add a source of the Core')} aria-label={t('Add a source of the Core')} onClick={(e) => openContextMenu(e, addMenu())}>

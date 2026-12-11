@@ -32,6 +32,10 @@ pub struct Source {
     /// ST 2110 reçu : le nom de l'émetteur et sa norme (« CAM 1 (2110-20) »).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sender: Option<String>,
+    /// Écrite par une appli (`way` = `app`) : le nom de l'appli ; le libellé est alors
+    /// « <appli> · <flux> ».
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
     /// Le relais du flux encodé (`tcp://127.0.0.1:<port>`, MPEG-TS) : le flux d'origine d'un
     /// flux réseau, que l'analyse de transport lit.
     #[serde(skip_serializing_if = "Option::is_none")]
