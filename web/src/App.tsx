@@ -2,7 +2,7 @@
 // mosaïque, générateur, réglages) et barre des sources suivies.
 import { getPref, setPref, setPrefUser } from './prefs';
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, LayoutGrid, Monitor, Moon, Plus, Sun, Trash2, Wrench } from 'lucide-react';
+import { ArrowUpRight, Bell, BellOff, LayoutGrid, Monitor, Moon, Plus, Sun, Trash2, Wrench } from 'lucide-react';
 import { TopBar, UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
@@ -36,7 +36,7 @@ export function App() {
 
 function Main({ me }: { me: Me }) {
   useLang();
-  const list = usePoll<{ sources: Source[]; mxl: boolean; watched: string[] }>('/api/sources', 5000);
+  const list = usePoll<{ sources: Source[]; mxl: boolean; watched: string[]; pinned?: string[]; quiet?: string[] }>('/api/sources', 5000);
   const settings = usePoll<Settings>('/api/settings', 10000);
   const [view, setView] = useState<View>(() => {
     const h = location.hash.slice(1) || getPref('view') || '';
@@ -66,15 +66,35 @@ function Main({ me }: { me: Me }) {
     setPref('view', view);
   }, [view]);
   const sources = list?.sources ?? [];
-  // La barre du bas : les sources suivies (réglages), sinon les huit premières. Un changement
-  // (ordre, retrait, ajout) s'affiche aussitôt, avant d'être relu dans les réglages.
+  // La barre du bas et la mosaïque : les sources suivies, sinon les huit premières. Un changement
+  // (ordre, retrait, ajout, alarme au Core) s'affiche aussitôt, puis se relit avec la liste.
+  const canEdit = !!me.canEdit;
   const [order, setOrder] = useState<string[] | null>(null);
-  useEffect(() => setOrder(null), [JSON.stringify(settings?.pinned)]);
-  const keys = order ?? (settings?.pinned?.length ? settings.pinned : sources.slice(0, 8).map((s) => s.key));
+  const [quietOver, setQuietOver] = useState<string[] | null>(null);
+  useEffect(() => setOrder(null), [JSON.stringify(list?.pinned)]);
+  useEffect(() => setQuietOver(null), [JSON.stringify(list?.quiet)]);
+  const followed = order ?? list?.pinned ?? [];
+  const quiet = quietOver ?? list?.quiet ?? [];
+  const keys = followed.length ? followed : sources.slice(0, 8).map((s) => s.key);
   const pinned = keys.map((k) => sources.find((s) => s.key === k)).filter(Boolean) as Source[];
   const savePins = (next: string[]) => {
     setOrder(next);
-    void api('PUT', '/api/settings', { ...(settings ?? { editors: [] }), pinned: next }).catch(() => setOrder(null));
+    void api('PUT', '/api/pins', { pinned: next }).catch(() => setOrder(null));
+  };
+  const setAlarm = (k: string, on: boolean) => {
+    const next = on ? quiet.filter((x) => x !== k) : [...quiet.filter((x) => x !== k), k];
+    setQuietOver(next);
+    void api('PUT', '/api/pins', { quiet: next }).catch(() => setQuietOver(null));
+  };
+  // Le menu d'une source suivie : son alarme au Core, la retirer.
+  const pinMenu = (s: Source): MenuEntry[] => {
+    const entries: MenuEntry[] = [{ note: s.label }];
+    if (followed.includes(s.key)) {
+      const on = !quiet.includes(s.key);
+      entries.push({ label: t('Alarm to the Core'), icon: on ? <Bell size={14} /> : <BellOff size={14} />, side: on ? t('On') : t('Off'), disabled: settings?.coreAlerts === false, onClick: () => setAlarm(s.key, !on) });
+    }
+    entries.push('sep', { label: t('Remove from the watched sources'), icon: <Trash2 size={14} />, danger: true, onClick: () => unpin(s.key) });
+    return entries;
   };
   const [dragged, setDragged] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -173,7 +193,8 @@ function Main({ me }: { me: Me }) {
                 }
               }}
               onOpen={open}
-              onSettings={toCore}
+              onMove={canEdit ? moveTo : undefined}
+              menu={canEdit ? pinMenu : undefined}
             />
           )}
           {(view === 'probe' || view === 'mosaic') && (
@@ -182,10 +203,10 @@ function Main({ me }: { me: Me }) {
                 <button
                   key={s.key}
                   type="button"
-                  draggable
+                  draggable={canEdit}
                   className={`s ${view === 'probe' && s.key === src?.key ? 'on' : ''}${dragged === s.key ? ' drag' : ''}${over === s.key && dragged && dragged !== s.key ? ' over' : ''}`}
                   onClick={() => open(s.key)}
-                  onContextMenu={(e) => openContextMenu(e, [{ note: s.label }, { label: t('Remove from the watched sources'), icon: <Trash2 size={14} />, danger: true, onClick: () => unpin(s.key) }])}
+                  onContextMenu={canEdit ? (e) => openContextMenu(e, pinMenu(s)) : undefined}
                   onDragStart={(e) => {
                     setDragged(s.key);
                     e.dataTransfer.effectAllowed = 'move';
@@ -206,7 +227,7 @@ function Main({ me }: { me: Me }) {
                     setDragged(null);
                     setOver(null);
                   }}
-                  title={t('Drag to reorder · right click: remove')}
+                  title={canEdit ? t('Drag to reorder · right click: menu') : undefined}
                 >
                   <SrcLogo s={s} size={16} />
                   {s.way === 'app' && <small>{badgeOf(s)}</small>}
@@ -214,9 +235,11 @@ function Main({ me }: { me: Me }) {
                   {s.way !== 'app' && <small>{badgeOf(s)}</small>}
                 </button>
               ))}
-              <button type="button" className="add" title={t('Add a source of the Core')} aria-label={t('Add a source of the Core')} onClick={(e) => openContextMenu(e, addMenu())}>
-                <Plus size={17} />
-              </button>
+              {canEdit && (
+                <button type="button" className="add" title={t('Add a source of the Core')} aria-label={t('Add a source of the Core')} onClick={(e) => openContextMenu(e, addMenu())}>
+                  <Plus size={17} />
+                </button>
+              )}
             </nav>
           )}
         </main>

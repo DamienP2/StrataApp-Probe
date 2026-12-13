@@ -26,8 +26,9 @@ ni les cartes.
 
 ## Droits
 
-Tous ceux qui ouvrent Probe voient les sources. Changer les générateurs et les réglages : les
-administrateurs des serveurs et les groupes réglés dans Probe (`settings.json`, `editors`).
+Tous ceux qui ouvrent Probe voient les sources. Changer les générateurs, les sources suivies
+(dans Probe) et les réglages (dans le Core) : les administrateurs des serveurs et les groupes
+réglés dans Probe (`settings.json`, `editors`).
 
 ## Développer
 

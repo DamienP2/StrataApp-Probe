@@ -1,9 +1,9 @@
 // L'autre vue de Probe : la mosaïque des sources suivies (l'historique d'une source est un onglet
-// de la sonde). Ses réglages (seuils d'alarme, écoute, sources suivies, droits) sont dans Strata Core.
+// de la sonde), rangée par glisser-déposer. Ses réglages (seuils d'alarme, écoute) sont dans Strata Core.
 import { getPref, setPref } from './prefs';
 import { useMemo, useRef, useState } from 'react';
-import { LayoutGrid, Maximize2, Volume2, Wrench } from 'lucide-react';
-import { Badge, Dot, Empty, Flag, Segmented, Vu, t } from '@strata/ui';
+import { LayoutGrid, Maximize2, Volume2 } from 'lucide-react';
+import { Badge, Dot, Empty, Flag, Segmented, Vu, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { usePoll } from './poll';
 import { Receiving, SrcLogo, enc, flagText, fmt, sgn, typeOf, useSound, type Overview } from './probe/parts';
 import { useLive } from './probe/live';
@@ -46,12 +46,15 @@ function useCols(): [string, (v: string) => void] {
 /** Au-delà, les vignettes n'ont plus d'image animée (seulement les mesures). */
 const LIVE_TILES = 16;
 
-export function MosaicView({ keys, current, onSelect, onOpen, onSettings }: { keys: string[]; current: string; onSelect: (k: string) => void; onOpen: (k: string) => void; onSettings?: () => void }) {
+export function MosaicView({ keys, current, onSelect, onOpen, onMove, menu }: { keys: string[]; current: string; onSelect: (k: string) => void; onOpen: (k: string) => void; onMove?: (k: string, target: string) => void; menu?: (s: Overview['sources'][number]['source']) => MenuEntry[] }) {
   const over = usePoll<Overview>(keys.length ? `/api/analyze/overview?keys=${enc(keys.join(','))}` : null, 800);
   const [sound] = useSound();
   const [filter, setFilter] = useState<'all' | 'fault'>('all');
   const [cols, setCols] = useCols();
-  const all = over?.sources ?? [];
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [target, setTarget] = useState<string | null>(null);
+  // Dans l'ordre des sources suivies.
+  const all = [...(over?.sources ?? [])].sort((a, b) => keys.indexOf(a.source.key) - keys.indexOf(b.source.key));
   const faulty = all.filter((x) => x.alarms.some((a) => a.level !== 'info'));
   const shown = filter === 'all' ? all : faulty;
   return (
@@ -75,20 +78,9 @@ export function MosaicView({ keys, current, onSelect, onOpen, onSettings }: { ke
           onChange={setCols}
           options={['2', '3', '4'].map((c) => ({ value: c, label: t('{n} columns', { n: c }) }))}
         />
-        {onSettings && (
-          <button type="button" className="st-btn ghost" onClick={onSettings} title={t('Choose the watched sources and the alarm thresholds (in Strata Core)')}>
-            <Wrench size={14} /> {t('Settings')}
-          </button>
-        )}
       </div>
       {keys.length === 0 ? (
-        <Empty icon={LayoutGrid} text={t('No watched source')}>
-          {onSettings && (
-            <button type="button" className="st-btn" onClick={onSettings}>
-              {t('Choose the watched sources')}
-            </button>
-          )}
-        </Empty>
+        <Empty icon={LayoutGrid} text={t('No watched source')} />
       ) : !over ? (
         <p className="st-loading">{t('Loading…')}</p>
       ) : shown.length === 0 ? (
@@ -96,7 +88,42 @@ export function MosaicView({ keys, current, onSelect, onOpen, onSettings }: { ke
       ) : (
         <div className="pb-mosaic" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
           {shown.map((x, i) => (
-            <Tile key={x.source.key} x={x} live={i < LIVE_TILES || x.source.key === current} listening={x.source.key === current} sound={sound} onSelect={() => onSelect(x.source.key)} onOpen={() => onOpen(x.source.key)} />
+            <Tile
+              key={x.source.key}
+              x={x}
+              live={i < LIVE_TILES || x.source.key === current}
+              listening={x.source.key === current}
+              sound={sound}
+              onSelect={() => onSelect(x.source.key)}
+              onOpen={() => onOpen(x.source.key)}
+              drag={
+                onMove && {
+                  draggable: true,
+                  className: `${dragged === x.source.key ? ' drag' : ''}${target === x.source.key && dragged && dragged !== x.source.key ? ' over' : ''}`,
+                  onDragStart: (e) => {
+                    setDragged(x.source.key);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', x.source.key);
+                  },
+                  onDragOver: (e) => {
+                    if (!dragged) return;
+                    e.preventDefault();
+                    setTarget(x.source.key);
+                  },
+                  onDrop: (e) => {
+                    e.preventDefault();
+                    if (dragged) onMove(dragged, x.source.key);
+                    setDragged(null);
+                    setTarget(null);
+                  },
+                  onDragEnd: () => {
+                    setDragged(null);
+                    setTarget(null);
+                  },
+                }
+              }
+              onMenu={menu && ((e) => openContextMenu(e, menu(x.source)))}
+            />
           ))}
         </div>
       )}
@@ -104,7 +131,16 @@ export function MosaicView({ keys, current, onSelect, onOpen, onSettings }: { ke
   );
 }
 
-function Tile({ x, live, listening, sound, onSelect, onOpen }: { x: Overview['sources'][number]; live: boolean; listening: boolean; sound: { muted: boolean; volume: number }; onSelect: () => void; onOpen: () => void }) {
+interface TileDrag {
+  draggable: boolean;
+  className: string;
+  onDragStart: (e: React.DragEvent) => void;
+  onDragOver: (e: React.DragEvent) => void;
+  onDrop: (e: React.DragEvent) => void;
+  onDragEnd: () => void;
+}
+
+function Tile({ x, live, listening, sound, onSelect, onOpen, drag, onMenu }: { x: Overview['sources'][number]; live: boolean; listening: boolean; sound: { muted: boolean; volume: number }; onSelect: () => void; onOpen: () => void; drag?: TileDrag; onMenu?: (e: React.MouseEvent) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const hasVideo = !!x.source.video;
   const quiet = useMemo(() => ({ muted: true, volume: 0 }), []);
@@ -121,7 +157,13 @@ function Tile({ x, live, listening, sound, onSelect, onOpen }: { x: Overview['so
       role="button"
       tabIndex={0}
       aria-pressed={listening}
-      className={`pb-tile ${bad ? 'bad' : warn ? 'warn' : ''} ${listening ? 'on' : ''}`}
+      className={`pb-tile ${bad ? 'bad' : warn ? 'warn' : ''} ${listening ? 'on' : ''}${drag?.className ?? ''}`}
+      draggable={drag?.draggable}
+      onDragStart={drag?.onDragStart}
+      onDragOver={drag?.onDragOver}
+      onDrop={drag?.onDrop}
+      onDragEnd={drag?.onDragEnd}
+      onContextMenu={onMenu}
       onClick={onSelect}
       onDoubleClick={onOpen}
       onKeyDown={(e) => {

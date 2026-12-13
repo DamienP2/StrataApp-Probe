@@ -68,22 +68,6 @@ fn doc(s: &App, fr: bool) -> Value {
             }],
         },
         {
-            "id": "sources",
-            "name": w(fr, "Watched sources", "Sources suivies"),
-            "icon": "monitor-play",
-            "description": w(fr, "The bar at the bottom of the probe and the mosaic show them, in this order.", "La barre du bas de la sonde et la mosaïque les montrent, dans cet ordre."),
-            "cards": [{
-                "title": w(fr, "Watched sources", "Sources suivies"),
-                "icon": "monitor-play",
-                "fields": [
-                    { "key": "pinned", "type": "sources", "label": w(fr, "In this order", "Dans cet ordre"), "value": c.pinned,
-                      "hint": w(fr, "None: the bar shows the first sources of the Core.", "Aucune : la barre montre les premières sources du Core.") },
-                    { "key": "quiet", "type": "sources", "label": w(fr, "Without alarms to the Core", "Sans alarme au Core"), "value": c.quiet,
-                      "hint": w(fr, "Watched sources whose alarms stay in Probe.", "Des sources suivies dont les alarmes restent dans Probe.") },
-                ],
-            }],
-        },
-        {
             "id": "ecoute",
             "name": w(fr, "Listening", "Écoute"),
             "icon": "radio",
@@ -135,15 +119,6 @@ async fn put_settings(
         v.as_i64()
             .or_else(|| v.as_str().and_then(|x| x.parse().ok()))
     };
-    let list = |v: &Value| -> Vec<String> {
-        v.as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
     for (k, v) in &b.values {
         match k.as_str() {
             "silenceS" => c.silence_s = num(v).unwrap_or(c.silence_s as i64) as u32,
@@ -153,8 +128,6 @@ async fn put_settings(
             "loudness" => c.loudness = v.as_str().unwrap_or("r128").to_string(),
             "coreAlerts" => c.core_alerts = v.as_bool().unwrap_or(c.core_alerts),
             "dimDb" => c.dim_db = num(v).unwrap_or(c.dim_db as i64) as i32,
-            "pinned" => c.pinned = list(v),
-            "quiet" => c.quiet = list(v),
             _ => {}
         }
     }

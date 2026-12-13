@@ -92,6 +92,9 @@ impl Settings {
     /// Les valeurs dans leurs bornes.
     pub(crate) fn clamp(&mut self) {
         self.editors.retain(|g| !g.trim().is_empty());
+        let mut seen = std::collections::HashSet::new();
+        self.pinned
+            .retain(|k| !k.trim().is_empty() && seen.insert(k.clone()));
         self.pinned.truncate(32);
         self.quiet.retain(|k| self.pinned.contains(k));
         self.silence_s = self.silence_s.clamp(1, 600);
@@ -172,7 +175,19 @@ impl App {
         Ok(v)
     }
 
-    /// Changer les générateurs et les réglages : les administrateurs des serveurs et les groupes
+    /// Change une partie des réglages (relus, changés, bornés, enregistrés d'un coup) : rien de ce
+    /// qu'un autre change en même temps n'est perdu.
+    pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> std::io::Result<Settings> {
+        let mut cur = self.settings.write().unwrap();
+        let mut v = cur.clone();
+        f(&mut v);
+        v.clamp();
+        v.save(&self.data_dir)?;
+        *cur = v.clone();
+        Ok(v)
+    }
+
+    /// Changer les générateurs, les sources suivies et les réglages : les administrateurs des serveurs et les groupes
     /// réglés.
     pub fn can_edit(&self, u: &User) -> bool {
         // Avec le Core (il dit l'accès à l'appli, pas de droits à l'intérieur) : ses
@@ -366,4 +381,21 @@ async fn main() {
         .await;
     app.analyzer.stop_all();
     tracing::info!("Strata Probe stopped");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pins_bounded() {
+        let mut s = Settings {
+            pinned: vec!["a".into(), "b".into(), "a".into(), " ".into()],
+            quiet: vec!["b".into(), "c".into()],
+            ..Settings::default()
+        };
+        s.clamp();
+        assert_eq!(s.pinned, ["a", "b"]);
+        assert_eq!(s.quiet, ["b"]);
+    }
 }

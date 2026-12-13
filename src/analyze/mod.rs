@@ -21,7 +21,7 @@ use axum::{
     extract::{Query, State},
     http::{header, StatusCode},
     response::IntoResponse,
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use serde::Deserialize;
@@ -1065,6 +1065,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/analyze/solo", post(set_solo))
         .route("/api/analyze/overview", get(overview))
         .route("/api/analyze/watch", post(watch))
+        .route("/api/pins", put(set_pins))
         .route("/api/analyze/events/clear", post(clear_events))
 }
 
@@ -1118,7 +1119,8 @@ async fn list(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
     let s2 = s.clone();
     let v = blocking(move || {
         let list = s2.core.sources().map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
-        Ok::<_, (StatusCode, String)>(json!({ "sources": list.sources, "mxl": s2.mxl().is_some(), "watched": s2.analyzer.watched() }))
+        let set = s2.settings();
+        Ok::<_, (StatusCode, String)>(json!({ "sources": list.sources, "mxl": s2.mxl().is_some(), "watched": s2.analyzer.watched(), "pinned": set.pinned, "quiet": set.quiet }))
     })
     .await??;
     Ok(Json(v))
@@ -1238,6 +1240,36 @@ async fn watch(
     })
     .await??;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Pins {
+    pinned: Option<Vec<String>>,
+    quiet: Option<Vec<String>>,
+}
+
+/// Les sources suivies (la barre du bas, la mosaïque), dans l'ordre, et celles dont les alarmes
+/// ne vont pas au Core : enregistrées aussitôt (réglages de Probe), relues par tous.
+async fn set_pins(
+    State(s): State<Arc<App>>,
+    me: User,
+    Json(p): Json<Pins>,
+) -> ApiResult<Json<Value>> {
+    if !s.can_edit(&me) {
+        return Err((StatusCode::FORBIDDEN, "not allowed".into()));
+    }
+    let v = s
+        .update_settings(|c| {
+            if let Some(x) = p.pinned {
+                c.pinned = x;
+            }
+            if let Some(x) = p.quiet {
+                c.quiet = x;
+            }
+        })
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    tracing::info!("watched sources changed by {}", me.name);
+    Ok(Json(json!({ "pinned": v.pinned, "quiet": v.quiet })))
 }
 
 async fn clear_events(

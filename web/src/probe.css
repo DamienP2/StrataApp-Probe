@@ -216,6 +216,8 @@ body { background: var(--bg); }
 .pb-tile.on { border-color: var(--accent); }
 .pb-tile.warn { border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
 .pb-tile.bad { border-color: color-mix(in srgb, var(--live) 60%, transparent); }
+.pb-tile.drag { opacity: 0.45; }
+.pb-tile.over { border-color: var(--text-3); }
 .pb-tile .img { display: flex; background: #000; aspect-ratio: 16 / 9; min-height: 0; }
 .pb-tile .pic { position: relative; flex: 1; min-width: 0; display: grid; place-items: center; overflow: hidden; }
 .pb-tile .pic video { width: 100%; height: 100%; object-fit: contain; display: block; }
