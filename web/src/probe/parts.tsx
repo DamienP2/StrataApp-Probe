@@ -100,6 +100,8 @@ export interface State {
   format?: string | null;
   video?: { luma: number; black: boolean; gamut: number } | null;
   frozen?: number | null;
+  /** La source n'a pas de son du tout (pas d'essence audio, ou vide) : ni vumètres ni alarme. */
+  soundless?: boolean;
   audio?: {
     levels: { peak: number; rms: number }[];
     /** Chaque canal muet en ce moment (sous -60 dBFS). */

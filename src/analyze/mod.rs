@@ -363,6 +363,47 @@ struct Second {
     silent: Vec<bool>,
 }
 
+/// Le temps sans son lu (ou sans un échantillon non nul) après lequel le flux audio d'une appli
+/// est tenu pour vide.
+const EMPTY_AFTER: Duration = Duration::from_secs(3);
+
+/// La source n'a pas de son du tout (pas d'essence audio, ou une essence vide) : ni vumètres ni
+/// alarme du son. Le silence reste celui d'un son présent mais muet.
+/// - `open` : un flux audio MXL ouvert ;
+/// - `read` : depuis quand un grain audio a été lu pour la dernière fois (None : jamais) ;
+/// - `heard` : depuis quand un échantillon non nul a été lu pour la dernière fois.
+///
+/// Une source de son seul sans son est en panne, pas sans son : seules celles qui ont une image
+/// peuvent n'en avoir aucun.
+fn without_sound(
+    src: &Source,
+    status: &Value,
+    open: bool,
+    read: Option<Duration>,
+    heard: Option<Duration>,
+) -> bool {
+    if src.audio.is_empty() {
+        return src.video.is_some();
+    }
+    if src.video.is_none() {
+        return false;
+    }
+    let fed = |x: &Value| x["frames"].as_u64().unwrap_or(0) > 0;
+    match src.kind.as_str() {
+        // Un flux réseau : le Core dit si le multiplex porte un son.
+        "stream" => fed(&status["stream"]) && status["stream"]["audio"] == false,
+        // Une source NDI : le Core compte ses canaux dès qu'il en reçoit.
+        "ndi" => fed(&status["receiver"]) && status["receiver"]["channels"].as_u64() == Some(0),
+        // Une appli (un plugin) : son flux audio absent, rien d'écrit, ou que des zéros.
+        _ if src.way == "app" => {
+            let old = |x: Option<Duration>| x.is_none_or(|d| d >= EMPTY_AFTER);
+            !open || old(read) || old(heard)
+        }
+        // SDI, ST 2110, AES67, mires : leurs pistes audio sont là, muettes ou pas.
+        _ => false,
+    }
+}
+
 /// Le suivi IP d'un flux ST 2110 (les compteurs de la seconde d'avant).
 struct IpTrack {
     id: String,
@@ -555,6 +596,10 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
     // Les sous-titres CEA-608 (CC1) décodés, comme à l'écran.
     let mut cc = crate::captions::Decoder::default();
     let mut buf = Vec::new();
+    // Le dernier son lu, et le dernier qui n'était pas que des zéros : une source sans son du
+    // tout ne lève pas l'alarme du silence.
+    let (mut read_at, mut heard_at): (Option<Instant>, Option<Instant>) = (None, None);
+    let mut soundless = false;
     while !s.stop.load(Ordering::Relaxed) {
         let idle = s.seen.lock().unwrap().elapsed() > Duration::from_secs(15);
         if idle && !s.pinned.load(Ordering::Relaxed) {
@@ -731,6 +776,10 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                         base += r.channels;
                     }
                     if ok {
+                        read_at = Some(Instant::now());
+                        if chunk.iter().any(|x| *x != 0.0) {
+                            heard_at = Some(Instant::now());
+                        }
                         m.push(&chunk);
                         framer.push(p, &chunk, total, &mut |f| {
                             let mut q = s.frames.lock().unwrap();
@@ -846,7 +895,8 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 "format": format,
                 "video": scopes,
                 "frozen": frozen,
-                "audio": meter.as_ref().map(|m| json!({
+                "soundless": soundless,
+                "audio": meter.as_ref().filter(|_| !soundless).map(|m| json!({
                     "levels": levels,
                     "loudness": m.loudness(),
                     "phase": m.phase,
@@ -935,7 +985,16 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 values.push(("luma", scopes.as_ref().map(|v| v.luma)));
             }
             if !src.audio.is_empty() {
-                let none = meter.is_none();
+                let status = s.status.lock().unwrap().clone();
+                soundless = without_sound(
+                    src,
+                    &status,
+                    meter.is_some(),
+                    read_at.map(|t| t.elapsed()),
+                    heard_at.map(|t| t.elapsed()),
+                );
+                // Pas de son du tout : rien à surveiller (les alarmes en cours se terminent).
+                let none = meter.is_none() && !soundless;
                 if warm {
                     h.watch(t, none, Level::Error, "noSound", "noSoundEnd", json!({}));
                 }
@@ -949,7 +1008,8 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 // Le silence du programme : tous les canaux muets. Un canal vide à côté d'autres
                 // qui jouent (les canaux 3-4 inutilisés d'une source à 4 canaux) n'est pas une
                 // alerte ; il se voit sur ses vumètres.
-                let all_silent = !sec.silent.is_empty() && silent.len() == sec.silent.len();
+                let all_silent =
+                    !soundless && !sec.silent.is_empty() && silent.len() == sec.silent.len();
                 let silent_long = lasted(&mut silent_from, all_silent, set.silence_s);
                 h.watch(
                     t,
@@ -959,11 +1019,12 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                     "silenceEnd",
                     json!({ "channels": silent }),
                 );
-                h.watch(t, sec.clip, Level::Warn, "clip", "clipEnd", json!({}));
+                let clip = sec.clip && !soundless;
+                h.watch(t, clip, Level::Warn, "clip", "clipEnd", json!({}));
                 state |= if none && warm { history::NO_SOUND } else { 0 }
                     | if all_silent { history::SILENCE } else { 0 }
-                    | if sec.clip { history::CLIP } else { 0 };
-                let l = meter.as_ref().map(|m| m.loudness());
+                    | if clip { history::CLIP } else { 0 };
+                let l = meter.as_ref().filter(|_| !soundless).map(|m| m.loudness());
                 // La sonie à court terme hors de la cible des réglages pendant 30 s (hors silence).
                 let (target, tol) = set.loudness_target();
                 let st = l.as_ref().and_then(|l| l.short_term);
@@ -986,7 +1047,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                     "shortTerm",
                     l.as_ref().and_then(|l| l.short_term).map(|x| x as f32),
                 ));
-                values.push(("peak", sec.peak));
+                values.push(("peak", sec.peak.filter(|_| !soundless)));
             }
             if src.video.is_some() && !src.audio.is_empty() {
                 let fresh = lip_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
@@ -1333,7 +1394,10 @@ async fn state(
         }
         // Les niveaux des 2 dernières secondes, datés, et l'horloge du flux joué par le navigateur
         // (temps du lecteur → index MXL) : les vumètres montrent le son qu'on entend.
-        {
+        // Sans son du tout : pas de vumètres.
+        if v["soundless"] == true {
+            v["frames"] = json!([]);
+        } else {
             let q = session.frames.lock().unwrap();
             let last = q.back().map_or(0, |f| f.end);
             let r = |x: f32| (x * 10.0).round() / 10.0;
@@ -1590,6 +1654,7 @@ async fn overview(
                     .as_str()
                     .map(|t| json!(t))
                     .unwrap_or_else(|| snap["data"]["timecode"].clone());
+                // Sans son du tout, « audio » est vide : pas de vumètres.
                 let levels: Vec<Value> = snap["audio"]["levels"]
                     .as_array()
                     .map(|l| l.iter().map(|x| x["peak"].clone()).collect())
@@ -1669,6 +1734,96 @@ async fn preview(
 
 #[cfg(test)]
 mod tests {
+    /// Une source sans son du tout (pas d'essence audio, ou vide) n'est pas une source muette :
+    /// pas d'alarme du silence. Les pistes présentes mais muettes gardent la leur.
+    #[test]
+    fn a_source_without_sound_is_not_silent() {
+        use super::{without_sound, Source, EMPTY_AFTER};
+        use serde_json::{json, Value};
+        use std::time::Duration;
+        let src = |kind: &str, way: &str, video: bool, audio: bool| Source {
+            key: "k".into(),
+            kind: kind.into(),
+            way: way.into(),
+            video: video.then(|| "uuid:v".into()),
+            audio: if audio {
+                vec!["uuid:a".into()]
+            } else {
+                Vec::new()
+            },
+            ..Source::default()
+        };
+        let now = Some(Duration::from_millis(200));
+        let long = Some(EMPTY_AFTER + Duration::from_secs(1));
+        let none = Value::Null;
+        // Un plugin en fill + key : pas de flux audio, rien d'écrit, ou que des zéros.
+        let graphics = src("mxl", "app", true, true);
+        assert!(without_sound(
+            &src("mxl", "app", true, false),
+            &none,
+            false,
+            None,
+            None
+        ));
+        assert!(without_sound(&graphics, &none, false, None, None));
+        assert!(without_sound(&graphics, &none, true, None, None));
+        assert!(without_sound(&graphics, &none, true, long, None));
+        assert!(without_sound(&graphics, &none, true, now, None));
+        assert!(without_sound(&graphics, &none, true, now, long));
+        // Un son, même faible : la source en a un (le silence se surveille).
+        assert!(!without_sound(&graphics, &none, true, now, now));
+        // Un son seul sans son est en panne.
+        assert!(!without_sound(
+            &src("audio", "app", false, true),
+            &none,
+            true,
+            None,
+            None
+        ));
+        assert!(!without_sound(
+            &src("audio", "in", false, true),
+            &none,
+            false,
+            None,
+            None
+        ));
+        // Un flux réseau : ce que dit le Core.
+        let ts = src("stream", "in", true, true);
+        let stream = |audio: bool| json!({ "stream": { "frames": 250, "audio": audio } });
+        assert!(without_sound(&ts, &stream(false), true, None, None));
+        assert!(!without_sound(&ts, &stream(true), true, now, None));
+        // Pas encore reçu : rien à dire.
+        assert!(!without_sound(
+            &ts,
+            &json!({ "stream": { "frames": 0, "audio": false } }),
+            false,
+            None,
+            None
+        ));
+        // Une source NDI sans canaux audio (l'image reçue).
+        let ndi = src("ndi", "in", true, true);
+        let rx = |ch: u64| json!({ "receiver": { "frames": 100, "channels": ch } });
+        assert!(without_sound(&ndi, &rx(0), false, None, None));
+        assert!(!without_sound(&ndi, &rx(2), true, now, None));
+        // SDI, ST 2110 : les pistes sont là, muettes ou pas.
+        for kind in ["sdi", "2110", "pattern"] {
+            assert!(!without_sound(
+                &src(kind, "in", true, true),
+                &none,
+                true,
+                now,
+                None
+            ));
+            assert!(!without_sound(
+                &src(kind, "in", true, true),
+                &none,
+                true,
+                long,
+                long
+            ));
+        }
+    }
+
     /// Les pertes du branchement sortent de l'affichage une fois la fenêtre passée ; un flux
     /// rouvert (compteurs revenus à zéro) repart sans compter à l'envers.
     #[test]

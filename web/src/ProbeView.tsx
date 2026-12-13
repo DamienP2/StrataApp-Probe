@@ -120,7 +120,8 @@ export function ProbeView({ src, dimDb }: { src: Source; me: Me | null; dimDb: n
   const video = useRef<HTMLVideoElement>(null);
   const live = useLive(video, `/api/analyze/live.mp4?source=${enc(src.key)}&w=1280`, { muted: sound.muted, volume: dim ? sound.volume * 10 ** (dimDb / 20) : sound.volume });
   const played = usePlayedLevels(video, st, live.state === 'playing');
-  const levels = played ?? st?.audio?.levels ?? [];
+  // Sans son du tout : pas de vumètres.
+  const levels = st?.soundless ? [] : (played ?? st?.audio?.levels ?? []);
   const tg = tabGravity(st);
   return (
     <div className="pb-probe">

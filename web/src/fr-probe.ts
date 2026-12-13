@@ -63,6 +63,7 @@ export const frProbe: Record<string, string> = {
   On: 'Activé',
   Video: 'Vidéo',
   'Watched sources': 'Sources suivies',
+  'Without sound': 'Sans son',
   'Your groups: {g}': 'Vos groupes : {g}',
   'locked · domain {d}': 'verrouillé · domaine {d}',
   lost: 'perdus',

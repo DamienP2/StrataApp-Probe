@@ -171,12 +171,13 @@ export function KeyMeasures({ src, st, h5 }: { src: Source; st: State | null; h5
   const lo = st?.audio?.loudness;
   const s = h5?.series ?? {};
   const rows: ReactNode[] = [];
-  if (src.audio.length) {
+  const sound = src.audio.length > 0 && !st?.soundless;
+  if (sound) {
     const off = lo?.integrated != null ? lo.integrated - TARGET : null;
     const tone: Gravity = off != null && Math.abs(off) > 1 ? 'warn' : 'ok';
     rows.push(<Measure key="loud" label={t('Loudness I')} value={fmt(lo?.integrated)} unit="LUFS" tone={tone} note={off != null && Math.abs(off) > 1 ? `${sgn(off)} LU` : null} spark={<Spark values={s.shortTerm ?? []} lo={-36} hi={-12} band={[TARGET - 1, TARGET + 1]} tone={tone} />} />);
   }
-  if (src.video && src.audio.length) {
+  if (src.video && sound) {
     const lip = st?.lipsync;
     const on = !!lip?.detected && lip.offset != null;
     const tone: Gravity = on && Math.abs(lip!.offset!) > 5 ? 'warn' : 'ok';
@@ -254,7 +255,7 @@ export function SignalTab(p: { src: Source; st: State | null; h5: History | null
     <div className="pb-sig">
       {src.video && <VideoBlock src={src} st={st} video={p.video} on={p.on} />}
       {src.audio.length > 0 && <AudioBlock {...p} />}
-      {src.audio.length > 0 && (
+      {src.audio.length > 0 && !st?.soundless && (
         <div className="pb-sig-row">
           <Phase st={st} />
           <Spectrum st={st} />
@@ -321,6 +322,13 @@ function VideoBlock({ src, st, video, on }: { src: Source; st: State | null; vid
 }
 
 function AudioBlock({ src, st, h5, levels, solo, onSolo, loud, setLoud }: { src: Source; st: State | null; h5: History | null; levels: { peak: number; rms?: number }[]; solo: number[]; onSolo: (c: number) => void; loud: string; setLoud: (v: string) => void }) {
+  if (st?.soundless)
+    return (
+      <section className="pr-pn" aria-label={t('Audio')}>
+        <div className="pr-ph">{t('Audio')}</div>
+        <div className="pb-pad12 st-muted">{t('Without sound')}</div>
+      </section>
+    );
   const lo = st?.audio?.loudness;
   const n = levels.length;
   const off = lo?.integrated != null ? lo.integrated - TARGET : null;
