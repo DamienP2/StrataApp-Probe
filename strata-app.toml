@@ -11,3 +11,65 @@ core = ">=0.5.28, <1"
 
 [run]
 command = "bin/strata-probe"
+
+# API, montrée par le Core (Réglages › Probe › API). Pas de [control] : Probe n'écoute ni OSC ni
+# TCP. Ses chemins passent par le Core avec une session (jeton Bearer du Core).
+[api]
+http = "/api"
+
+[[api.commands]]
+id = "watch"
+group = "Surveillance"
+name = "Surveiller"
+description = "Surveille une source en continu (1) ou plus (0)."
+http = "POST /analyze/watch?source={source}&on={on}"
+params = [
+  { id = "source", name = "Source", description = "clé de la source", example = "stream-in/tf1" },
+  { id = "on", name = "En continu", description = "1 ou 0", example = "1" },
+]
+
+[[api.commands]]
+id = "reset"
+group = "Surveillance"
+name = "Remettre à zéro"
+description = "Repart de zéro : sonie, calage image/son, crêtes."
+http = "POST /analyze/reset?source={source}"
+params = [{ id = "source", name = "Source", description = "clé de la source", example = "stream-in/tf1" }]
+
+[[api.commands]]
+id = "clear-events"
+group = "Surveillance"
+name = "Vider le journal"
+description = "Efface le journal des défauts de la source."
+http = "POST /analyze/events/clear?source={source}"
+params = [{ id = "source", name = "Source", description = "clé de la source", example = "stream-in/tf1" }]
+
+[[api.commands]]
+id = "sources"
+group = "État"
+name = "Sources"
+description = "Les sources du serveur."
+http = "GET /sources"
+
+[[api.commands]]
+id = "state"
+group = "État"
+name = "Mesures"
+description = "Les mesures d'une source : format, niveaux, sonie, calage, défauts."
+http = "GET /analyze/state?source={source}"
+params = [{ id = "source", name = "Source", description = "clé de la source", example = "stream-in/tf1" }]
+
+[[api.commands]]
+id = "overview"
+group = "État"
+name = "Mosaïque"
+description = "Les sources suivies d'un coup d'œil."
+http = "GET /analyze/overview"
+
+[[api.commands]]
+id = "history"
+group = "État"
+name = "Historique"
+description = "L'historique et le journal d'une source."
+http = "GET /analyze/history?source={source}"
+params = [{ id = "source", name = "Source", description = "clé de la source", example = "stream-in/tf1" }]
