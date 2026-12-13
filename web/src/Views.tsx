@@ -5,7 +5,8 @@ import { useMemo, useRef, useState } from 'react';
 import { LayoutGrid, Maximize2, Volume2 } from 'lucide-react';
 import { Badge, Dot, Empty, Flag, Segmented, Vu, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { usePoll } from './poll';
-import { Receiving, SrcLogo, enc, flagText, fmt, sgn, typeOf, useSound, type Overview } from './probe/parts';
+import { Receiving, SrcLogo, enc, fmt, sgn, typeOf, useSound, type Overview } from './probe/parts';
+import { causeText, durShort, gravityOf, ranked } from './probe/health';
 import { useLive } from './probe/live';
 
 export interface Settings {
@@ -53,16 +54,31 @@ export function MosaicView({ keys, current, onSelect, onOpen, onMove, menu }: { 
   const [cols, setCols] = useCols();
   const [dragged, setDragged] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
-  // Dans l'ordre des sources suivies.
-  const all = [...(over?.sources ?? [])].sort((a, b) => keys.indexOf(a.source.key) - keys.indexOf(b.source.key));
+  // Les défauts d'abord, puis les alertes (la plus longue d'abord), puis dans l'ordre des sources suivies.
+  const rank = (x: Overview['sources'][number]) => ({ error: 0, warn: 1, ok: 2 })[gravityOf(x.alarms)];
+  const longest = (x: Overview['sources'][number]) => ranked(x.alarms)[0]?.s ?? 0;
+  const all = [...(over?.sources ?? [])].sort((a, b) => rank(a) - rank(b) || longest(b) - longest(a) || keys.indexOf(a.source.key) - keys.indexOf(b.source.key));
   const faulty = all.filter((x) => x.alarms.some((a) => a.level !== 'info'));
+  const nErr = all.filter((x) => gravityOf(x.alarms) === 'error').length;
+  const nWarn = all.filter((x) => gravityOf(x.alarms) === 'warn').length;
   const shown = filter === 'all' ? all : faulty;
   return (
     <div className="pb-mosaic-page">
       <div className="pb-mbar">
         <span className="pb-mcount">
           {t('{n} sources', { n: all.length })}
-          {faulty.length > 0 && <Badge tone="bad">{t('{n} at fault', { n: faulty.length })}</Badge>}
+          {nErr > 0 && (
+            <span className="pb-gpill error">
+              <i />
+              {t(nErr === 1 ? '{n} fault' : '{n} faults', { n: nErr })}
+            </span>
+          )}
+          {nWarn > 0 && (
+            <span className="pb-gpill warn">
+              <i />
+              {t(nWarn === 1 ? '{n} alert' : '{n} alerts', { n: nWarn })}
+            </span>
+          )}
         </span>
         <span className="st-spacer" />
         <Segmented
@@ -148,16 +164,18 @@ function Tile({ x, live, listening, sound, onSelect, onOpen, drag, onMenu }: { x
   // rendre le son à celle-ci et le couper aux autres, sans rouvrir aucun flux.
   const url = (hasVideo && live) || listening ? `/api/analyze/live.mp4?source=${enc(x.source.key)}&w=480` : null;
   const lv = useLive(video, url, listening ? sound : quiet);
-  const bad = x.alarms.find((a) => a.level === 'error');
-  const warn = x.alarms.find((a) => a.level === 'warn');
-  const alarm = bad ?? warn;
+  const al = ranked(x.alarms);
+  const g = gravityOf(al);
+  const bad = g === 'error';
+  const warn = g === 'warn';
+  const alarm = al[0];
   return (
     // Un clic : la vignette choisie (c'est elle qu'on entend) ; double-clic ou le bouton : la sonde.
     <div
       role="button"
       tabIndex={0}
       aria-pressed={listening}
-      className={`pb-tile ${bad ? 'bad' : warn ? 'warn' : ''} ${listening ? 'on' : ''}${drag?.className ?? ''}`}
+      className={`pb-tile ${g} ${listening ? 'on' : ''}${drag?.className ?? ''}`}
       draggable={drag?.draggable}
       onDragStart={drag?.onDragStart}
       onDragOver={drag?.onDragOver}
@@ -184,7 +202,8 @@ function Tile({ x, live, listening, sound, onSelect, onOpen, drag, onMenu }: { x
           {x.timecode && <span className="tc">{x.timecode}</span>}
           {alarm && (
             <Flag className="flag" tone={bad ? 'live' : 'warn'}>
-              {flagText(alarm)}
+              {`${causeText(alarm)} · ${durShort(alarm.s)}`}
+              {al.length > 1 && <em>+{al.length - 1}</em>}
             </Flag>
           )}
           {listening && (
@@ -214,19 +233,18 @@ function Tile({ x, live, listening, sound, onSelect, onOpen, drag, onMenu }: { x
         <SrcLogo s={x.source} size={16} />
         {/* Une source d'appli : « <appli> · <flux> », l'appli tient lieu de type. */}
         <b>{x.source.label}</b>
-        {x.format && <Badge>{x.format}</Badge>}
+        <span className="m">
+          {x.lipsync != null && (
+            <span title={t('Lip sync')}>
+              <b>{sgn(x.lipsync)}</b> ms
+            </span>
+          )}
+          <span title={t('Integrated loudness')}>
+            <b>{fmt(x.integrated)}</b> LUFS
+          </span>
+        </span>
         {x.source.way !== 'app' && <Badge>{typeOf(x.source)}</Badge>}
       </footer>
-      <div className="m">
-        <span title={t('Integrated loudness')}>
-          I <b>{fmt(x.integrated)}</b> LUFS
-        </span>
-        {x.lipsync != null && (
-          <span title={t('Lip sync')}>
-            AV <b>{sgn(x.lipsync)}</b> ms
-          </span>
-        )}
-      </div>
     </div>
   );
 }

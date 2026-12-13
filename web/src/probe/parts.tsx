@@ -5,13 +5,10 @@
 // mosaïque de toutes les sources ; le réseau ; l'historique détaillé.
 import { getPref, setPref } from '../prefs';
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Boxes, Cast, Download, Maximize, MonitorPlay, Radio, RotateCcw, TvMinimal, Waves } from 'lucide-react';
-import { Dropdown, Vu, VU_LED, VU_SCALE, dbPos, t, type DropOption } from '@strata/ui';
-import { api } from '../api';
+import { AudioLines, Boxes, Cast, MonitorPlay, Radio, TvMinimal, Waves } from 'lucide-react';
+import { Dropdown, VU_LED, VU_SCALE, dbPos, t } from '@strata/ui';
 import { friendly } from '../errors';
-import { useLive } from './live';
-import { useScopes, type WaveMode } from './scopes';
-import { useGrade, type Gamut, type Transfer } from './grade';
+import { type Gamut, type Transfer } from './grade';
 
 // ---------- Les données du Core ----------
 
@@ -74,7 +71,8 @@ export interface IoStatus {
   packets: number;
   lost: number;
   unrecovered: number;
-  legs: { packets: number; lost: number }[];
+  /** Par réseau (rouge, bleu) : paquets reçus, manquants, débit de la dernière seconde (Mb/s). */
+  legs: { packets: number; lost: number; mbps?: number | null }[];
   /** Les pertes des dernières minutes (`ip.recentS`) : les compteurs ci-dessus courent depuis l'ouverture du flux. */
   recent?: { lost: number; unrecovered: number; legs: number[]; legPackets?: number[] };
   rtpLateUs?: number | null;
@@ -114,6 +112,8 @@ export interface State {
   lipsync?: { offset?: number | null; detected: boolean; channels?: (number | null)[] };
   data?: { timecode?: string | null; captions: boolean; ccText?: string[]; afd?: number | null; scte104?: string | null };
   alarms?: Alarm[];
+  /** Sans défaut en cours : depuis quand (ms). */
+  okSince?: number | null;
   solo?: number[];
   /** Les niveaux par tranches de 20 ms, datés (e : index MXL qui suit la tranche ; p : crête dB ; m : moyenne des carrés). */
   frames?: { e: number; p: number[]; m: number[] }[];
@@ -181,6 +181,8 @@ export interface Event {
 
 export interface History {
   end?: number | null;
+  /** Les secondes entre deux valeurs (1 par défaut ; plus sur 6 h ou 24 h). */
+  step?: number;
   length: number;
   series: Record<string, (number | null)[]>;
   states: number[];
@@ -264,20 +266,6 @@ export function kindIcon(s: Source) {
   return <Boxes size={14} />;
 }
 
-/** Le menu des sources : rangées par type, le nom seul, une icône, ce qu'elles portent. */
-export function sourceOptions(sources: Source[], watched: string[]): DropOption[] {
-  return sourceGroups(sources).flatMap(([group, list]) =>
-    list.map((s) => ({
-      value: s.key,
-      label: nameOf(s),
-      group,
-      icon: kindIcon(s),
-      sub: s.video ? (s.audio.length ? t('Picture and sound') : t('Picture')) : t('Sound only'),
-      note: watched.includes(s.key) ? t('watched') : undefined,
-    })),
-  );
-}
-
 export const fmt = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? '—' : `${v < 0 ? '−' : ''}${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}`);
 export const sgn = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : '+'}${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}`);
 export const p2 = (n: number) => String(n).padStart(2, '0');
@@ -292,7 +280,7 @@ export const hm = (ms: number) => {
 export const list = (v: unknown) => (Array.isArray(v) ? v.join(', ') : String(v ?? ''));
 
 // Les bits d'état de l'historique (analyze/history.rs).
-export const BITS = { black: 1, frozen: 2, silence: 4, clip: 8, noPicture: 16, loss: 32, noSound: 64, lip: 128, ptp: 256 };
+export const BITS = { black: 1, frozen: 2, silence: 4, clip: 8, noPicture: 16, loss: 32, noSound: 64, lip: 128, ptp: 256, loud: 512, lost: 1024 };
 
 /** Le texte d'un événement du journal. */
 export function eventText(e: { code: string; args: Record<string, unknown> }): string {
@@ -322,6 +310,12 @@ export function eventText(e: { code: string; args: Record<string, unknown> }): s
     loudness: t('Loudness off target: {lufs} LUFS', v),
     loudnessEnd: t('Loudness back on target'),
     loss: t('{flow}: {n} packets missing on one network', v),
+    legLoss: t('Packets missing on leg {legs}', { legs: list(a.legs) }),
+    legLossEnd: t('No more packets missing'),
+    lost: t('Packets lost'),
+    lostEnd: t('No more packets lost'),
+    tsErrors: t('TR 101 290 errors'),
+    tsErrorsEnd: t('TR 101 290: no more errors'),
     unrecovered: t('{flow}: {n} packets lost', v),
     flowDown: t('Flows not receiving: {flows}', v),
     flowDownEnd: t('Flows receiving again'),
@@ -330,53 +324,6 @@ export function eventText(e: { code: string; args: Record<string, unknown> }): s
     ts: t('TR 101 290 {ref} {check}: {n} errors', { ...v, ref: TS_CHECKS[String(a.check)]?.[0] ?? '', check: TS_CHECKS[String(a.check)] ? t(TS_CHECKS[String(a.check)][1]) : String(a.check ?? '') }),
   };
   return m[e.code] ?? e.code;
-}
-
-/** Le drapeau d'une alarme sur l'image. */
-export function flagText(a: Alarm): string {
-  const v = { channels: list(a.args?.channels), ms: sgn(a.args?.ms as number), s: String(a.s), flows: list(a.args?.flows), lufs: fmt(a.args?.lufs as number) };
-  const m: Record<string, string> = {
-    noPicture: t('NO PICTURE'),
-    black: t('BLACK'),
-    frozen: t('FROZEN · {s} s', v),
-    gamut: t('OUT OF GAMUT'),
-    noSound: t('NO SOUND'),
-    silence: t('SILENCE {channels}', v),
-    clip: t('CLIPPING'),
-    lipsync: t('AV {ms} ms', v),
-    loudness: t('LOUDNESS {lufs} LUFS', v),
-    flowDown: t('FLOW DOWN · {flows}', v),
-    ptpUnlocked: t('PTP UNLOCKED'),
-  };
-  return m[a.code] ?? a.code.toUpperCase();
-}
-
-export const has = (al: Alarm[] | undefined, ...codes: string[]) => (al ?? []).find((a) => codes.includes(a.code));
-
-/** Les voyants d'une source. */
-export function leds(src: Source, st: State | null): { label: string; cls: string; title: string }[] {
-  const al = st?.alarms;
-  const out: { label: string; cls: string; title: string }[] = [];
-  const led = (label: string, cls: string, title: string) => out.push({ label, cls, title });
-  if (src.video) led('VID', has(al, 'noPicture') ? 'r' : has(al, 'black', 'frozen', 'gamut') ? 'a' : st?.video ? 'g' : 'o', t('Picture'));
-  if (src.audio.length) led('AUD', has(al, 'noSound') ? 'r' : has(al, 'silence', 'clip') ? 'a' : st?.audio ? 'g' : 'o', t('Sound'));
-  if (src.data) led('ANC', st?.data?.timecode || st?.data?.captions ? 'g' : 'o', t('Ancillary data'));
-  if (st?.ip?.ptp) {
-    led('PTP', st.ip.ptp.locked ? 'g' : 'r', t('PTP clock'));
-    const down = has(al, 'flowDown');
-    led(st.ip.redundant ? 'R/B' : 'RTP', down ? 'r' : has(al, 'loss') ? 'a' : 'g', t('RTP packets'));
-  }
-  if (st?.ts) {
-    const c = st.ts.checks ?? [];
-    const p1 = c.some((x) => x.priority === 1 && x.recent > 0);
-    const p2 = c.some((x) => x.priority === 2 && x.recent > 0);
-    led('TS', !st.ts.connected ? 'o' : p1 ? 'r' : p2 ? 'a' : 'g', t('MPEG-TS transport (TR 101 290)'));
-  }
-  if (src.video && src.audio.length) {
-    const o = st?.lipsync?.detected ? st.lipsync.offset : null;
-    led('AV', o == null ? 'o' : Math.abs(o) <= 1 ? 'g' : Math.abs(o) <= 5 ? 'a' : 'r', t('Lip sync'));
-  }
-  return out;
 }
 
 // ---------- Le son : muet et volume, gardés dans ce navigateur ----------
@@ -401,220 +348,6 @@ export function useSound() {
 }
 
 // ---------- Instruments ----------
-
-export function Instruments(p: { src: Source; st: State | null; hist: History | null; sound: { muted: boolean; volume: number }; solo: number[]; onSolo: (c: number) => void; loud: string; setLoud: (v: string) => void; cursor: number | null; setCursor: (v: number | null) => void }) {
-  const { src, st } = p;
-  const video = useRef<HTMLVideoElement>(null);
-  const wave = useRef<HTMLCanvasElement>(null);
-  const vec = useRef<HTMLCanvasElement>(null);
-  const waveOver = useRef<HTMLCanvasElement>(null);
-  const [mode, setMode] = useState<WaveMode>('Y');
-  const [scale, setScale] = useState<0.75 | 1>(0.75);
-  const [gain, setGain] = useState(1);
-  const [vcolor, setVcolor] = useState(false);
-  const [zoom, setZoom] = useState<1 | 2>(1);
-  const [ov, setOv] = useState({ zones: true, levels: true, infos: true, wave: false });
-  const [transfer, setTransfer] = useState<Transfer>('sdr');
-  const [gamut, setGamut] = useState<Gamut>('709');
-  const [toneMap, setToneMap] = useState(true);
-  const [falseColor, setFalseColor] = useState(false);
-  const [cc, setCc] = useState(true);
-  const graded = useRef<HTMLCanvasElement>(null);
-  const live = useLive(video, `/api/analyze/live.mp4?source=${enc(src.key)}&w=960`, p.sound);
-  const hasVideo = !!src.video;
-  useScopes(video, wave, vec, { mode, scale, gain, color: vcolor, zoom }, hasVideo && live.state === 'playing', ov.wave ? waveOver : undefined);
-  const a = st?.audio;
-  // Les vumètres suivent le son joué par le lecteur (à l'échantillon près) ; sinon, la mesure du Core.
-  const played = usePlayedLevels(video, st, live.state === 'playing');
-  const levels = played ?? a?.levels ?? [];
-  const lo = a?.loudness;
-  const lip = st?.lipsync;
-  const lipOn = lip?.detected && lip.offset != null;
-  const lipCls = !lipOn ? 'o' : Math.abs(lip!.offset!) <= 1 ? 'g' : Math.abs(lip!.offset!) <= 5 ? 'a' : 'r';
-  const full = () => void video.current?.parentElement?.requestFullscreen?.().catch(() => {});
-  const gradeOn = useGrade(video, graded, { transfer, gamut, toneMap, lut: toneMap, falseColor }, hasVideo && live.state === 'playing');
-  const tags = [st?.data?.captions ? 'CC 708' : null, st?.data?.afd != null ? `AFD ${st.data.afd}` : null, st?.data?.scte104 ? `SCTE-104 ${st.data.scte104}` : null].filter(Boolean) as string[];
-  const alarms = (st?.alarms ?? []).filter((x) => x.level !== 'info');
-  return (
-    <div className="pr-col">
-      <div className="pr-row">
-        <section className="pr-pn pr-picture" aria-label={t('Live picture')}>
-          <SpecBand src={src} st={st} channels={levels.length} transfer={transfer} setTransfer={setTransfer} gamut={gamut} setGamut={setGamut} />
-          <div className="pr-ph">
-            {hasVideo ? t('Picture') : t('Levels · {n} channels', { n: levels.length })}
-            <span className="pr-note mono">
-              {live.state === 'playing' ? t('live · {ms} ms', { ms: Math.round((live.lag ?? 0) * 1000 + 120) }) : live.state === 'connecting' ? t('connecting…') : t('waiting for the source')}
-              {live.blocked ? ` · ${t('click the page for sound')}` : ''}
-            </span>
-            <span className="pr-grow" />
-            {hasVideo && (
-              <div className="pr-tg" role="group" aria-label={t('Overlays')}>
-                {(
-                  [
-                    ['zones', t('Safe areas')],
-                    ['levels', t('Levels')],
-                    ['infos', t('Info')],
-                    ['wave', t('Waveform')],
-                  ] as [keyof typeof ov, string][]
-                ).map(([k, label]) => (
-                  <button key={k} type="button" className={ov[k] ? 'on' : ''} aria-pressed={ov[k]} onClick={() => setOv({ ...ov, [k]: !ov[k] })}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          <div className={hasVideo ? 'pr-frame' : 'pr-frame audio'}>
-            <video ref={video} playsInline className={hasVideo ? '' : 'pr-hidden'} />
-            {hasVideo && <canvas ref={graded} className={gradeOn ? 'pr-graded' : 'pr-graded off'} aria-hidden="true" />}
-            {hasVideo && (
-              <div className="pr-tools" role="toolbar" aria-label={t('Picture tools')}>
-                <button type="button" className={toneMap ? 'on' : ''} aria-pressed={toneMap} onClick={() => setToneMap(!toneMap)} title={t('Tone mapping of an HDR source to an SDR screen')}>
-                  <b>T.Map</b>
-                  <small>{toneMap ? 'ON' : 'OFF'}</small>
-                </button>
-                <button type="button" className={falseColor ? 'on' : ''} aria-pressed={falseColor} onClick={() => setFalseColor(!falseColor)} title={t('False colours: exposure read in colour bands')}>
-                  <b>F.Color</b>
-                  <small>{falseColor ? 'ON' : 'OFF'}</small>
-                </button>
-                <span className="pr-tool-info" title={t('Applied by the tone mapping')}>
-                  <b>LUT</b>
-                  <small>{transfer === 'sdr' ? (gamut === '2020' ? '2020 → 709' : '—') : `${TRANSFER_NAME[transfer]} → sRGB`}</small>
-                </span>
-                <button type="button" className={`pr-cc${cc ? ' on' : ''}${st?.data?.captions ? ' live' : ''}`} aria-pressed={cc} onClick={() => setCc(!cc)} title={st?.data?.captions ? t('Captions present (CEA-708)') : t('No captions in the source')}>
-                  CC
-                </button>
-                <button type="button" onClick={full} title={t('Full screen')} aria-label={t('Full screen')}>
-                  <Maximize size={18} />
-                </button>
-              </div>
-            )}
-            {st?.settling || st?.disconnected ? <Receiving off={st?.disconnected} /> : hasVideo && live.state !== 'playing' && <div className="pr-empty mono">{live.state === 'connecting' ? t('Connecting…') : t('No picture')}</div>}
-            {hasVideo && ov.zones && (
-              <>
-                <div className="pr-safe a" aria-hidden="true" />
-                <div className="pr-safe t" aria-hidden="true" />
-              </>
-            )}
-            {hasVideo && ov.wave && <canvas ref={waveOver} className="pr-wave-over" aria-hidden="true" />}
-            {hasVideo && ov.infos && (
-              <>
-                <div className="pr-ov mono tl">
-                  {nameOf(src)} · {typeOf(src)}
-                  {st?.format ? ` · ${st.format}` : ''}
-                </div>
-                {st?.data?.timecode && <div className="pr-ov mono tr big">{st.data.timecode}</div>}
-                {tags.length > 0 && (
-                  <div className="pr-ov mono bl">
-                    {tags.map((x) => (
-                      <span key={x}>{x}</span>
-                    ))}
-                  </div>
-                )}
-                {lo && (
-                  <div className="pr-ov mono br">
-                    <span>
-                      M <b>{fmt(lo.momentary)}</b>
-                    </span>
-                    <span>
-                      S <b>{fmt(lo.shortTerm)}</b>
-                    </span>
-                    <span>
-                      I <b>{fmt(lo.integrated)}</b>
-                    </span>
-                    <span className="dim">LUFS</span>
-                    <span>
-                      TP <b>{fmt(lo.truePeak)}</b>
-                    </span>
-                    {src.audio.length > 0 && <span className={lipCls}>AV {lipOn ? `${sgn(lip!.offset)} ms` : '—'}</span>}
-                  </div>
-                )}
-              </>
-            )}
-            {alarms.length > 0 && (
-              <div className="pr-flags">
-                {alarms.map((x) => (
-                  <span key={x.code} className={`pr-flag mono ${x.level === 'error' ? 'r' : 'a'}`}>
-                    {flagText(x)}
-                  </span>
-                ))}
-              </div>
-            )}
-            {cc && st?.data?.captions && (
-              <div className="pr-cc-text" aria-live="polite">
-                {(st.data.ccText ?? []).length ? st.data.ccText!.map((l, i) => <span key={i}>{l}</span>) : <span className="dim">CC · CEA-608/708</span>}
-              </div>
-            )}
-            {(ov.levels || !hasVideo) && levels.length > 0 && <Meters levels={levels} solo={p.solo} onSolo={p.onSolo} big={!hasVideo} silent={silentChannels(st)} />}
-          </div>
-        </section>
-        {hasVideo && (
-          <div className="pr-side">
-            <section className="pr-pn" aria-label={t('Waveform')}>
-              <div className="pr-ph">
-                {t('Waveform')}
-                <span className="pr-grow" />
-                <div className="pr-tg" role="group" aria-label={t('Mode')}>
-                  {(['Y', 'YCbCr', 'RGB'] as WaveMode[]).map((m) => (
-                    <button key={m} type="button" className={mode === m ? 'on' : ''} aria-pressed={mode === m} onClick={() => setMode(m)}>
-                      {m}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <canvas ref={wave} className="pr-wave" role="img" aria-label={t('Waveform')} />
-              <div className="pr-sfoot">
-                <label className="pr-gain">
-                  {t('Intensity')}
-                  <input type="range" min={0.4} max={2.5} step={0.05} value={gain} onChange={(e) => setGain(Number(e.target.value))} />
-                </label>
-                <span className="pr-grow" />
-                <span className="mono">{t('% and mV · legal limits dashed')}</span>
-              </div>
-            </section>
-            <section className="pr-pn" aria-label={t('Vectorscope')}>
-              <div className="pr-ph">
-                {t('Vectorscope')}
-                <span className="pr-grow" />
-                <div className="pr-tg" role="group" aria-label={t('Targets')}>
-                  {([0.75, 1] as const).map((m) => (
-                    <button key={m} type="button" className={scale === m ? 'on' : ''} aria-pressed={scale === m} onClick={() => setScale(m)}>
-                      {m * 100} %
-                    </button>
-                  ))}
-                </div>
-                <div className="pr-tg" role="group" aria-label={t('Trace')}>
-                  <button type="button" className={vcolor ? 'on' : ''} aria-pressed={vcolor} onClick={() => setVcolor(!vcolor)} title={t('The trace in the colours of the picture')}>
-                    {t('Colour')}
-                  </button>
-                  <button type="button" className={zoom === 2 ? 'on' : ''} aria-pressed={zoom === 2} onClick={() => setZoom(zoom === 2 ? 1 : 2)} title={t('Magnify the centre (low saturations)')}>
-                    ×2
-                  </button>
-                </div>
-              </div>
-              <canvas ref={vec} className="pr-vecc" role="img" aria-label={t('Vectorscope')} />
-              <div className="pr-sfoot">
-                <span className={`mono ${(st?.video?.gamut ?? 0) > 1 ? 'a' : 'g'}`}>GAMUT {fmt(st?.video?.gamut ?? null)} %</span>
-                <span className="pr-grow" />
-                <span className="mono">{t('BT.709 · skin line dashed')}</span>
-              </div>
-            </section>
-          </div>
-        )}
-      </div>
-      <div className="pr-grid4">
-        <Loudness st={st} loud={p.loud} setLoud={p.setLoud} source={src.key} />
-        <Phase st={st} />
-        <Spectrum st={st} />
-        {hasVideo && src.audio.length > 0 && <LipSync st={st} />}
-      </div>
-      <div className="pr-row">
-        <HistoryPanel hist={p.hist} cursor={p.cursor} setCursor={p.setCursor} />
-        <Journal src={src} hist={p.hist} cursor={p.cursor} setCursor={p.setCursor} />
-      </div>
-    </div>
-  );
-}
 
 // L'échelle et les couleurs des vumètres : celles de la bibliothèque commune.
 export { dbPos, VU_SCALE as SCALE, VU_LED as LED };
@@ -790,25 +523,6 @@ export function silentChannels(st: State | null): number[] {
   return (st?.audio?.silent ?? []).flatMap((x, i) => (x ? [i + 1] : []));
 }
 
-/** Les vumètres de la source : le vumètre commun, avec la crête chiffrée et l'écoute d'un canal. */
-export function Meters({ levels, solo, onSolo, big, silent }: { levels: { peak: number; rms?: number }[]; solo: number[]; onSolo: (c: number) => void; big?: boolean; silent: number[] }) {
-  return (
-    <Vu
-      className={big ? 'pr-meters big' : 'pr-meters'}
-      levels={levels}
-      big={big}
-      overlay={!big}
-      numbers
-      names
-      solo={solo}
-      onSolo={onSolo}
-      soloTitle={(c, on) => (on ? t('Back to the mix') : t('Channel {n}: hear alone in the headphones', { n: c }))}
-      silent={silent}
-      label={t('Levels per channel')}
-    />
-  );
-}
-
 /** Les groupes de canaux proposés pour la sonie. */
 export function groups(n: number) {
   const v: { value: string; label: string }[] = [];
@@ -816,60 +530,6 @@ export function groups(n: number) {
   if (n >= 6) v.push({ value: '1-6', label: '1-6 (5.1)' });
   for (let c = 1; c <= n; c++) v.push({ value: String(c), label: String(c) });
   return v;
-}
-
-export function Loudness({ st, loud, setLoud, source }: { st: State | null; loud: string; setLoud: (v: string) => void; source: string }) {
-  const lo = st?.audio?.loudness;
-  const n = st?.audio?.levels.length ?? 0;
-  const y = (v: number | null | undefined) => (v == null ? 136 : 4 + Math.max(0, Math.min(132, (-v / 40) * 132)));
-  const bar = (x: number, v: number | null | undefined, color: string) => <rect x={x} y={y(v)} width="16" height={136 - y(v)} fill={color} />;
-  return (
-    <section className="pr-pn" aria-label={t('Loudness · EBU R128')}>
-      <div className="pr-ph">
-        {t('Loudness R128')}
-        <Dropdown className="pr-dd-mini" value={loud || lo?.channels.join('-') || ''} options={groups(n)} onChange={setLoud} title={t('Measured on')} />
-        <span className="pr-grow" />
-        <button type="button" className="pr-ib" title={t('Reset')} onClick={() => void api('POST', `/api/analyze/reset?source=${enc(source)}`).catch(() => {})}>
-          <RotateCcw size={12} />
-        </button>
-      </div>
-      <div className="pr-loud">
-        <svg viewBox="0 0 96 150" role="img" aria-label={t('Loudness M, S and I in bars, target −23 LUFS')}>
-          <g fontSize="8" fill="#6b7183" fontFamily="JetBrains Mono, monospace">
-            <text x="0" y="8">0</text>
-            <text x="0" y="66">−23</text>
-            <text x="0" y="136">−40</text>
-          </g>
-          {[26, 48, 70].map((x) => (
-            <rect key={x} x={x} y="4" width="16" height="132" fill="#10131a" />
-          ))}
-          {bar(26, lo?.momentary, '#2fd27a')}
-          {bar(48, lo?.shortTerm, '#2fd27a')}
-          {bar(70, lo?.integrated, '#7fa8ff')}
-          <path d="M22 79.9H90" stroke="#fff" strokeDasharray="2 2" />
-          <g fontSize="8" fill="#8b91a3" fontFamily="JetBrains Mono, monospace">
-            <text x="31" y="147">M</text>
-            <text x="53" y="147">S</text>
-            <text x="76" y="147">I</text>
-          </g>
-        </svg>
-        <div className="pr-kv mono">
-          <span>M</span>
-          <b>{fmt(lo?.momentary)}</b>
-          <span>S</span>
-          <b>{fmt(lo?.shortTerm)}</b>
-          <span>I</span>
-          <b className="big">{fmt(lo?.integrated)}</b>
-          <span>LRA</span>
-          <b>{lo?.lra == null ? '—' : `${fmt(lo.lra)} LU`}</b>
-          <span>TP max</span>
-          <b>{lo?.truePeak == null ? '—' : `${fmt(lo.truePeak)} dBTP`}</b>
-          <span>{t('Target')}</span>
-          <b>−23 ±1</b>
-        </div>
-      </div>
-    </section>
-  );
 }
 
 export function Phase({ st }: { st: State | null }) {
@@ -926,302 +586,9 @@ export function Spectrum({ st }: { st: State | null }) {
   );
 }
 
-export function LipSync({ st }: { st: State | null }) {
-  const lip = st?.lipsync;
-  const on = !!lip?.detected && lip.offset != null;
-  const cls = (x: number | null | undefined) => (x == null ? 'o' : Math.abs(x) <= 1 ? 'g' : Math.abs(x) <= 5 ? 'a' : 'r');
-  const chans = lip?.channels ?? [];
-  return (
-    <section className="pr-pn" aria-label={t('Lip sync')}>
-      <div className="pr-ph">
-        {t('Lip sync')}
-        <span className="pr-grow" />
-        <span className={`pr-note mono ${on ? 'g' : ''}`}>{on ? t('test pattern seen') : t('waiting for the AV sync pattern')}</span>
-      </div>
-      <div className="pr-lip">
-        <div>
-          <b className={`mono ${on ? cls(lip!.offset) : 'o'}`}>{on ? sgn(lip!.offset) : '—'}</b>
-          <span className="mono">{t('ms · sound against picture')}</span>
-        </div>
-        {chans.length > 0 && (
-          <div className="pr-lipch mono">
-            {chans.slice(0, 16).map((x, i) => (
-              <div key={i} className={`pr-lc ${cls(x)}`}>
-                {i + 1}
-                <b>{x == null ? '—' : sgn(x)}</b>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
 // ---------- Historique et journal ----------
 
-export const LANES: [string, number, number][] = [
-  // nom, bits rouges, bits orange
-  ['Picture', BITS.noPicture, BITS.black | BITS.frozen],
-  ['Sound', BITS.noSound, BITS.silence | BITS.clip],
-  ['AV', 0, BITS.lip],
-  ['Network', 0, BITS.loss],
-  ['PTP', BITS.ptp, 0],
-];
-
-export function HistoryPanel({ hist, big, cursor, setCursor }: { hist: History | null; big?: boolean; cursor: number | null; setCursor: (v: number | null) => void }) {
-  const [range, setRange] = useState(600);
-  const n = hist?.length ?? 0;
-  const end = hist?.end ?? Math.floor(Date.now() / 1000);
-  const from = Math.max(0, n - range);
-  const t0 = end - (n - 1); // l'heure (s) de l'index 0
-  const idx = (sec: number) => sec - t0;
-  const sub = (s: (number | null)[] | undefined) => (s ?? []).slice(from);
-  const path = (s: (number | null)[], lo: number, hi: number, h: number) => {
-    let d = '';
-    s.forEach((v, i) => {
-      if (v == null) return;
-      const y = h - ((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * h;
-      d += `${d && s[i - 1] != null ? 'L' : 'M'}${i} ${y.toFixed(1)}`;
-    });
-    return d;
-  };
-  const states = (hist?.states ?? []).slice(from);
-  const runs = (red: number, amber: number) => {
-    const out: { x: number; w: number; c: string }[] = [];
-    let cur: { x: number; w: number; c: string } | null = null;
-    states.forEach((s, i) => {
-      const c = s & red ? '#ff4458' : s & amber ? '#ffb020' : '';
-      if (cur && cur.c === c) cur.w++;
-      else {
-        if (cur && cur.c) out.push(cur);
-        cur = { x: i, w: 1, c };
-      }
-    });
-    if (cur && (cur as { c: string }).c) out.push(cur);
-    return out;
-  };
-  const len = Math.max(1, n - from);
-  const mom = sub(hist?.series.momentary);
-  const lip = sub(hist?.series.lip);
-  const loss = sub(hist?.series.loss);
-  const ci = cursor == null ? null : idx(cursor) - from;
-  const showCur = ci != null && ci >= 0 && ci < len;
-  const h = big ? 70 : 40;
-  const move = (e: React.MouseEvent<HTMLDivElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-    setCursor(t0 + from + Math.round(f * (len - 1)));
-  };
-  const axis = [0, 1, 2, 3, 4, 5].map((k) => (k === 5 ? t('now') : hm((t0 + from + (k * (len - 1)) / 5) * 1000)));
-  const at = (s: (number | null)[], i: number) => (i >= 0 && i < s.length ? s[i] : null);
-  const stateAt = showCur ? states[ci!] ?? 0 : 0;
-  const names = [stateAt & BITS.noPicture && t('picture lost'), stateAt & BITS.black && t('black'), stateAt & BITS.frozen && t('frozen'), stateAt & BITS.noSound && t('sound lost'), stateAt & BITS.silence && t('silence'), stateAt & BITS.clip && t('clipping'), stateAt & BITS.lip && t('lip sync'), stateAt & BITS.loss && t('packets missing'), stateAt & BITS.ptp && t('PTP not locked')].filter(Boolean);
-  return (
-    <section className={big ? 'pr-pn pr-hist big' : 'pr-pn pr-hist'} aria-label={t('History')}>
-      <div className="pr-ph">
-        {t('History')}
-        <span className="pr-note">{t('hover to read')}</span>
-        <span className="pr-grow" />
-        <div className="pr-tg" role="group" aria-label={t('Duration')}>
-          {(
-            [
-              [60, '1 MIN'],
-              [300, '5 MIN'],
-              [600, '10 MIN'],
-            ] as [number, string][]
-          ).map(([r, label]) => (
-            <button key={r} type="button" className={range === r ? 'on' : ''} aria-pressed={range === r} onClick={() => setRange(r)}>
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-      {n === 0 ? (
-        <p className="pr-none">{t('Measuring: the first seconds arrive.')}</p>
-      ) : (
-        <div className="pr-hist-body">
-          <div className="pr-hist-labels">
-            {LANES.map(([name]) => (
-              <span key={name} className="lane">
-                {t(name)}
-              </span>
-            ))}
-            <span style={{ height: h }}>{t('Loudness M')}</span>
-            <span style={{ height: h }}>AV (ms)</span>
-            {big && <span style={{ height: h }}>{t('Missing')}</span>}
-          </div>
-          <div className="pr-hist-plot" onMouseMove={move} onMouseLeave={() => setCursor(null)}>
-            {LANES.map(([name, red, amber]) => (
-              <svg key={name} viewBox={`0 0 ${len} 10`} preserveAspectRatio="none" role="img" aria-label={t(name)} className="lane">
-                <rect width={len} height="10" fill="#123222" />
-                {runs(red, amber).map((r) => (
-                  <rect key={r.x} x={r.x} width={Math.max(r.w, len / 300)} height="10" fill={r.c} />
-                ))}
-              </svg>
-            ))}
-            <svg viewBox={`0 0 ${len} 40`} preserveAspectRatio="none" role="img" aria-label={t('Loudness M')} style={{ height: h }}>
-              <path d={`M0 ${(40 - (17 / 30) * 40).toFixed(1)}H${len}`} stroke="#2fd27a" strokeOpacity="0.4" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
-              <path d={path(mom, -40, -10, 40)} fill="none" stroke="#7fa8ff" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-            </svg>
-            <svg viewBox={`0 0 ${len} 40`} preserveAspectRatio="none" role="img" aria-label={t('Lip sync')} style={{ height: h }}>
-              <rect y="15" width={len} height="10" fill="#2fd27a" fillOpacity="0.07" />
-              <path d={path(lip, -20, 20, 40)} fill="none" stroke="#7fa8ff" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-            </svg>
-            {big && (
-              <svg viewBox={`0 0 ${len} 40`} preserveAspectRatio="none" role="img" aria-label={t('Missing')} style={{ height: h }}>
-                {loss.map((v, i) => (v ? <rect key={i} x={i} y={40 - Math.min(38, 6 + Math.log2(1 + v) * 6)} width={Math.max(1, len / 300)} height={Math.min(38, 6 + Math.log2(1 + v) * 6)} fill="#5aa9ff" /> : null))}
-              </svg>
-            )}
-            <div className="pr-axis mono">
-              {axis.map((x, i) => (
-                <span key={i}>{x}</span>
-              ))}
-            </div>
-            {showCur && (
-              <>
-                <div className="pr-cur" style={{ left: `${(ci! / Math.max(1, len - 1)) * 100}%` }} aria-hidden="true" />
-                <div className="pr-tip mono" role="status" style={ci! / len > 0.7 ? { right: `${(1 - ci! / len) * 100 + 1}%` } : { left: `${(ci! / len) * 100 + 1}%` }}>
-                  <b>{hms(cursor! * 1000)}</b>
-                  <span>{t('Loudness M')}</span>
-                  <span>{fmt(at(mom, ci!))} LUFS</span>
-                  <span>{t('Lip sync')}</span>
-                  <span>{at(lip, ci!) == null ? '—' : `${sgn(at(lip, ci!))} ms`}</span>
-                  <span>{t('State')}</span>
-                  <span>{names.length ? names.join(' · ') : t('compliant')}</span>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-    </section>
-  );
-}
-
-export function Journal({ src, hist, cursor, setCursor, big }: { src: Source; hist: History | null; cursor: number | null; setCursor: (v: number | null) => void; big?: boolean }) {
-  const [filter, setFilter] = useState<'all' | 'warn' | 'error'>('all');
-  const events = (hist?.events ?? []).filter((e) => filter === 'all' || (filter === 'warn' && e.level !== 'info') || (filter === 'error' && e.level === 'error'));
-  const csv = () => {
-    const rows = [['time', 'level', 'event'], ...(hist?.events ?? []).map((e) => [new Date(e.t).toISOString(), e.level, eventText(e)])];
-    const blob = new Blob([rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n')], { type: 'text/csv' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `sonde-${src.label.replace(/[^\w-]+/g, '_')}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
-  return (
-    <section className={big ? 'pr-pn pr-journal big' : 'pr-pn pr-journal'} aria-label={t('Event log')}>
-      <div className="pr-ph">
-        {t('Log')}
-        <span className="mono pr-count">{hist?.total ?? 0}</span>
-        <span className="pr-grow" />
-        <div className="pr-tg" role="group" aria-label={t('Level')}>
-          {(
-            [
-              ['all', t('ALL')],
-              ['warn', t('WARNINGS')],
-              ['error', t('ERRORS')],
-            ] as ['all' | 'warn' | 'error', string][]
-          ).map(([f, label]) => (
-            <button key={f} type="button" className={filter === f ? 'on' : ''} aria-pressed={filter === f} onClick={() => setFilter(f)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <button type="button" className="pr-ib" title={t('Export as CSV')} onClick={csv}>
-          <Download size={13} />
-        </button>
-      </div>
-      <div className="pr-events mono">
-        {events.length === 0 && <p className="pr-none">{t('Nothing at this level.')}</p>}
-        {events.map((e) => {
-          const sec = Math.floor(e.t / 1000);
-          return (
-            <button key={e.id} type="button" className={cursor === sec ? 'pr-evt sel' : 'pr-evt'} title={t('Put the cursor at this time')} onClick={() => setCursor(sec)}>
-              <time>{hms(e.t)}</time>
-              <i className={e.level === 'error' ? 'r' : e.level === 'warn' ? 'a' : 'o'} />
-              <span>{eventText(e)}</span>
-              <em>{typeof e.args?.s === 'number' ? `${fmt(e.args.s as number)} s` : ''}</em>
-            </button>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
 // ---------- Réseau ----------
-
-/** La réception d'un flux réseau (décodé par le Core) ou d'une source NDI / AES67 ouverte
- *  pour la sonde : l'état, le débit d'images, la réserve anti-gigue et ses rattrapages. */
-export function Reception({ src, st, hist }: { src: Source; st: State; hist: History | null }) {
-  const s = st.stream;
-  const r = st.receiver;
-  const state = s?.state ?? r?.state ?? '—';
-  const ok = state === 'running';
-  const repeated = s?.repeated ?? r?.repeated ?? 0;
-  return (
-    <div className="pr-col">
-      <div className="pr-row">
-        <section className="pr-pn pr-ptp" aria-label={t('Reception')}>
-          <div className="pr-ph">
-            {t('Reception · {name}', { name: src.label })}
-            <span className="pr-grow" />
-            <span className="pr-led">
-              <i className={ok ? 'g' : s?.error || r?.error ? 'r' : 'a'} />
-              {ok ? t('RECEIVING') : state.toUpperCase()}
-            </span>
-          </div>
-          <div className="pr-kv mono">
-            <span>{t('Format')}</span>
-            <b>{s?.format ?? r?.format ?? '—'}</b>
-            <span>{t('Pictures per second')}</span>
-            <b>{fmt(s?.fps ?? r?.fps, 2)}</b>
-            <span>{t('Pictures received')}</span>
-            <b>{(s?.frames ?? r?.frames ?? 0).toLocaleString()}</b>
-            {s && (
-              <>
-                <span>{t('Anti-jitter buffer')}</span>
-                <b>{`${fmt(s.bufferMs, 0)} ms`}</b>
-                <span>{t('Decoder')}</span>
-                <b>{s.decoder ?? '—'}</b>
-                <span>{t('Restarts')}</span>
-                <b className={s.restarts ? 'a' : ''}>{s.restarts}</b>
-              </>
-            )}
-            {r && (
-              <>
-                <span>{t('Sound channels')}</span>
-                <b>{r.channels || '—'}</b>
-              </>
-            )}
-            <span>{t('Pictures repeated (late)')}</span>
-            <b className={repeated ? 'a' : 'g'}>{repeated.toLocaleString()}</b>
-            {s && (
-              <>
-                <span>{t('Pictures dropped (catching up)')}</span>
-                <b className={s.dropped ? 'a' : 'g'}>{s.dropped.toLocaleString()}</b>
-              </>
-            )}
-          </div>
-          {s && s.source.length > 0 && (
-            <div className="pr-src-lines mono">
-              {s.source.map((l) => (
-                <div key={l}>{l}</div>
-              ))}
-            </div>
-          )}
-          {(s?.error || r?.error) && <p className="pr-none">{friendly(s?.error ?? r?.error ?? '')}</p>}
-          {r && <p className="pr-none">{t('Received for the probe only, while it is open: it stops by itself 20 s after the probe is left.')}</p>}
-        </section>
-        <HistoryPanel hist={hist} big cursor={null} setCursor={() => {}} />
-      </div>
-      {s?.srt && <SrtPanel link={s.srt} />}
-    </div>
-  );
-}
 
 const SRT_MODE: Record<SrtLink['mode'], string> = { caller: 'caller', listener: 'listener', rendezvous: 'rendezvous' };
 const SRT_CRYPT: Record<string, string> = { none: 'none', secured: 'AES, secured', securing: 'securing', 'no passphrase': 'the sender has no passphrase', 'bad passphrase': 'wrong passphrase' };
@@ -1267,7 +634,6 @@ export function SrtPanel({ link }: { link: SrtLink }) {
     <section className="pr-pn pr-srt" aria-label={t('SRT link')}>
       <div className="pr-ph">
         {t('SRT link · {mode}', { mode: t(SRT_MODE[link.mode]) })}
-        <span className="pr-note">{t('measured by the Core, once a second')}</span>
         <span className="pr-grow" />
         <span className="pr-led">
           <i className={on ? 'g' : link.error ? 'r' : 'a'} />
@@ -1411,7 +777,6 @@ export function TransportPanels({ ts }: { ts: Transport }) {
         <section className="pr-pn pr-ts-290" aria-label={t('ETSI TR 101 290')}>
           <div className="pr-ph">
             {t('ETSI TR 101 290')}
-            <span className="pr-note">{t('errors over the last {n} min, total since the probe opened', { n: min })}</span>
             <span className="pr-grow" />
             <span className="pr-led">
               <i className={!ts.connected ? 'o' : bad1 ? 'r' : bad2 ? 'a' : 'g'} />
@@ -1419,16 +784,10 @@ export function TransportPanels({ ts }: { ts: Transport }) {
             </span>
           </div>
           {!ts.connected && ts.error && <p className="pr-none">{t('The stream relay of the Core cannot be read: {e}', { e: friendly(ts.error) })}</p>}
-          <p className={`pr-none pr-ts-origin${ts.original ? '' : ' copy'}`}>
-            {ts.original
-              ? t('Measured on the original stream: the multicast packets as they arrive on the network.')
-              : t('Measured on the copy of the Core (remultiplexed when received): structure, bit rates and PTS are those of the source; continuity, PCR and tables are those of the copy. The original stream is read for UDP and RTP multicast inputs.')}
-          </p>
           <div className="pr-ts-checks">
             <div className="pr-table">{table(p1, 1)}</div>
             <div className="pr-table">{table(p2, 2)}</div>
           </div>
-          <p className="pr-none pr-ts-foot">{t('PCR accuracy (2.4) needs the arrival time of each packet on the network, which is not kept up to the probe: it is not measured.')}</p>
         </section>
         <section className="pr-pn pr-ts-prog" aria-label={t('Programs')}>
           <div className="pr-ph">
@@ -1514,110 +873,6 @@ export function TransportPanels({ ts }: { ts: Transport }) {
           </table>
         </div>
       </section>
-    </div>
-  );
-}
-
-export function Network({ src, st, hist }: { src: Source; st: State | null; hist: History | null }) {
-  const ip = st?.ip;
-  if (!ip && (st?.stream || st?.receiver)) return <Reception src={src} st={st} hist={hist} />;
-  if (!ip) {
-    return (
-      <section className="pr-pn">
-        <div className="pr-ph">{t('Network')}</div>
-        <p className="pr-none">{src.kind === 'stream' ? t('{name}: the details of the network stream are in Sources › Network streams.', { name: src.label }) : t('{name} does not arrive over the network: no network measure for this source.', { name: src.label })}</p>
-      </section>
-    );
-  }
-  const us = (v: number | null | undefined) => (v == null ? '—' : v >= 1000 ? `${fmt(v / 1000, 2)} ms` : `${fmt(v, 0)} µs`);
-  const p = ip.ptp;
-  return (
-    <div className="pr-col">
-      <section className="pr-pn" aria-label={t('RTP packets')}>
-        <div className="pr-ph">
-          {t('RTP packets · {name}', { name: src.label })}
-          {ip.redundant && <span className="pr-note">{t('red and blue (SMPTE 2022-7)')}</span>}
-          <span className="pr-note">{t('missing and lost: over the last {n} min', { n: Math.round((ip.recentS ?? 300) / 60) })}</span>
-        </div>
-        <div className="pr-table">
-          <table className="mono">
-            <thead>
-              <tr>
-                <th scope="col">{t('Flow')}</th>
-                <th scope="col">{t('Address')}</th>
-                <th scope="col">{t('State')}</th>
-                <th scope="col">{t('Packets')}</th>
-                <th scope="col">{ip.redundant ? t('Missing red') : t('Missing')}</th>
-                {ip.redundant && <th scope="col">{t('Missing blue')}</th>}
-                {ip.redundant && <th scope="col">{t('Lost')}</th>}
-                <th scope="col">{t('RTP → arrival')}</th>
-                <th scope="col">{t('min / max')}</th>
-                <th scope="col">{t('Bit rate')}</th>
-                <th scope="col">{t('min / max')}</th>
-                <th scope="col">{t('Packets/s')}</th>
-                <th scope="col">{t('Rejected')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ip.flows.map((f) => {
-                const io = f.io;
-                // Le total, depuis que le flux est ouvert (les pertes du branchement comprises).
-                const since = (n: number) => t('{n} since the flow was opened', { n: n.toLocaleString() });
-                return (
-                  <tr key={f.id}>
-                    <td title={f.sender ? f.name : undefined}>{f.standard ? `${f.sender || f.name} (${t(KIND_LABEL[f.essence] ?? f.essence)})` : f.name}</td>
-                    <td className="dim">
-                      {f.red}
-                      {f.blue ? ` · ${f.blue}` : ''}
-                    </td>
-                    <td className={io?.state === 'running' ? 'g' : 'a'}>{io?.state ?? '—'}</td>
-                    <td>{io ? io.packets.toLocaleString() : '—'}</td>
-                    {deadLeg(io, 0) ? <td className="a">{t('nothing received')}</td> : <td title={io ? since(ip.redundant ? io.legs[0]?.lost ?? 0 : io.lost) : undefined}>{io ? (ip.redundant ? io.recent?.legs[0] ?? io.legs[0]?.lost ?? 0 : io.recent?.lost ?? io.lost).toLocaleString() : '—'}</td>}
-                    {ip.redundant && (deadLeg(io, 1) ? <td className="a">{t('nothing received')}</td> : <td title={io ? since(io.legs[1]?.lost ?? 0) : undefined}>{io ? (io.recent?.legs[1] ?? io.legs[1]?.lost ?? 0).toLocaleString() : '—'}</td>)}
-                    {ip.redundant && (
-                      <td className={(io?.recent?.unrecovered ?? io?.unrecovered) ? 'r' : 'g'} title={io ? since(io.unrecovered) : undefined}>
-                        {io ? (io.recent?.unrecovered ?? io.unrecovered).toLocaleString() : '—'}
-                      </td>
-                    )}
-                    <td>{us(io?.rtpLateUs)}</td>
-                    <td className="dim">{io?.rtpLateMinUs != null ? `${us(io.rtpLateMinUs)} · ${us(io.rtpLateMaxUs)}` : '—'}</td>
-                    <td>{io?.mbps != null ? `${fmt(io.mbps, 1)} Mb/s` : '—'}</td>
-                    <td className="dim">{io?.mbpsMin != null ? `${fmt(io.mbpsMin, 1)} · ${fmt(io.mbpsMax, 1)}` : '—'}</td>
-                    <td title={io?.ppsMin != null ? `min ${io.ppsMin} · max ${io.ppsMax}` : undefined}>{io?.pps != null ? Math.round(io.pps).toLocaleString() : '—'}</td>
-                    <td className={(io?.wrongSsrc ?? 0) + (io?.wrongPt ?? 0) > 0 ? 'a' : ''} title={t('Wrong SSRC · wrong payload type')}>
-                      {io ? `${(io.wrongSsrc ?? 0).toLocaleString()} · ${(io.wrongPt ?? 0).toLocaleString()}` : '—'}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <div className="pr-row">
-        <HistoryPanel hist={hist} big cursor={null} setCursor={() => {}} />
-        <section className="pr-pn pr-ptp" aria-label={t('PTP clock')}>
-          <div className="pr-ph">
-            {t('PTP clock (ST 2059-2)')}
-            <span className="pr-grow" />
-            <span className="pr-led">
-              <i className={p.locked ? 'g' : 'r'} />
-              {p.locked ? t('LOCKED') : p.running ? (p.portState ?? t('NOT LOCKED')) : t('NOT RUNNING')}
-            </span>
-          </div>
-          <div className="pr-kv mono">
-            <span>{t('Offset')}</span>
-            <b>{p.offsetNs == null ? '—' : `${sgn(p.offsetNs, 0)} ns`}</b>
-            <span>{t('Jitter')}</span>
-            <b>{p.jitterNs == null ? '—' : `${fmt(p.jitterNs, 0)} ns`}</b>
-            <span>{t('Domain')}</span>
-            <b>{p.domain}</b>
-            <span>{t('Grandmaster')}</span>
-            <b>{p.grandmaster ?? '—'}</b>
-          </div>
-          {p.message && <p className="pr-none">{friendly(p.message)}</p>}
-        </section>
-      </div>
     </div>
   );
 }

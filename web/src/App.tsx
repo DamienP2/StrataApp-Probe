@@ -9,7 +9,8 @@ import { usePoll } from './poll';
 import { ProbeView, type Me } from './ProbeView';
 import { ServerClock } from './clock';
 import { MosaicView, type Settings } from './Views';
-import { SrcLogo, kindIcon, nameOf, senderOf, sourceGroups, typeOf, type Source } from './probe/parts';
+import { SrcLogo, enc, kindIcon, nameOf, senderOf, sourceGroups, typeOf, type Overview, type Source } from './probe/parts';
+import { gravityOf } from './probe/health';
 
 export type View = 'probe' | 'mosaic';
 
@@ -105,6 +106,9 @@ function Main({ me }: { me: Me }) {
     savePins(next);
   };
   const src = sources.find((s) => s.key === key) ?? pinned[0] ?? sources[0];
+  // Le voyant de chaque source suivie, dans la barre du bas.
+  const ov = usePoll<Overview>(view === 'probe' && pinned.length ? `/api/analyze/overview?keys=${enc(pinned.map((s) => s.key).join(','))}` : null, 2000);
+  const gravity = (k: string) => gravityOf(ov?.sources.find((x) => x.source.key === k)?.alarms);
   const open = (k: string) => {
     setKey(k);
     try {
@@ -229,6 +233,7 @@ function Main({ me }: { me: Me }) {
                   }}
                   title={canEdit ? t('Drag to reorder · right click: menu') : undefined}
                 >
+                  {gravity(s.key) !== 'ok' && <i className={`pb-gdot ${gravity(s.key)}`} />}
                   <SrcLogo s={s} size={16} />
                   {s.way === 'app' && <small>{badgeOf(s)}</small>}
                   {nameOf(s)}

@@ -88,6 +88,9 @@ fn alarm_text(code: &str, label: &str) -> (String, String) {
         "lipsync" => "décalage son / image",
         "flowDown" => "flux ST 2110 absent",
         "ptpUnlocked" => "PTP non verrouillé",
+        "legLoss" => "paquets manquants sur un réseau (2022-7)",
+        "lost" => "paquets perdus",
+        "tsErrors" => "erreurs TR 101 290",
         other => other,
     };
     (
@@ -366,7 +369,30 @@ struct IpTrack {
     name: String,
     lost: Option<u64>,
     unrecovered: Option<u64>,
+    /// En 2022-7, par réseau (rouge, bleu) : paquets manquants, paquets reçus.
+    legs_lost: [Option<u64>; 2],
+    legs_in: [Option<u64>; 2],
     recent: Recent<6>,
+}
+
+/// Une perte reste en alarme ce temps après la dernière vue : des paquets perdus de loin en loin
+/// font une alarme qui dure, pas une qui va et vient chaque seconde.
+const HOLD: Duration = Duration::from_secs(10);
+
+/// L'écart d'un compteur cumulé depuis la lecture précédente (0 s'il est reparti de zéro).
+fn delta(prev: &mut Option<u64>, now: Option<u64>) -> u64 {
+    let d = match (*prev, now) {
+        (Some(p), Some(n)) => n.saturating_sub(p),
+        _ => 0,
+    };
+    *prev = now;
+    d
+}
+
+/// Les réseaux d'une seconde en 2022-7 : ceux à qui il a manqué des paquets, ou qui n'ont rien
+/// reçu quand l'autre recevait.
+fn faulty_legs(missing: [u64; 2], received: [u64; 2]) -> [bool; 2] {
+    std::array::from_fn(|i| missing[i] > 0 || (received[i] == 0 && received[1 - i] > 0))
 }
 
 /// La fenêtre des pertes affichées : les compteurs du Core courent depuis l'ouverture du flux, et
@@ -512,6 +538,14 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
     let mut black_from: Option<Instant> = None;
     let mut silent_from: Option<Instant> = None;
     let mut loud_from: Option<Instant> = None;
+    // Les pertes vues pour la dernière fois : sur chaque réseau 2022-7 (manquants), pour de bon
+    // (perdus), dans le transport (TR 101 290).
+    let mut leg_seen: [Option<Instant>; 2] = [None; 2];
+    let mut lost_seen: Option<Instant> = None;
+    let mut ts_seen: Option<Instant> = None;
+    // Les compteurs cumulés d'un flux réseau : SRT (manquants, jetés), TR 101 290 (priorité 1).
+    let (mut srt_lost, mut srt_dropped, mut ts_errors): (Option<u64>, Option<u64>, Option<u64>) =
+        (None, None, None);
     let (mut tc, mut captions, mut afd, mut scte): (
         Option<String>,
         Option<Instant>,
@@ -543,6 +577,8 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                                     name: f["name"].as_str().unwrap_or("").to_string(),
                                     lost: None,
                                     unrecovered: None,
+                                    legs_lost: [None; 2],
+                                    legs_in: [None; 2],
                                     recent: Recent::default(),
                                 })
                                 .collect()
@@ -941,6 +977,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                     "loudnessEnd",
                     json!({ "lufs": st.map(|x| (x * 10.0).round() / 10.0), "target": target }),
                 );
+                state |= if loud_out { history::LOUD } else { 0 };
                 values.push((
                     "momentary",
                     l.as_ref().and_then(|l| l.momentary).map(|x| x as f32),
@@ -978,6 +1015,11 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 let flows = st["ip"]["flows"].as_array().cloned().unwrap_or_default();
                 let mut lost_s = 0u64;
                 let mut down: Vec<String> = Vec::new();
+                // En 2022-7, par réseau : manquants, reçus, débit (Mb/s) de la seconde.
+                let (mut miss, mut got) = ([0u64; 2], [0u64; 2]);
+                let mut leg_mbps: [Option<f64>; 2] = [None; 2];
+                let mut mbps: Option<f64> = None;
+                let mut dual = false;
                 for f in ips.iter_mut() {
                     let Some(io) = flows
                         .iter()
@@ -1011,6 +1053,20 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                     lost_s += lost_in(io, d, u);
                     f.lost = Some(lost);
                     f.unrecovered = Some(unrec);
+                    if let Some(m) = io["mbps"].as_f64() {
+                        *mbps.get_or_insert(0.0) += m;
+                    }
+                    if redundant(io) {
+                        dual = true;
+                        for i in 0..2 {
+                            let leg = &io["legs"][i];
+                            miss[i] += delta(&mut f.legs_lost[i], leg["lost"].as_u64());
+                            got[i] += delta(&mut f.legs_in[i], leg["packets"].as_u64());
+                            if let Some(m) = leg["mbps"].as_f64() {
+                                *leg_mbps[i].get_or_insert(0.0) += m;
+                            }
+                        }
+                    }
                     if Some(&f.id) == video_flow.as_ref()
                         || (video_flow.is_none() && values.iter().all(|(k, _)| *k != "late"))
                     {
@@ -1040,10 +1096,111 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                     "ptpUnlockedEnd",
                     json!({ "state": ptp["portState"] }),
                 );
-                state |= if lost_s > 0 { history::LOSS } else { 0 }
+                let bad = faulty_legs(miss, got);
+                for i in 0..2 {
+                    if bad[i] {
+                        leg_seen[i] = Some(Instant::now());
+                    }
+                }
+                let legs: Vec<&str> = ["A", "B"]
+                    .into_iter()
+                    .zip(leg_seen)
+                    .filter(|(_, at)| dual && at.is_some_and(|x| x.elapsed() < HOLD))
+                    .map(|(l, _)| l)
+                    .collect();
+                h.watch(
+                    t,
+                    !legs.is_empty(),
+                    Level::Warn,
+                    "legLoss",
+                    "legLossEnd",
+                    json!({ "legs": legs }),
+                );
+                h.refresh("legLoss", json!({ "legs": legs }));
+                if lost_s > 0 {
+                    lost_seen = Some(Instant::now());
+                }
+                state |= if lost_s > 0 { history::LOST } else { 0 }
+                    | if bad.contains(&true) && dual {
+                        history::LOSS
+                    } else {
+                        0
+                    }
                     | if !locked { history::PTP } else { 0 };
                 values.push(("loss", Some(lost_s as f32)));
                 values.push(("ptp", ptp["offsetNs"].as_f64().map(|x| x as f32)));
+                // Le débit du flux : en 2022-7, celui du réseau qui en reçoit le plus (les deux
+                // portent le même flux) ; sinon, ce que le Core reçoit.
+                let one = leg_mbps.iter().flatten().copied().reduce(f64::max);
+                values.push(("mbps", one.or(mbps).map(|x| x as f32)));
+                if dual {
+                    for (i, (m, l)) in [("mbpsA", "lossA"), ("mbpsB", "lossB")]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        values.push((m, leg_mbps[i].map(|x| x as f32)));
+                        values.push((l, Some(miss[i] as f32)));
+                    }
+                }
+            }
+            // Un flux réseau : le lien SRT (débit, aller-retour, paquets redemandés et jetés), le
+            // transport (débit, erreurs TR 101 290 de priorité 1).
+            if src.kind == "stream" {
+                let st = s.status.lock().unwrap().clone();
+                let ts = s.ts.lock().unwrap().clone();
+                let srt = &st["stream"]["srt"];
+                let f = |v: &Value| v.as_f64().map(|x| x as f32);
+                if srt.is_object() {
+                    let dropped = delta(&mut srt_dropped, srt["dropped"].as_u64());
+                    values.push(("mbps", f(&srt["rateMbps"])));
+                    values.push(("rtt", f(&srt["rttMs"])));
+                    values.push((
+                        "missing",
+                        Some(delta(&mut srt_lost, srt["lost"].as_u64()) as f32),
+                    ));
+                    values.push(("loss", Some(dropped as f32)));
+                    if dropped > 0 {
+                        lost_seen = Some(Instant::now());
+                        state |= history::LOST;
+                    }
+                } else if ts["connected"] == true {
+                    values.push(("mbps", f(&ts["mbps"])));
+                }
+                if ts["connected"] == true {
+                    let p1: u64 = ts["checks"]
+                        .as_array()
+                        .map(|l| {
+                            l.iter()
+                                .filter(|c| c["priority"] == 1)
+                                .filter_map(|c| c["total"].as_u64())
+                                .sum()
+                        })
+                        .unwrap_or(0);
+                    let n = delta(&mut ts_errors, Some(p1));
+                    values.push(("ts", Some(n as f32)));
+                    if n > 0 {
+                        ts_seen = Some(Instant::now());
+                        state |= history::LOSS;
+                    }
+                }
+                h.watch(
+                    t,
+                    ts_seen.is_some_and(|x| x.elapsed() < HOLD),
+                    Level::Warn,
+                    "tsErrors",
+                    "tsErrorsEnd",
+                    json!({}),
+                );
+            }
+            if !ips.is_empty() || src.kind == "stream" {
+                h.watch(
+                    t,
+                    lost_seen.is_some_and(|x| x.elapsed() < HOLD),
+                    Level::Error,
+                    "lost",
+                    "lostEnd",
+                    json!({}),
+                );
             }
             h.sample(t / 1000, &values, state);
             sec = Second::default();
@@ -1085,6 +1242,8 @@ struct Pick {
     /// `0` : l'image sans le son (la mosaïque).
     #[serde(default)]
     audio: String,
+    /// L'historique : sa durée (s) ; sans elle, les dix dernières minutes.
+    range: Option<i64>,
 }
 
 /// `1-2` → [0, 1] ; `3` → [2] ; `1,3` → [0, 2].
@@ -1140,7 +1299,11 @@ async fn state(
             *session.group.lock().unwrap() = Some(g);
         }
         let mut v = session.snap.lock().unwrap().clone();
-        v["alarms"] = json!(session.history.lock().unwrap().active(now_ms()));
+        {
+            let h = session.history.lock().unwrap();
+            v["alarms"] = json!(h.active(now_ms()));
+            v["okSince"] = json!(h.ok_since());
+        }
         let ts = session.ts.lock().unwrap().clone();
         if !ts.is_null() {
             v["ts"] = ts;
@@ -1190,7 +1353,8 @@ async fn state(
     Ok(Json(v))
 }
 
-/// L'historique (10 min, une mesure par seconde) et le journal d'une source.
+/// L'historique (10 min, une mesure par seconde ; jusqu'à 24 h par pas avec `range`) et le
+/// journal d'une source.
 async fn history_of(
     State(s): State<Arc<App>>,
     _me: User,
@@ -1200,7 +1364,13 @@ async fn history_of(
     let v = blocking(move || {
         let src = find(&s2, &q.source)?;
         let session = s2.analyzer.session(src, mxl(&s2)?, s2.clone());
-        let mut v = session.history.lock().unwrap().view(500);
+        let mut v = {
+            let h = session.history.lock().unwrap();
+            match q.range {
+                Some(r) => h.view_range(r),
+                None => h.view(500),
+            }
+        };
         v["watched"] = json!(session.pinned.load(Ordering::Relaxed));
         Ok::<_, (StatusCode, String)>(v)
     })
@@ -1533,6 +1703,28 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn counters_give_the_losses_of_each_second() {
+        let mut p = None;
+        assert_eq!(delta(&mut p, Some(40)), 0);
+        assert_eq!(delta(&mut p, Some(55)), 15);
+        // Reparti de zéro (le flux rouvert) : rien de compté, on repart de là.
+        assert_eq!(delta(&mut p, Some(3)), 0);
+        assert_eq!(delta(&mut p, Some(5)), 2);
+        assert_eq!(delta(&mut p, None), 0);
+        assert_eq!(delta(&mut p, Some(9)), 0);
+    }
+
+    #[test]
+    fn a_leg_is_faulty_when_it_misses_packets_or_gets_none() {
+        assert_eq!(faulty_legs([0, 0], [900, 900]), [false, false]);
+        assert_eq!(faulty_legs([0, 12], [900, 888]), [false, true]);
+        // Rien sur le bleu quand le rouge reçoit : le bleu est en défaut.
+        assert_eq!(faulty_legs([0, 0], [900, 0]), [false, true]);
+        // Rien nulle part : pas un réseau plus que l'autre (le flux est coupé, une autre alarme).
+        assert_eq!(faulty_legs([0, 0], [0, 0]), [false, false]);
+    }
+
     /// Une source qui n'est pas en IP (mire, SDI, NDI…) n'a pas de bloc `ip` : les pertes récentes
     /// ne lui en créent pas (l'interface la prendrait pour un flux ST 2110 et planterait).
     #[test]
@@ -1551,6 +1743,8 @@ mod tests {
             name: "v".into(),
             lost: None,
             unrecovered: None,
+            legs_lost: [None; 2],
+            legs_in: [None; 2],
             recent: Recent::default(),
         }];
         note_recent(&mut st, &mut ips, at);
