@@ -315,6 +315,8 @@ function VideoBlock({ src, st, video, on }: { src: Source; st: State | null; vid
           <dd className={frozen ? 'error' : ''}>{frozen ? durLong(frozen) : t('no')}</dd>
           <dt>{t('Black')}</dt>
           <dd className={v?.black ? 'error' : ''}>{v?.black ? t('yes') : t('no')}</dd>
+          <dt>{t('Empty pictures')}</dt>
+          <dd className={st?.fluidity?.holes ? 'warn' : ''}>{(st?.fluidity?.holes ?? 0).toLocaleString()}</dd>
         </dl>
       </div>
     </section>

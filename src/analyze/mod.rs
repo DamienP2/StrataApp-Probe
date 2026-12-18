@@ -524,6 +524,52 @@ fn note_recent(st: &mut Value, ips: &mut [IpTrack], at: Instant) {
     }
 }
 
+/// Les images du flux entre la dernière regardée (`seen`, son premier grain) et la tête `head` :
+/// où on en est, combien l'écrivain en a laissé vides, combien étaient déjà sorties de l'anneau
+/// (pas regardées).
+fn empty_pictures(
+    seen: Option<u64>,
+    head: u64,
+    r: &strata_mxl::VideoReader,
+) -> (Option<u64>, u64, u64) {
+    let step = 1 + r.video.interlaced as u64;
+    let floor = r.oldest(head).map_or(0, |o| o.div_ceil(step) * step);
+    let (range, missed) = pictures_to_check(seen, head, step, floor);
+    let Some((from, top)) = range else {
+        return (seen, 0, 0);
+    };
+    let empty = (from..=top)
+        .step_by(step as usize)
+        .filter(|i| r.avail(*i) == strata_mxl::sync::Avail::Missing)
+        .count() as u64;
+    (Some(top), empty, missed)
+}
+
+/// Les images à regarder (premier grain de la première et de la dernière) quand la tête est à
+/// `head`, la dernière regardée étant `seen` et le plus vieux grain lisible `floor` ; et celles
+/// qui ne sont plus lisibles. Un flux reparti plus bas, ou jamais regardé : on part de la tête.
+fn pictures_to_check(
+    seen: Option<u64>,
+    head: u64,
+    step: u64,
+    floor: u64,
+) -> (Option<(u64, u64)>, u64) {
+    let step = step.max(1);
+    // La dernière image entière écrite.
+    let Some(top) = (head + 1).checked_sub(step).map(|i| i / step * step) else {
+        return (None, 0);
+    };
+    match seen {
+        Some(s) if top > s => {
+            let next = s + step;
+            let from = next.max(floor).min(top);
+            (Some((from, top)), (from - next) / step)
+        }
+        Some(s) if s <= top + 4 * step => (None, 0),
+        _ => (Some((top, top)), 0),
+    }
+}
+
 fn now_ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
@@ -563,6 +609,11 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
     let mut frame = Vec::new();
     let (mut last_sig, mut still_since): (Option<video::Signature>, Option<Instant>) = (None, None);
     let (mut last_head, mut was_flash) = (None, false);
+    // Les images que l'écrivain a laissées vides (un grain sauté : ce qu'une sortie du Core
+    // répète), regardées une à une derrière la tête ; celles que la sonde n'a pas pu regarder
+    // (elle a pris plus de retard que l'anneau du flux) ; les sauts de la lecture du son.
+    let mut seen_to: Option<u64> = None;
+    let (mut holes, mut unseen, mut jumps) = (0u64, 0u64, 0u64);
     let mut flashes: VecDeque<u64> = VecDeque::new();
     // Les éclairs vus (candidats) : un éclair ne compte que s'il revient une seconde après le
     // précédent, comme celui de la mire (une image réelle n'a pas ce rythme).
@@ -639,6 +690,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 } else if vr.as_ref().is_none_or(|r| mxl.stale(id, r.stamp)) {
                     drop(vr.take());
                     vr = mxl.video_reader(id).ok();
+                    seen_to = None;
                 }
             }
             for (i, id) in aids.iter().enumerate() {
@@ -686,6 +738,12 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             let v = r.video;
             let period = Duration::from_secs_f64(v.rate.1.max(1) as f64 / v.rate.0.max(1) as f64);
             let head = r.head();
+            if let Some(h) = head.filter(|_| head != last_head) {
+                let (next, empty, missed) = empty_pictures(seen_to, h, r);
+                seen_to = next;
+                holes += empty;
+                unseen += missed;
+            }
             if head != last_head {
                 last_head = head;
                 let stride = strata_mxl::v210_stride(v.width);
@@ -752,7 +810,10 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             let written = readers.iter().filter_map(|r| r.written()).min();
             if let Some(w) = written {
                 let p = *pos.get_or_insert(w.saturating_sub(4_800));
-                let p = if w.saturating_sub(p) > 9_600 {
+                // Plus de 400 ms de retard (l'anneau en garde 500) : on repart 100 ms derrière
+                // ce qui est écrit ; le son sauté n'est pas mesuré.
+                let p = if w.saturating_sub(p) > 19_200 {
+                    jumps += 1;
                     w.saturating_sub(4_800)
                 } else {
                     p
@@ -896,6 +957,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 "video": scopes,
                 "frozen": frozen,
                 "soundless": soundless,
+                "fluidity": { "holes": holes, "skipped": unseen, "underruns": jumps },
                 "audio": meter.as_ref().filter(|_| !soundless).map(|m| json!({
                     "levels": levels,
                     "loudness": m.loudness(),
@@ -1408,6 +1470,11 @@ async fn state(
                 .collect();
             v["frames"] = json!(frames);
         }
+        // L'image en direct (quand quelqu'un la regarde) : ce que son lecteur a répété, sauté,
+        // ou envoyé sans son.
+        if let Some(live) = s2.analyzer.monitors.fluidity_of(&src.key) {
+            v["fluidity"]["live"] = live;
+        }
         v["clock"] = json!(s2.analyzer.monitors.clock_of(&src.key));
         v["solo"] = json!(s2.analyzer.solos.lock().unwrap().get(&src.key).cloned().unwrap_or_default());
         v["source"] = json!(src);
@@ -1857,6 +1924,35 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn empty_pictures_are_looked_for_between_the_last_seen_and_the_head() {
+        // Jamais regardé : la dernière image écrite.
+        assert_eq!(pictures_to_check(None, 100, 1, 90), (Some((100, 100)), 0));
+        // La tête n'a pas avancé : rien.
+        assert_eq!(pictures_to_check(Some(100), 100, 1, 90), (None, 0));
+        // Trois images de plus : regardées toutes les trois.
+        assert_eq!(
+            pictures_to_check(Some(100), 103, 1, 93),
+            (Some((101, 103)), 0)
+        );
+        // La sonde arrêtée plus longtemps que l'anneau : ce qui en est sorti est compté à part.
+        assert_eq!(
+            pictures_to_check(Some(100), 130, 1, 120),
+            (Some((120, 130)), 19)
+        );
+        // Entrelacé : par images (grains pairs), la dernière entière.
+        assert_eq!(
+            pictures_to_check(Some(100), 105, 2, 90),
+            (Some((102, 104)), 0)
+        );
+        assert_eq!(pictures_to_check(Some(100), 102, 2, 90), (None, 0));
+        // Le flux reparti plus bas (recréé) : on repart de sa tête.
+        assert_eq!(
+            pictures_to_check(Some(5_000), 40, 1, 30),
+            (Some((40, 40)), 0)
+        );
+    }
 
     #[test]
     fn counters_give_the_losses_of_each_second() {

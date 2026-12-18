@@ -229,6 +229,7 @@ export const frProbe: Record<string, string> = {
   packets: 'paquets',
   '{n} sent again': '{n} renvoyés',
   'Repeated pictures': 'Images répétées',
+  'Empty pictures': 'Images vides',
   'Key measures': 'Mesures clés',
   Luma: 'Luminance',
   ch: 'can.',

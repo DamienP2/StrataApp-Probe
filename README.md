@@ -24,6 +24,19 @@ Probe suit le contrat des applis du Core (`docs/APPLIS.md` du dépôt Strata-Cor
 Le Core reçoit et envoie tout (SDI, ST 2110, NDI, flux réseau) : Probe ne touche jamais le réseau
 ni les cartes.
 
+## Ce que la sonde compte dans un flux
+
+Core 0.5.153 au moins : MXL garde 500 ms de chaque flux, et la sonde lit la taille de l'anneau
+dans le flux (elle ne suppose ni 200 ni 500 ms).
+
+- L'analyse regarde chaque image derrière la tête du flux : une image que l'écrivain a laissée
+  vide (un grain sauté, ce qu'une sortie du Core répète) est comptée. Dans l'état d'une source
+  (`/api/analyze/state`), `fluidity` : `holes` (images vides), `skipped` (images pas regardées : la sonde
+  a pris plus de retard que l'anneau), `underruns` (sauts de la lecture du son, plus de 400 ms de
+  retard) ; `live` (quand l'image en direct est regardée) : `repeated`, `underruns` (images
+  envoyées sans leur son), `skipped` (recalages). « Images vides » est montré avec les mesures de
+  l'image.
+
 ## Droits
 
 Tous ceux qui ouvrent Probe voient les sources. Changer les générateurs, les sources suivies

@@ -98,6 +98,8 @@ export interface State {
   disconnected?: boolean;
   source?: Source;
   format?: string | null;
+  /** Ce que la sonde a compté dans le flux : images laissées vides par l'écrivain, images pas regardées (sonde en retard), sauts de la lecture du son ; `live` : le lecteur de l'image en direct. */
+  fluidity?: { holes: number; skipped: number; underruns: number; live?: { repeated: number; underruns: number; skipped: number } } | null;
   video?: { luma: number; black: boolean; gamut: number } | null;
   frozen?: number | null;
   /** La source n'a pas de son du tout (pas d'essence audio, ou vide) : ni vumètres ni alarme. */

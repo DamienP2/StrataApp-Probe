@@ -42,6 +42,9 @@ pub struct Monitor {
     clock: Mutex<VecDeque<(f64, u64)>>,
     /// Le son est dans le flux.
     with_audio: bool,
+    /// Depuis le départ : images répétées (parties avant d'être lues, ou laissées vides par
+    /// l'écrivain), images envoyées sans leur son (silence), sauts de la lecture.
+    counts: [std::sync::atomic::AtomicU64; 3],
 }
 
 /// Quelqu'un regarde : l'encodeur tourne tant qu'il en reste un.
@@ -93,6 +96,7 @@ impl Monitors {
             source: src,
             clock: Mutex::new(VecDeque::new()),
             with_audio: audio,
+            counts: Default::default(),
         });
         let m2 = m.clone();
         let _ = std::thread::Builder::new()
@@ -124,6 +128,26 @@ impl Monitors {
             })
             .find(|c| !c.is_empty())
             .unwrap_or_default()
+    }
+
+    /// Ce que les lecteurs de l'image en direct de cette source ont compté ; None : personne ne
+    /// la regarde.
+    pub fn fluidity_of(&self, source: &str) -> Option<serde_json::Value> {
+        let map = self.map.lock().unwrap();
+        let mut sum = [0u64; 3];
+        let mut any = false;
+        for m in map
+            .values()
+            .filter(|m| m.source.key == source && !m.done.load(Ordering::Relaxed))
+        {
+            any = true;
+            for (s, c) in sum.iter_mut().zip(&m.counts) {
+                *s += c.load(Ordering::Relaxed);
+            }
+        }
+        any.then(
+            || serde_json::json!({ "repeated": sum[0], "underruns": sum[1], "skipped": sum[2] }),
+        )
     }
 
     pub fn stop_all(&self) {
@@ -545,14 +569,19 @@ fn encode(
             // qu'on rattraperait ne serait qu'image figée et silence, envoyés en rafale (le flux
             // prendrait de l'avance sur le temps réel) : on repart au direct.
             let behind_max = (gn * 4 / (gd.max(1) * 10)).max(per * (LAG_FRAMES + 2));
+            // Et jamais plus loin que ce que l'anneau du flux garde lisible (lu dans le flux :
+            // 500 ms, 200 pour un flux d'avant), une image de marge.
+            let floor = r.oldest(head).map_or(0, |o| o + per);
             let g = match next_grain {
-                Some(g) if g + behind_max < head => {
+                Some(g) if g + behind_max < head || g < floor => {
                     resynced += 1;
+                    m.counts[2].fetch_add(1, Ordering::Relaxed);
                     lead(head)
                 }
                 // Devant un écrivain qui écrit : ses index sont repartis plus bas (flux recréé).
                 Some(g) if alive && g > head + per * 2 * LAG_FRAMES => {
                     resynced += 1;
+                    m.counts[2].fetch_add(1, Ordering::Relaxed);
                     lead(head)
                 }
                 Some(g) => g,
@@ -617,6 +646,7 @@ fn encode(
                 }
                 if !got {
                     filled += 1;
+                    m.counts[0].fetch_add(1, Ordering::Relaxed);
                 }
             }
             let frame = last.clone().unwrap_or_else(|| {
@@ -658,6 +688,7 @@ fn encode(
                     }
                 } else if written {
                     silent += 1;
+                    m.counts[1].fetch_add(1, Ordering::Relaxed);
                 }
                 let pcm = pcm.unwrap_or_else(|| vec![0f32; n * 2]);
                 sent += n as u64;
@@ -736,8 +767,9 @@ fn encode(
 }
 
 /// Les images de retard de la sonde sur l'écrivain : de quoi ne jamais lire une image pas
-/// encore écrite (son son est posé juste après elle). MXL garde 200 ms d'image : 2 images de
-/// retard laissent de la marge à un encodeur qui prend un peu de retard.
+/// encore écrite (son son est posé juste après elle). MXL garde 500 ms d'image (200 pour un flux
+/// d'avant le Core 0.5.153) : la marge d'un encodeur qui prend du retard se lit dans le flux
+/// (`VideoReader::oldest`), pas ici.
 const LAG_FRAMES: u64 = 2;
 
 /// L'instant d'un grain, en échantillons à 48 kHz (là où le Core a posé son son).
