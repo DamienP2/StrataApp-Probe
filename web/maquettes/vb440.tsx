@@ -13,6 +13,10 @@ import * as demo from './vb440/demo';
 import { SERVICES, essenceTone, serviceOf, trigger, type Path, type Tone } from './vb440/demo';
 import { FlowsView } from './vb440/Flows';
 import { EventsView } from './vb440/Events';
+import { CaptureView } from './vb440/Capture';
+import { TimingView } from './vb440/Timing';
+import { PacketFlowView } from './vb440/PacketFlow';
+import { StatusView } from './vb440/Status';
 import { Monitor, defaultView, type View } from './vb440/Monitor';
 import { sim, useNow } from './vb440/sim';
 
@@ -124,9 +128,16 @@ function App() {
                 <div className="vb-scroll">
                   {sub === 'flows' && <FlowsView key={svc.id} svc={svc} open={open[svc.id] ?? []} setOpen={(o) => setOpen({ ...open, [svc.id]: o })} />}
                   {sub === 'events' && <EventsView svc={svc} />}
-                  {(sub === 'capture' || sub === 'timing') && <Empty icon={Hourglass} text="Non maquetté" />}
+                  {sub === 'capture' && <CaptureView key={svc.id} svc={svc} />}
+                  {sub === 'timing' && <TimingView key={svc.id} svc={svc} />}
                 </div>
               </>
+            ) : tab === 'packet' ? (
+              <PacketFlowView key={svc.id} svc={svc} />
+            ) : tab === 'status' ? (
+              <div className="vb-scroll">
+                <StatusView svc={svc} onEvents={() => (setTab('network'), setSub('events'))} />
+              </div>
             ) : (
               <div className="vb-scroll">
                 <Empty icon={Hourglass} text="Non maquetté" />

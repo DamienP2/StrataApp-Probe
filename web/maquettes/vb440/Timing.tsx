@@ -1,0 +1,370 @@
+// Network › Timing : PTP Status et Neighbor PTP Clocks (R06), écart au maître et délai par
+// interface, puis les mesures ST 2110-21 par flux (VRX, CMax, écart RTP, latence) en graphes
+// empilés sur un axe de temps commun (disposition de R04) et en tableau. Les mesures absolues
+// (TRO, écart RTP, latence) passent à « – » sans verrouillage PTP.
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Star } from 'lucide-react';
+import { Badge, Segmented } from '@strata/ui';
+import type { Flow, Service } from './demo';
+import { GMS, IFACES, PTP_DOMAIN, cmaxPeak, dateTime, fmtNs, latencyMs, onPtp, ptpAt, ptpDelayNs, ptpOffsetNs, rtpOffsetUs, timing21, triggerPtp, troMs, vrxPeak } from './demo-net';
+import { drawPanel, drawTimeAxis, usePal, type StackPanel } from './netcharts';
+import { T0, sim, useCanvas, useNow } from './sim';
+import './net.css';
+
+const NB = '\u202f';
+type Win = '60' | '600';
+// La fenêtre et les flux masqués restent d'un onglet à l'autre (préférences de l'opérateur).
+let win: Win = '60';
+const hidden = new Set<string>();
+
+if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { vbNet: { triggerPtp, ptpAt, sim } });
+
+function Stack({ panels, windowMs, step, tag, axis }: { panels: StackPanel[]; windowMs: number; step: number; tag: string; axis?: boolean }) {
+  return (
+    <div className="vb-stack">
+      {panels.map((p) => (
+        <Panel key={p.title} p={p} windowMs={windowMs} step={step} tag={tag} />
+      ))}
+      {axis !== false && <Axis windowMs={windowMs} />}
+    </div>
+  );
+}
+function Panel({ p, windowMs, step, tag }: { p: StackPanel; windowMs: number; step: number; tag: string }) {
+  const pal = usePal();
+  const last = useRef('');
+  const ref = useCanvas((ctx, w, h, now, el) => {
+    const k = `${Math.floor(now / step)}|${w}|${h}|${document.documentElement.dataset.theme}|${tag}|${windowMs}`;
+    if (k === last.current) return;
+    last.current = k;
+    drawPanel(ctx, w, h, now, windowMs, step, p, pal(el));
+  });
+  return <canvas ref={ref} className="vb-panel" role="img" aria-label={p.title} />;
+}
+function Axis({ windowMs }: { windowMs: number }) {
+  const pal = usePal();
+  const last = useRef('');
+  const ref = useCanvas((ctx, w, h, now, el) => {
+    const k = `${Math.floor(now / 1000)}|${w}|${h}|${document.documentElement.dataset.theme}|${windowMs}`;
+    if (k === last.current) return;
+    last.current = k;
+    drawTimeAxis(ctx, w, h, now, windowMs, pal(el));
+  });
+  return <canvas ref={ref} className="vb-taxis" aria-hidden />;
+}
+
+const Cls = () => (
+  <>
+    <span className="vb-dotx ok" />
+    Synchronized (6)
+  </>
+);
+
+function PtpStatusTable() {
+  const now = useNow(250);
+  const [details, setDetails] = useState(false);
+  const s = ptpAt(now);
+  const gm = s.gm ?? GMS[0];
+  const fo = s.follow;
+  return (
+    <table className="vb-tbl vb-ptp">
+      <thead>
+        <tr>
+          <th>Status</th>
+          <th>Network Interfaces</th>
+          <th>Grandmaster</th>
+          <th>GM Vendor</th>
+          <th>Traceable</th>
+          <th>Time</th>
+          <th />
+        </tr>
+      </thead>
+      <tbody>
+        <tr className="big">
+          <td>
+            <Badge tone={s.tone}>{s.state}</Badge>
+          </td>
+          <td className="ifs">
+            {IFACES.map((i, k) => (
+              <span key={i.role} className={s.available[i.role] ? '' : 'off'}>
+                {i.role} ({i.name}){fo === i.role && <Star size={11} className="star" fill="currentColor" aria-label="followed" />}
+                {k === 0 && ','}
+              </span>
+            ))}
+          </td>
+          <td className="mono">{s.gm ? gm.id : '–'}</td>
+          <td>{s.gm ? gm.vendor : '–'}</td>
+          <td>
+            {s.gm ? (
+              <>
+                <span className="vb-dotx ok" />
+                Yes
+              </>
+            ) : (
+              <>
+                <span className="vb-dotx warn" />
+                No
+              </>
+            )}
+          </td>
+          <td className="num">{dateTime(now)}</td>
+          <td className="r">
+            <button type="button" className="vb-link" aria-expanded={details} onClick={() => setDetails(!details)}>
+              Details {details ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+          </td>
+        </tr>
+        {details && (
+          <tr className="det">
+            <td colSpan={7}>
+              <div className="vb-meas">
+                {[
+                  ['Profile', 'SMPTE ST 2059-2'],
+                  ['Domain', String(PTP_DOMAIN)],
+                  ['Port state', fo ? `SLAVE (${fo})` : 'LISTENING'],
+                  ['Delay mechanism', 'E2E'],
+                  ['Offset from master', fo ? fmtNs(ptpOffsetNs(fo, now)) : null],
+                  ['Mean path delay', fo ? fmtNs(ptpDelayNs(fo, now)) : null],
+                  ['Steps removed', fo ? '2' : null],
+                  ['GM clock class', s.gm ? '6' : null],
+                  ['GM accuracy', s.gm ? gm.accuracy : null],
+                  ['GM priority1', s.gm ? String(gm.p1) : null],
+                  ['GM priority2', s.gm ? '128' : null],
+                  ['GM time source', s.gm ? 'GPS (32)' : null],
+                  ['UTC offset', '37 s'],
+                  ['Announce interval', `0.25${NB}s (−2)`],
+                  ['Sync interval', `0.125${NB}s (−3)`],
+                  ['State since', dateTime(s.since)],
+                ].map(([l, v]) => (
+                  <div key={l}>
+                    <label>{l}</label>
+                    <div className="v">{v ?? '–'}</div>
+                  </div>
+                ))}
+              </div>
+            </td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+function Neighbors() {
+  const now = useNow(500);
+  const s = ptpAt(now);
+  const ref = s.follow ? ptpOffsetNs(s.follow, now) : null;
+  return (
+    <table className="vb-tbl vb-nb">
+      <thead>
+        <tr>
+          <th>Domain</th>
+          <th>Preference</th>
+          <th>Grandmaster</th>
+          <th>Clock Identity</th>
+          <th>Vendor</th>
+          <th>Time Delta</th>
+          <th>Time Source</th>
+          <th>Priority1</th>
+          <th>Clock Class</th>
+          <th>Accuracy</th>
+          <th>Priority2</th>
+          <th>Network</th>
+        </tr>
+      </thead>
+      <tbody>
+        {IFACES.map((i, k) => {
+          const up = s.available[i.role];
+          const gm = ptpAt(now).gm ?? GMS[0];
+          const off = ptpOffsetNs(i.role, now);
+          const delta = !up || ref === null || off === null ? null : s.follow === i.role ? 0 : off - ref;
+          return (
+            <tr key={i.role} className={up ? '' : 'off'}>
+              <td>{PTP_DOMAIN}</td>
+              <td>
+                {k + 1}
+                {k === 0 && <Star size={11} className="star" fill="currentColor" aria-label="preferred" />}
+              </td>
+              <td className="mono">{up ? gm.id : '–'}</td>
+              <td className="mono">{i.bc}</td>
+              <td className="ell">{i.bcVendor}</td>
+              <td className="num">{delta === null ? '–' : delta === 0 ? '0' : fmtNs(delta)}</td>
+              <td>{up ? 'GPS (32)' : '–'}</td>
+              <td>{up ? gm.p1 : '–'}</td>
+              <td>
+                {up ? (
+                  <Cls />
+                ) : (
+                  <>
+                    <span className="vb-dotx bad" />
+                    Announce timeout
+                  </>
+                )}
+              </td>
+              <td>{up ? gm.accuracy : '–'}</td>
+              <td>{up ? 128 : '–'}</td>
+              <td>{i.role}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+const ESS = { video: 'Video', audio: 'Audio', anc: 'Anc' } as const;
+const tagOf = (f: Flow) => `${f.name.replace(/ (A|ANC)$/, '')} ${ESS[f.essence]}@${f.role}`;
+const secOf = (t: number) => Math.floor((t - T0) / 1000);
+
+function Legend({ items, onToggle }: { items: { id: string; label: string; color: number; off: boolean }[]; onToggle?: (id: string) => void }) {
+  return (
+    <div className="vb-legend">
+      {items.map((i) =>
+        onToggle ? (
+          <button key={i.id} type="button" aria-pressed={!i.off} className={i.off ? 'off' : ''} onClick={() => onToggle(i.id)}>
+            <i className={`vb-c${i.color}`} />
+            {i.label}
+          </button>
+        ) : (
+          <span key={i.id}>
+            <i className={`vb-c${i.color}`} />
+            {i.label}
+          </span>
+        ),
+      )}
+    </div>
+  );
+}
+
+export function TimingView({ svc }: { svc: Service }) {
+  const [w, setW] = useState<Win>(win);
+  const [hid, setHid] = useState(() => new Set(hidden));
+  const [rev, setRev] = useState(0);
+  useEffect(() => onPtp(() => setRev((r) => r + 1)), []);
+  useEffect(() => {
+    win = w;
+  }, [w]);
+  const windowMs = Number(w) * 1000;
+  const flows = svc.flows;
+  const color = (f: Flow) => flows.indexOf(f) % 6;
+  const shown = flows.filter((f) => !hid.has(f.id));
+  const toggle = (id: string) => {
+    const n = new Set(hid);
+    if (n.has(id)) n.delete(id);
+    else n.add(id);
+    hidden.clear();
+    n.forEach((x) => hidden.add(x));
+    setHid(n);
+  };
+  const vid = shown.filter((f) => f.essence === 'video');
+  const tag = `${svc.id}|${[...hid].join(',')}|${rev}`;
+  const t21 = vid[0] ? timing21(svc, vid[0]) : null;
+  const ptpStep = w === '60' ? 250 : 1000;
+  const ptpPanels: StackPanel[] = [
+    { title: 'Offset (ns)', zero: true, series: IFACES.map((i, k) => ({ color: k, at: (t: number) => ptpOffsetNs(i.role, t) })) },
+    { title: 'Path delay (ns)', series: IFACES.map((i, k) => ({ color: k, at: (t: number) => ptpDelayNs(i.role, t) })) },
+  ];
+  const panels: StackPanel[] = [
+    { title: 'VRX (packets)', min: 0, limit: vid.length && t21?.type !== 'W' ? t21?.vrxFull : null, series: vid.map((f) => ({ color: color(f), at: (t: number) => vrxPeak(svc, f, secOf(t)) })) },
+    { title: 'CMax (packets)', min: 0, limit: vid.length ? t21?.cmax : null, series: vid.map((f) => ({ color: color(f), at: (t: number) => cmaxPeak(svc, f, secOf(t)) })) },
+    { title: 'RTP offset (µs)', zero: true, series: shown.map((f) => ({ color: color(f), at: (t: number) => rtpOffsetUs(svc, f, secOf(t)) })) },
+    { title: 'Latency (ms)', min: 0, series: shown.map((f) => ({ color: color(f), at: (t: number) => latencyMs(f, secOf(t)) })) },
+  ];
+  return (
+    <div className="vb-timing">
+      <section>
+        <h3>PTP Status</h3>
+        <PtpStatusTable />
+      </section>
+      <section>
+        <h3>Neighbor PTP Clocks</h3>
+        <div className="vb-tblwrap">
+          <Neighbors />
+        </div>
+      </section>
+      <section>
+        <div className="vb-h3row">
+          <h3>PTP</h3>
+          <Segmented<Win>
+            className="vb-win"
+            value={w}
+            onChange={setW}
+            options={[
+              { value: '60', label: '1 min' },
+              { value: '600', label: '10 min' },
+            ]}
+          />
+        </div>
+        <div className="vb-plot">
+          <Stack panels={ptpPanels} windowMs={windowMs} step={ptpStep} tag={`ptp|${rev}`} />
+          <Legend items={IFACES.map((i, k) => ({ id: i.role, label: `${i.role} (${i.name})`, color: k, off: false }))} />
+        </div>
+      </section>
+      <section>
+        <h3>ST 2110-21</h3>
+        <div className="vb-plot">
+          <Stack panels={panels} windowMs={windowMs} step={1000} tag={tag} />
+          <Legend items={flows.map((f) => ({ id: f.id, label: tagOf(f), color: color(f), off: hid.has(f.id) }))} onToggle={toggle} />
+        </div>
+        <Table21 svc={svc} windowMs={windowMs} />
+      </section>
+    </div>
+  );
+}
+
+function Table21({ svc, windowMs }: { svc: Service; windowMs: number }) {
+  const now = useNow(1000);
+  const s1 = secOf(now) - 1;
+  const s0 = s1 - Math.round(windowMs / 1000) + 1;
+  const peak = (fn: (sec: number) => number | null) => {
+    let m: number | null = null;
+    for (let s = s0; s <= s1; s++) {
+      const v = fn(s);
+      if (v !== null) m = m === null ? v : Math.max(m, v);
+    }
+    return m;
+  };
+  const d = (v: number | null, f: (x: number) => string) => (v === null ? '–' : f(v));
+  return (
+    <table className="vb-tbl vb-t21">
+      <thead>
+        <tr>
+          <th>Flow</th>
+          <th>Type</th>
+          <th className="r">VRX peak</th>
+          <th className="r">VRX full</th>
+          <th className="r">CMax peak</th>
+          <th className="r">CMAX</th>
+          <th className="r">TRO</th>
+          <th className="r">RTP offset</th>
+          <th className="r">Latency</th>
+          <th>Compliance</th>
+        </tr>
+      </thead>
+      <tbody>
+        {svc.flows.map((f) => {
+          const tm = timing21(svc, f);
+          const vrx = peak((s) => vrxPeak(svc, f, s));
+          const cm = peak((s) => cmaxPeak(svc, f, s));
+          const ok = tm.type === null ? null : (vrx ?? 0) <= (tm.vrxFull ?? 0) && (cm ?? 0) <= (tm.cmax ?? 0);
+          return (
+            <tr key={f.id}>
+              <td>
+                <i className={`vb-sw vb-c${svc.flows.indexOf(f) % 6}`} />
+                {tagOf(f)}
+              </td>
+              <td>{tm.type === 'N' ? 'Narrow (N)' : tm.type === 'NL' ? 'Narrow Linear (NL)' : tm.type === 'W' ? 'Wide (W)' : '–'}</td>
+              <td className="r">{d(vrx, String)}</td>
+              <td className="r dim">{d(tm.vrxFull, String)}</td>
+              <td className="r">{d(cm, String)}</td>
+              <td className="r dim">{d(tm.cmax, String)}</td>
+              <td className="r">{d(troMs(svc, f, s1), (v) => `${v.toFixed(3)}${NB}ms`)}</td>
+              <td className="r">{d(rtpOffsetUs(svc, f, s1), (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}${NB}µs`)}</td>
+              <td className="r">{d(latencyMs(f, s1), (v) => `${v.toFixed(3)}${NB}ms`)}</td>
+              <td>{ok === null ? '–' : vrx === null ? '–' : <Badge tone={ok ? 'ok' : 'bad'}>{ok ? 'Compliant' : 'Non-compliant'}</Badge>}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
