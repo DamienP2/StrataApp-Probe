@@ -3,6 +3,7 @@
 //! `STRATA_APP_BIND`, le Core la relaie et dit qui est connecté ; elle lit les sources en MXL et
 //! demande au Core leur liste et leur état.
 mod analyze;
+mod caps;
 mod captions;
 mod core;
 mod media;
@@ -58,6 +59,9 @@ pub struct Settings {
     pub core_alerts: bool,
     /// L'atténuation du bouton DIM (dB, négative).
     pub dim_db: i32,
+    /// Le profil de capacités actif (catalog/vb440.catalog.json) : document de référence et
+    /// options. Défaut : la fiche, sans option.
+    pub caps: caps::CapabilityProfile,
 }
 
 impl Default for Settings {
@@ -73,6 +77,7 @@ impl Default for Settings {
             loudness: "r128".into(),
             core_alerts: true,
             dim_db: -20,
+            caps: caps::CapabilityProfile::default(),
         }
     }
 }
@@ -105,6 +110,7 @@ impl Settings {
             self.loudness = "r128".into();
         }
         self.dim_db = self.dim_db.clamp(-40, -6);
+        self.caps.clamp(caps::catalog());
     }
 
     /// La cible de sonie et sa tolérance (LUFS, LU).
@@ -359,6 +365,7 @@ async fn main() {
         .merge(strata::routes())
         .route("/api/groups", get(groups))
         .merge(analyze::routes())
+        .merge(caps::api::routes())
         .fallback(web)
         .with_state(app.clone());
     let listener = match tokio::net::TcpListener::bind(&bind).await {

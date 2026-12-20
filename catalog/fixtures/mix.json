@@ -1,0 +1,25 @@
+{
+  "matrices": [
+    { "from": "stereo", "to": "mono", "m": [[0.5, 0.5]] },
+    { "from": "stereo", "to": "stereo", "m": [[1, 0], [0, 1]] },
+    { "from": "quad", "to": "stereo", "m": [[0.5, 0, 0.5, 0], [0, 0.5, 0, 0.5]] },
+    { "from": "quad", "to": "quad", "m": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]] },
+    { "from": "5.1", "to": "stereo", "m": [[1, 0, 0.5, 0, 0.5, 0], [0, 1, 0.5, 0, 0, 0.5]] },
+    { "from": "5.1", "to": "quad", "m": [[1, 0, 0.5, 0, 0, 0], [0, 1, 0.5, 0, 0, 0], [0, 0, 0, 0, 1, 0], [0, 0, 0, 0, 0, 1]] },
+    { "from": "5.1", "to": "5.1", "m": [[1, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [0, 0, 0, 1, 0, 0], [0, 0, 0, 0, 1, 0], [0, 0, 0, 0, 0, 1]] },
+    { "from": "7.1", "to": "5.1", "m": [[1, 0, 0, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0, 0, 0], [0, 0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 0, 1, 0, 1, 0], [0, 0, 0, 0, 0, 1, 0, 1]] },
+    { "from": "7.1", "to": "stereo", "m": [[1, 0, 0.5, 0, 0.5, 0, 0.5, 0], [0, 1, 0.5, 0, 0, 0.5, 0, 0.5]] },
+    { "from": "7.1", "to": "quad", "m": [[1, 0, 0.5, 0, 0, 0, 0, 0], [0, 1, 0.5, 0, 0, 0, 0, 0], [0, 0, 0, 0, 1, 0, 1, 0], [0, 0, 0, 0, 0, 1, 0, 1]] }
+  ],
+  "absent": [ ["7.1", "7.1"], ["mono", "stereo"], ["stereo", "5.1"] ],
+  "scenario6": [
+    { "name": "5.1 centre seul vers stéréo", "from": "5.1", "to": "stereo", "impulse": "C", "out": { "L": 0.5, "R": 0.5 } },
+    { "name": "5.1 LFE seul vers stéréo (perdu)", "from": "5.1", "to": "stereo", "impulse": "LFE", "out": { "L": 0, "R": 0 } },
+    { "name": "5.1 surround gauche vers stéréo", "from": "5.1", "to": "stereo", "impulse": "Ls", "out": { "L": 0.5, "R": 0 } },
+    { "name": "5.1 surround gauche vers Quad (même côté)", "from": "5.1", "to": "quad", "impulse": "Ls", "out": { "L": 0, "R": 0, "Ls": 1, "Rs": 0 } },
+    { "name": "5.1 surround droit vers Quad (même côté)", "from": "5.1", "to": "quad", "impulse": "Rs", "out": { "L": 0, "R": 0, "Ls": 0, "Rs": 1 } },
+    { "name": "5.1 centre vers Quad", "from": "5.1", "to": "quad", "impulse": "C", "out": { "L": 0.5, "R": 0.5, "Ls": 0, "Rs": 0 } },
+    { "name": "5.1 LFE vers Quad (perdu)", "from": "5.1", "to": "quad", "impulse": "LFE", "out": { "L": 0, "R": 0, "Ls": 0, "Rs": 0 } },
+    { "name": "7.1 arrière droit vers Quad", "from": "7.1", "to": "quad", "impulse": "Rrs", "out": { "L": 0, "R": 0, "Ls": 0, "Rs": 1 } }
+  ]
+}

@@ -80,7 +80,34 @@ fn doc(s: &App, fr: bool) -> Value {
                 ],
             }],
         },
+        caps_section(&c.caps, fr),
     ]})
+}
+
+/// Le profil de capacités : document de référence, options, sessions.
+fn caps_section(p: &crate::caps::CapabilityProfile, fr: bool) -> Value {
+    let cat = crate::caps::catalog();
+    let docs: Vec<Value> = cat
+        .profiles
+        .iter()
+        .map(|x| json!({ "value": x.id, "label": x.label }))
+        .collect();
+    let mut fields = vec![
+        json!({ "key": "capsDocument", "type": "select", "label": w(fr, "Reference", "Référence"), "value": p.document, "options": docs }),
+    ];
+    for o in cat.options.iter().filter(|o| !o.base) {
+        fields.push(json!({ "key": format!("capsOpt:{}", o.id), "type": "switch", "label": o.label, "value": p.options.contains(&o.id) }));
+    }
+    let seats: Vec<Value> = (3..=8)
+        .map(|n: u32| json!({ "value": n.to_string(), "label": n.to_string() }))
+        .collect();
+    fields.push(json!({ "key": "capsIvUsers", "type": "select", "label": w(fr, "Sessions", "Sessions"), "value": p.iv_users.unwrap_or(8).to_string(), "options": seats }));
+    json!({
+        "id": "capacites",
+        "name": w(fr, "Capabilities", "Capacités"),
+        "icon": "gauge",
+        "cards": [{ "title": w(fr, "Capabilities", "Capacités"), "icon": "gauge", "fields": fields }],
+    })
 }
 
 fn speaks_french(me: &User) -> bool {
@@ -128,6 +155,19 @@ async fn put_settings(
             "loudness" => c.loudness = v.as_str().unwrap_or("r128").to_string(),
             "coreAlerts" => c.core_alerts = v.as_bool().unwrap_or(c.core_alerts),
             "dimDb" => c.dim_db = num(v).unwrap_or(c.dim_db as i64) as i32,
+            "capsDocument" => {
+                if let Some(d) = v.as_str() {
+                    c.caps.document = d.to_string();
+                }
+            }
+            "capsIvUsers" => c.caps.iv_users = num(v).map(|n| n.clamp(3, 8) as u32),
+            k if k.starts_with("capsOpt:") => {
+                let id = &k["capsOpt:".len()..];
+                c.caps.options.retain(|o| o != id);
+                if v.as_bool().unwrap_or(false) {
+                    c.caps.options.push(id.to_string());
+                }
+            }
             _ => {}
         }
     }

@@ -1,0 +1,334 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "probe-caps.catalog.schema.json",
+  "title": "Catalogue de capacités de la sonde",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "catalogVersion", "updated", "documents", "profiles", "options", "transports", "ipmxParts", "rateSets", "rasters", "colour", "layouts", "audioMix", "rules", "ancDecoders", "st337DataTypes"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": { "type": "string" },
+    "catalogVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "updated": { "$ref": "#/$defs/date" },
+    "documents": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/document" }
+    },
+    "profiles": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/profile" } },
+    "options": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/option" } },
+    "transports": { "type": "array", "items": { "$ref": "#/$defs/transport" } },
+    "ipmxParts": { "type": "array", "items": { "$ref": "#/$defs/ipmxPart" } },
+    "rateSets": {
+      "type": "object",
+      "additionalProperties": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/rateEntry" } }
+    },
+    "rasters": { "type": "array", "items": { "$ref": "#/$defs/raster" } },
+    "colour": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["primaries", "transfers", "source"],
+        "properties": {
+          "primaries": { "$ref": "#/$defs/strings" },
+          "transfers": { "$ref": "#/$defs/strings" },
+          "source": { "$ref": "#/$defs/source" }
+        }
+      }
+    },
+    "layouts": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/strings" }
+    },
+    "audioMix": { "type": "array", "items": { "$ref": "#/$defs/mix" } },
+    "rules": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/rule" } },
+    "ancDecoders": { "type": "array", "items": { "$ref": "#/$defs/ancDecoder" } },
+    "st337DataTypes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "name"],
+        "properties": { "type": { "type": "integer", "minimum": 0, "maximum": 31 }, "name": { "type": "string" } }
+      }
+    }
+  },
+  "$defs": {
+    "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "uints": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+    "rational": { "type": "string", "pattern": "^[1-9][0-9]*/[1-9][0-9]*$" },
+    "proof": { "enum": ["documented", "to_confirm", "experimental", "on_request"] },
+    "docId": { "enum": ["TECH_SPECS", "FW_6_5_1_8_2", "CONTRACT", "STANDARD"] },
+    "profileId": { "enum": ["TECH_SPECS", "FW_6_5_1_8_2"] },
+    "operation": { "enum": ["detection", "analysis", "decode", "preview", "listen", "audio_measure", "mix", "render", "generate"] },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "title", "date"],
+      "properties": {
+        "kind": { "enum": ["datasheet", "release_notes", "contract", "standard"] },
+        "title": { "type": "string" },
+        "url": { "type": "string" },
+        "date": { "$ref": "#/$defs/date" },
+        "retrieved": { "$ref": "#/$defs/date" },
+        "version": { "type": "string" },
+        "pages": { "type": "integer", "minimum": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["doc", "ref", "proof"],
+      "properties": { "doc": { "$ref": "#/$defs/docId" }, "ref": { "type": "string" }, "proof": { "$ref": "#/$defs/proof" } }
+    },
+    "ruleSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["doc", "ref"],
+      "properties": { "doc": { "$ref": "#/$defs/docId" }, "ref": { "type": "string" } }
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "date", "document", "default", "limits", "limitSources"],
+      "properties": {
+        "id": { "$ref": "#/$defs/profileId" },
+        "label": { "type": "string" },
+        "date": { "$ref": "#/$defs/date" },
+        "document": { "$ref": "#/$defs/docId" },
+        "default": { "type": "boolean" },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["dataInterfaces", "linkSpeedsGbps", "jpegxsRedundantPairCountsAs"],
+          "properties": {
+            "dataInterfaces": { "type": "integer", "minimum": 1 },
+            "linkSpeedsGbps": { "$ref": "#/$defs/uints" },
+            "jpegxsRedundantPairCountsAs": { "type": "integer", "minimum": 1, "maximum": 2 },
+            "generatorRedundantLegs": { "type": "integer", "minimum": 0 },
+            "generatorAudioSenders": { "type": "integer", "minimum": 1 },
+            "maxPathDifferentialMs": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "limitSources": { "type": "object", "additionalProperties": { "$ref": "#/$defs/source" } }
+      }
+    },
+    "grants": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pathAnalysisGbps": { "type": "integer", "minimum": 0 },
+        "totalAnalysisGbps": { "type": "integer", "minimum": 0 },
+        "ivUsers": { "type": "integer", "minimum": 0 },
+        "jpegxsFlows": { "type": "integer", "minimum": 0 },
+        "generators": { "type": "integer", "minimum": 0 },
+        "generatorVideo": { "type": "integer", "minimum": 0 },
+        "generatorAudio": { "type": "integer", "minimum": 0 },
+        "generatorAnc": { "type": "integer", "minimum": 0 },
+        "generatorStreams": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "option": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "base", "grants", "source"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Z0-9-]+$" },
+        "label": { "type": "string" },
+        "base": { "type": "boolean" },
+        "grants": { "$ref": "#/$defs/grants" },
+        "configurable": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key", "min", "max"],
+          "properties": { "key": { "const": "ivUsers" }, "min": { "type": "integer" }, "max": { "type": "integer" } }
+        },
+        "source": { "$ref": "#/$defs/source" }
+      }
+    },
+    "transport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "role", "media"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "role": { "type": "string" },
+        "media": { "type": "array", "items": { "enum": ["video", "audio", "anc", "system"] } }
+      }
+    },
+    "ipmxPart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["part", "id", "scope", "referenceVersion", "dependsOn"],
+      "properties": {
+        "part": { "type": "integer", "minimum": 0 },
+        "id": { "type": "string" },
+        "scope": { "type": "string" },
+        "referenceVersion": { "type": "string" },
+        "dependsOn": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "rateEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rate", "labels"],
+      "properties": { "rate": { "$ref": "#/$defs/rational" }, "labels": { "$ref": "#/$defs/strings" } }
+    },
+    "raster": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "width", "height", "alt"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "alt": { "type": "array", "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 1 } } }
+      }
+    },
+    "coefficients": {
+      "type": "object",
+      "additionalProperties": { "type": "object", "additionalProperties": { "type": "number" } }
+    },
+    "mix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "sources"],
+      "properties": {
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "matrix": { "$ref": "#/$defs/coefficients" },
+        "passthrough": { "const": true },
+        "via": { "type": "string" },
+        "sources": { "type": "object", "additionalProperties": { "$ref": "#/$defs/source" } }
+      }
+    },
+    "format": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["raster", "scan", "rates", "unit"],
+      "properties": {
+        "raster": { "type": "string" },
+        "scan": { "enum": ["progressive", "interlaced", "psf"] },
+        "rates": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "unit": { "enum": ["frames", "fields"] }
+      }
+    },
+    "envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxWidth", "maxHeight", "rotatable", "proof"],
+      "properties": {
+        "maxWidth": { "type": "integer", "minimum": 1 },
+        "maxHeight": { "type": "integer", "minimum": 1 },
+        "maxRate": { "$ref": "#/$defs/rational" },
+        "rotatable": { "type": "boolean" },
+        "proof": { "$ref": "#/$defs/proof" }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "profile", "operation", "media", "transports", "proof", "source"],
+      "properties": {
+        "id": { "type": "string" },
+        "profile": { "$ref": "#/$defs/profileId" },
+        "operation": { "$ref": "#/$defs/operation" },
+        "media": { "enum": ["video", "audio", "anc", "any"] },
+        "transports": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "option": { "type": "string" },
+        "dependsOn": { "type": "array", "items": { "$ref": "#/$defs/operation" } },
+        "requires": { "$ref": "#/$defs/strings" },
+        "redundancy": { "type": "array", "items": { "const": "2022-7" } },
+        "formatAgnostic": { "type": "boolean" },
+        "closed": { "type": "array", "items": { "enum": ["codec", "sampling", "bitDepth", "format", "channels", "channelStatus", "ancStandard", "timecodeSource"] } },
+        "unconfirmed": { "type": "array", "items": { "enum": ["sampleRate"] } },
+        "video": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "codecs": { "$ref": "#/$defs/strings" },
+            "sampling": { "$ref": "#/$defs/strings" },
+            "bitDepths": { "$ref": "#/$defs/uints" },
+            "formats": { "type": "array", "items": { "$ref": "#/$defs/format" } },
+            "envelopes": { "type": "array", "items": { "$ref": "#/$defs/envelope" } },
+            "maxPixelRate": { "type": "integer", "minimum": 1 },
+            "transfers": { "$ref": "#/$defs/strings" }
+          }
+        },
+        "audio": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "codecs": { "$ref": "#/$defs/strings" },
+            "bitDepths": { "$ref": "#/$defs/uints" },
+            "sampleRates": { "$ref": "#/$defs/uints" },
+            "nonStandardRates": { "$ref": "#/$defs/uints" },
+            "representation": { "enum": ["pcm", "float32"] },
+            "channels": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["min", "max", "step"],
+              "properties": { "min": { "type": "integer", "minimum": 1 }, "max": { "type": "integer", "minimum": 1 }, "step": { "type": "integer", "minimum": 1 } }
+            },
+            "channelsByRate": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sampleRate", "max"],
+                "properties": { "sampleRate": { "type": "integer" }, "max": { "type": "integer", "minimum": 1 } }
+              }
+            },
+            "layouts": { "$ref": "#/$defs/strings" },
+            "signalledBy": { "type": "array", "items": { "enum": ["dolby", "sadm"] } },
+            "targets": { "$ref": "#/$defs/strings" },
+            "requireChannelStatus": { "type": "boolean" }
+          }
+        },
+        "anc": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["standards"],
+          "properties": {
+            "standards": { "$ref": "#/$defs/strings" },
+            "timecodeSources": { "type": "array", "items": { "enum": ["ptp", "local"] } }
+          }
+        },
+        "proof": { "$ref": "#/$defs/proof" },
+        "source": { "$ref": "#/$defs/ruleSource" }
+      }
+    },
+    "ancProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["transports", "doc", "ref", "proof"],
+      "properties": {
+        "transports": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "doc": { "$ref": "#/$defs/docId" },
+        "ref": { "type": "string" },
+        "proof": { "$ref": "#/$defs/proof" }
+      }
+    },
+    "ancDecoder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "family", "standards", "kind", "scope", "profiles"],
+      "properties": {
+        "id": { "type": "string" },
+        "family": { "type": "string" },
+        "standards": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "kind": { "enum": ["anc", "vbi", "aes3", "pcm", "fast_metadata"] },
+        "did": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "sdid": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "type1Dids": { "type": "array", "items": { "type": "integer", "minimum": 128, "maximum": 255 } },
+        "minUdw": { "type": "integer", "minimum": 0 },
+        "scope": { "enum": ["sd", "hd", "any"] },
+        "profiles": { "type": "object", "additionalProperties": { "$ref": "#/$defs/ancProfile" } }
+      }
+    }
+  }
+}

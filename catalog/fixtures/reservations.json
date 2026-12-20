@@ -1,0 +1,62 @@
+{
+  "cases": [
+    { "name": "S2 sessions 2/3 en base", "profile": { "document": "TECH_SPECS", "options": [] }, "interfaces": [],
+      "steps": [
+        { "op": "reserve", "id": "s1", "demand": { "iv_users": 1 }, "ok": true },
+        { "op": "reserve", "id": "s2", "demand": { "iv_users": 1 }, "ok": true },
+        { "op": "reserve", "id": "s3", "demand": { "iv_users": 1 }, "ok": false, "code": "exceeded", "keys": ["iv_users"] },
+        { "op": "usage", "key": "iv_users", "used": 2, "capacity": 2 },
+        { "op": "release", "id": "s1", "released": true },
+        { "op": "release", "id": "s1", "released": false },
+        { "op": "reserve", "id": "s3", "demand": { "iv_users": 1 }, "ok": true },
+        { "op": "usage", "key": "iv_users", "used": 2, "capacity": 2 }
+      ] },
+    { "name": "S2 sessions 8/9 avec extension maximale", "profile": { "document": "TECH_SPECS", "options": ["IV-OPT"], "ivUsers": 8 }, "interfaces": [],
+      "steps": [
+        { "op": "reserve", "id": "s1", "demand": { "iv_users": 4 }, "ok": true },
+        { "op": "reserve", "id": "s2", "demand": { "iv_users": 4 }, "ok": true },
+        { "op": "reserve", "id": "s9", "demand": { "iv_users": 1 }, "ok": false, "code": "exceeded", "keys": ["iv_users"] },
+        { "op": "usage", "key": "iv_users", "used": 8, "capacity": 8 }
+      ] },
+    { "name": "IV-OPT borné à 8 même si plus est demandé", "profile": { "document": "TECH_SPECS", "options": ["IV-OPT"], "ivUsers": 12 }, "interfaces": [],
+      "steps": [ { "op": "usage", "key": "iv_users", "used": 0, "capacity": 8 } ] },
+    { "name": "IV-OPT à 5 sessions", "profile": { "document": "TECH_SPECS", "options": ["IV-OPT"], "ivUsers": 5 }, "interfaces": [],
+      "steps": [
+        { "op": "reserve", "id": "s", "demand": { "iv_users": 5 }, "ok": true },
+        { "op": "reserve", "id": "t", "demand": { "iv_users": 1 }, "ok": false, "code": "exceeded", "keys": ["iv_users"] }
+      ] },
+    { "name": "S2 JPEG XS 8/9", "profile": { "document": "TECH_SPECS", "options": ["JPEGXS-OPT"] }, "interfaces": [],
+      "steps": [
+        { "op": "reserve", "id": "x", "demand": { "jpegxs_flows": 8 }, "ok": true },
+        { "op": "reserve", "id": "y", "demand": { "jpegxs_flows": 1 }, "ok": false, "code": "exceeded", "keys": ["jpegxs_flows"] }
+      ] },
+    { "name": "S2 générateurs 5/6 et quotas par type", "profile": { "document": "TECH_SPECS", "options": ["GEN5-OPT"] }, "interfaces": [],
+      "steps": [
+        { "op": "reserve", "id": "g1", "demand": { "generators": 3, "generator_video": 3, "generator_audio": 3, "generator_anc": 3, "generator_streams": 9 }, "ok": true },
+        { "op": "reserve", "id": "g2", "demand": { "generators": 2, "generator_video": 2, "generator_audio": 2, "generator_anc": 2, "generator_streams": 6 }, "ok": true },
+        { "op": "reserve", "id": "g3", "demand": { "generators": 1, "generator_video": 1, "generator_streams": 1 }, "ok": false, "code": "exceeded", "keys": ["generator_streams", "generator_video", "generators"] },
+        { "op": "release", "id": "g2", "released": true },
+        { "op": "reserve", "id": "g3", "demand": { "generators": 2, "generator_video": 0, "generator_audio": 2, "generator_anc": 0, "generator_streams": 2 }, "ok": true },
+        { "op": "reserve", "id": "g4", "demand": { "generator_audio": 1 }, "ok": false, "code": "exceeded", "keys": ["generator_audio"] }
+      ] },
+    { "name": "générateur sans option", "profile": { "document": "TECH_SPECS", "options": [] }, "interfaces": [],
+      "steps": [ { "op": "reserve", "id": "g", "demand": { "generators": 1 }, "ok": false, "code": "exceeded", "keys": ["generators"] } ] },
+    { "name": "budget de chemin réservé en Mbit/s", "profile": { "document": "TECH_SPECS", "options": [] }, "interfaces": [ { "id": "A", "linkGbps": 100 }, { "id": "B", "linkGbps": 25 } ],
+      "steps": [
+        { "op": "usage", "key": "path:A", "used": 0, "capacity": 40000 },
+        { "op": "usage", "key": "path:B", "used": 0, "capacity": 25000 },
+        { "op": "reserve", "id": "f1", "demand": { "path:A": 30000, "path:B": 20000, "total_mbps": 50000 }, "ok": true },
+        { "op": "reserve", "id": "f2", "demand": { "path:A": 10001, "total_mbps": 10001 }, "ok": false, "code": "exceeded", "keys": ["path:A"] },
+        { "op": "reserve", "id": "f2", "demand": { "path:A": 10000, "total_mbps": 10000 }, "ok": true },
+        { "op": "usage", "key": "total_mbps", "used": 60000, "capacity": 80000 }
+      ] },
+    { "name": "erreurs de réservation", "profile": { "document": "FW_6_5_1_8_2", "options": ["GEN5-OPT"] }, "interfaces": [],
+      "steps": [
+        { "op": "usage", "key": "generator_legs", "used": 0, "capacity": 5 },
+        { "op": "reserve", "id": "a", "demand": { "generators": 1 }, "ok": true },
+        { "op": "reserve", "id": "a", "demand": { "generators": 1 }, "ok": false, "code": "duplicate", "keys": [] },
+        { "op": "reserve", "id": "b", "demand": { "gpu": 1 }, "ok": false, "code": "unknown_resource", "keys": ["gpu"] },
+        { "op": "reserve", "id": "c", "demand": { "generators": -1 }, "ok": false, "code": "invalid", "keys": ["generators"] }
+      ] }
+  ]
+}

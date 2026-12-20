@@ -1,0 +1,63 @@
+{
+  "cases": [
+    { "name": "un générateur complet, prévisualisation locale", "profile": "full_ts", "runtime": "live",
+      "plan": { "generators": [ { "id": "g1", "essences": [
+        { "video": { "width": 1920, "height": 1080, "scan": "progressive", "rate": "50", "rateUnit": "frames", "sampling": "YCbCr-4:2:2", "bitDepth": 10 }, "transport": "ST2110-20" },
+        { "audio": { "codec": "PCM", "bitDepth": 24, "channels": 8 }, "transport": "ST2110-30" },
+        { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] } ] },
+      "expect": { "paramsOk": true, "emitOk": true, "emit": false, "reasons": [], "quota": { "generators": 1, "generator_streams": 3 } } },
+    { "name": "S2 cinq générateurs redondants", "profile": "full_fw", "runtime": "live",
+      "plan": { "emit": true, "generators": [
+        { "id": "g1", "redundant": true, "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] },
+        { "id": "g2", "redundant": true, "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] },
+        { "id": "g3", "redundant": true, "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] },
+        { "id": "g4", "redundant": true, "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] },
+        { "id": "g5", "redundant": true, "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] } ] },
+      "expect": { "paramsOk": true, "emitOk": true, "emit": true, "reasons": [], "quota": { "generators": 5, "generator_anc": 5, "generator_legs": 5 } } },
+    { "name": "S2 six générateurs", "profile": "full_ts", "runtime": "live",
+      "plan": { "generators": [
+        { "id": "g1", "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] },
+        { "id": "g2", "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] },
+        { "id": "g3", "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] },
+        { "id": "g4", "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] },
+        { "id": "g5", "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] },
+        { "id": "g6", "essences": [ { "audio": { "codec": "PCM", "bitDepth": 16, "channels": 2 }, "transport": "ST2110-30" } ] } ] },
+      "expect": { "paramsOk": false, "emitOk": false, "emit": false, "reasons": ["quota_exceeded"], "quota": { "generators": 6, "generator_anc": 5, "generator_streams": 6 } } },
+    { "name": "six essences vidéo sur cinq générateurs", "profile": "full_ts", "runtime": "live",
+      "plan": { "generators": [
+        { "id": "g1", "essences": [
+          { "video": { "width": 1920, "height": 1080, "scan": "progressive", "rate": "50", "rateUnit": "frames", "sampling": "YCbCr-4:2:2", "bitDepth": 10 }, "transport": "ST2110-20" },
+          { "video": { "width": 1920, "height": 1080, "scan": "progressive", "rate": "25", "rateUnit": "frames", "sampling": "YCbCr-4:2:2", "bitDepth": 10 }, "transport": "ST2110-20" } ] },
+        { "id": "g2", "essences": [ { "video": { "width": 1920, "height": 1080, "scan": "progressive", "rate": "50", "rateUnit": "frames", "sampling": "YCbCr-4:2:2", "bitDepth": 10 }, "transport": "ST2110-20" } ] },
+        { "id": "g3", "essences": [ { "video": { "width": 1920, "height": 1080, "scan": "progressive", "rate": "50", "rateUnit": "frames", "sampling": "YCbCr-4:2:2", "bitDepth": 10 }, "transport": "ST2110-20" } ] },
+        { "id": "g4", "essences": [ { "video": { "width": 1920, "height": 1080, "scan": "progressive", "rate": "50", "rateUnit": "frames", "sampling": "YCbCr-4:2:2", "bitDepth": 10 }, "transport": "ST2110-20" } ] },
+        { "id": "g5", "essences": [ { "video": { "width": 1920, "height": 1080, "scan": "progressive", "rate": "50", "rateUnit": "frames", "sampling": "YCbCr-4:2:2", "bitDepth": 10 }, "transport": "ST2110-20" } ] } ] },
+      "expect": { "paramsOk": false, "emitOk": false, "emit": false, "reasons": ["quota_exceeded"], "quota": { "generators": 5, "generator_video": 6 } } },
+    { "name": "sans option générateur", "profile": "base_ts", "runtime": "live",
+      "plan": { "generators": [ { "id": "g1", "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] } ] },
+      "expect": { "paramsOk": false, "emitOk": false, "emit": false, "reasons": ["option_missing", "option_missing", "option_missing"], "quota": { "generators": 1 } } },
+    { "name": "essence hors profil refusée", "profile": "full_ts", "runtime": "live",
+      "plan": { "generators": [ { "id": "g1", "essences": [ { "audio": { "codec": "PCM", "bitDepth": 24, "channels": 65 }, "transport": "ST2110-30" } ] } ] },
+      "expect": { "paramsOk": false, "emitOk": false, "emit": false, "reasons": ["essence_refused"], "quota": { "generators": 1 } } },
+    { "name": "fréquence à confirmer : refusée par défaut", "profile": "full_ts", "runtime": "live",
+      "plan": { "generators": [ { "id": "g1", "essences": [ { "audio": { "codec": "PCM", "bitDepth": 24, "channels": 2, "sampleRate": 48000 }, "transport": "ST2110-30" } ] } ] },
+      "expect": { "paramsOk": false, "emitOk": false, "emit": false, "reasons": ["essence_refused"], "quota": { "generators": 1 } } },
+    { "name": "fréquence à confirmer : acceptée sur demande explicite", "profile": "full_ts", "runtime": "live",
+      "plan": { "acceptUnconfirmed": true, "generators": [ { "id": "g1", "essences": [ { "audio": { "codec": "PCM", "bitDepth": 24, "channels": 2, "sampleRate": 48000 }, "transport": "ST2110-30" } ] } ] },
+      "expect": { "paramsOk": true, "emitOk": true, "emit": false, "reasons": [], "quota": { "generators": 1 } } },
+    { "name": "émission demandée sans implémentation", "profile": "full_ts", "runtime": "live_no_gen",
+      "plan": { "emit": true, "generators": [ { "id": "g1", "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] } ] },
+      "expect": { "paramsOk": true, "emitOk": false, "emit": true, "reasons": ["emit_refused"], "quota": { "generators": 1 } } },
+    { "name": "émission demandée en DEMO", "profile": "full_ts", "runtime": "demo",
+      "plan": { "emit": true, "generators": [ { "id": "g1", "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] } ] },
+      "expect": { "paramsOk": true, "emitOk": false, "emit": true, "reasons": ["emit_refused"], "quota": { "generators": 1 } } },
+    { "name": "plan vide", "profile": "full_ts", "runtime": "live",
+      "plan": { "generators": [] },
+      "expect": { "paramsOk": false, "emitOk": false, "emit": false, "reasons": [], "quota": { "generators": 0 } } },
+    { "name": "identifiants en double", "profile": "full_ts", "runtime": "live",
+      "plan": { "generators": [
+        { "id": "g1", "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] },
+        { "id": "g1", "essences": [ { "anc": { "standard": "ST 12-1", "timecodeSource": "ptp" }, "transport": "ST2110-40" } ] } ] },
+      "expect": { "paramsOk": false, "emitOk": false, "emit": false, "reasons": ["duplicate_generator"], "quota": { "generators": 2 } } }
+  ]
+}

@@ -1,0 +1,2751 @@
+{
+  "profiles": {
+    "base_ts": {
+      "document": "TECH_SPECS",
+      "options": []
+    },
+    "full_ts": {
+      "document": "TECH_SPECS",
+      "options": [
+        "40GBPS-OPT",
+        "IV-OPT",
+        "JPEGXS-OPT",
+        "GEN5-OPT"
+      ],
+      "ivUsers": 8
+    },
+    "base_fw": {
+      "document": "FW_6_5_1_8_2",
+      "options": []
+    },
+    "full_fw": {
+      "document": "FW_6_5_1_8_2",
+      "options": [
+        "40GBPS-OPT",
+        "IV-OPT",
+        "JPEGXS-OPT",
+        "GEN5-OPT"
+      ],
+      "ivUsers": 8
+    }
+  },
+  "runtimes": {
+    "demo": {
+      "provenance": "DEMO",
+      "connected": true,
+      "fresh": true
+    },
+    "live": {
+      "provenance": "LIVE",
+      "connected": true,
+      "fresh": true,
+      "options": [
+        "BASE",
+        "40GBPS-OPT",
+        "IV-OPT",
+        "JPEGXS-OPT",
+        "GEN5-OPT"
+      ],
+      "features": [
+        "data_interface",
+        "dolby_decoder",
+        "dolby_renderer"
+      ],
+      "implemented": [
+        {
+          "operation": "detection"
+        },
+        {
+          "operation": "analysis"
+        },
+        {
+          "operation": "decode"
+        },
+        {
+          "operation": "preview"
+        },
+        {
+          "operation": "listen"
+        },
+        {
+          "operation": "audio_measure"
+        },
+        {
+          "operation": "mix"
+        },
+        {
+          "operation": "render"
+        },
+        {
+          "operation": "generate"
+        }
+      ]
+    },
+    "live_no_gen": {
+      "provenance": "LIVE",
+      "connected": true,
+      "fresh": true,
+      "options": [
+        "BASE",
+        "40GBPS-OPT",
+        "IV-OPT",
+        "JPEGXS-OPT",
+        "GEN5-OPT"
+      ],
+      "features": [
+        "data_interface",
+        "dolby_decoder",
+        "dolby_renderer"
+      ],
+      "implemented": [
+        {
+          "operation": "detection"
+        },
+        {
+          "operation": "analysis"
+        },
+        {
+          "operation": "preview",
+          "transports": [
+            "ST2110-20"
+          ]
+        }
+      ]
+    },
+    "live_no_hw": {
+      "provenance": "LIVE",
+      "connected": true,
+      "fresh": true,
+      "options": [
+        "BASE",
+        "40GBPS-OPT",
+        "IV-OPT",
+        "JPEGXS-OPT",
+        "GEN5-OPT"
+      ],
+      "features": [],
+      "implemented": [
+        {
+          "operation": "generate"
+        },
+        {
+          "operation": "decode"
+        },
+        {
+          "operation": "listen"
+        }
+      ]
+    },
+    "live_no_jpegxs": {
+      "provenance": "LIVE",
+      "connected": true,
+      "fresh": true,
+      "options": [
+        "BASE",
+        "40GBPS-OPT",
+        "IV-OPT",
+        "GEN5-OPT"
+      ],
+      "features": [
+        "data_interface"
+      ],
+      "implemented": [
+        {
+          "operation": "decode"
+        },
+        {
+          "operation": "preview"
+        }
+      ]
+    },
+    "disconnected": {
+      "provenance": "LIVE",
+      "connected": false,
+      "fresh": false,
+      "options": [
+        "BASE",
+        "40GBPS-OPT",
+        "IV-OPT",
+        "JPEGXS-OPT",
+        "GEN5-OPT"
+      ],
+      "features": [
+        "data_interface"
+      ],
+      "implemented": [
+        {
+          "operation": "preview"
+        }
+      ]
+    },
+    "stale": {
+      "provenance": "LIVE",
+      "connected": true,
+      "fresh": false,
+      "options": [
+        "BASE",
+        "40GBPS-OPT",
+        "IV-OPT",
+        "JPEGXS-OPT",
+        "GEN5-OPT"
+      ],
+      "features": [
+        "data_interface"
+      ],
+      "implemented": [
+        {
+          "operation": "preview"
+        }
+      ]
+    },
+    "replay": {
+      "provenance": "REPLAY",
+      "connected": true,
+      "fresh": true
+    }
+  },
+  "cases": [
+    {
+      "name": "S3 preview RGB 12 bits 4096x2160p60 sur -20",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 4096,
+          "height": 2160,
+          "scan": "progressive",
+          "rate": "60",
+          "rateUnit": "frames",
+          "sampling": "RGB-4:4:4",
+          "bitDepth": 12
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.preview.2110-20.rgb"
+        ]
+      }
+    },
+    {
+      "name": "S3 génération équivalente hors profil",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 4096,
+          "height": 2160,
+          "scan": "progressive",
+          "rate": "60",
+          "rateUnit": "frames",
+          "sampling": "RGB-4:4:4",
+          "bitDepth": 12
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "bit_depth_not_listed",
+          "sampling_not_listed"
+        ],
+        "evidence": [
+          "TS.gen.video"
+        ]
+      }
+    },
+    {
+      "name": "S3 preview 8K15 fiche",
+      "profile": "base_ts",
+      "runtime": "demo",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 7680,
+          "height": 4320,
+          "scan": "progressive",
+          "rate": "15",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "demo",
+        "observeOnly": false,
+        "reasons": [
+          "implementation_not_declared",
+          "provenance_demo"
+        ],
+        "evidence": [
+          "TS.preview.2110-20.ycbcr"
+        ]
+      }
+    },
+    {
+      "name": "S3 preview 8K60 fiche hors profil",
+      "profile": "base_ts",
+      "runtime": "demo",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 7680,
+          "height": 4320,
+          "scan": "progressive",
+          "rate": "60",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "exceeds_envelope",
+          "provenance_demo"
+        ],
+        "evidence": [
+          "TS.preview.2110-20.ycbcr"
+        ]
+      }
+    },
+    {
+      "name": "S3 preview 8K RGB 15 fiche hors profil",
+      "profile": "base_ts",
+      "runtime": "demo",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 7680,
+          "height": 4320,
+          "scan": "progressive",
+          "rate": "15",
+          "rateUnit": "frames",
+          "sampling": "RGB-4:4:4",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "exceeds_envelope",
+          "provenance_demo"
+        ],
+        "evidence": [
+          "TS.preview.2110-20.rgb"
+        ]
+      }
+    },
+    {
+      "name": "S3 preview 8K60 firmware à confirmer",
+      "profile": "base_fw",
+      "runtime": "demo",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 7680,
+          "height": 4320,
+          "scan": "progressive",
+          "rate": "60",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "to_confirm",
+        "documentary": "to_confirm",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "experimental",
+          "implementation_not_declared",
+          "provenance_demo"
+        ],
+        "evidence": [
+          "FW.preview.2110-20"
+        ]
+      }
+    },
+    {
+      "name": "S3 preview 8K15 firmware à confirmer",
+      "profile": "base_fw",
+      "runtime": "demo",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 7680,
+          "height": 4320,
+          "scan": "progressive",
+          "rate": "15",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "to_confirm",
+        "documentary": "to_confirm",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "experimental",
+          "implementation_not_declared",
+          "provenance_demo"
+        ],
+        "evidence": [
+          "FW.preview.2110-20"
+        ]
+      }
+    },
+    {
+      "name": "S3 JPEG XS 14 bits fiche",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-22",
+        "video": {
+          "codec": "JPEG-XS",
+          "width": 3840,
+          "height": 2160,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 14
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.preview.jpegxs"
+        ]
+      }
+    },
+    {
+      "name": "S3 JPEG XS 14 bits firmware à confirmer",
+      "profile": "full_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-22",
+        "video": {
+          "codec": "JPEG-XS",
+          "width": 3840,
+          "height": 2160,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 14
+        }
+      },
+      "expect": {
+        "status": "to_confirm",
+        "documentary": "to_confirm",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "to_confirm"
+        ],
+        "evidence": [
+          "FW.preview.jpegxs.14bit"
+        ]
+      }
+    },
+    {
+      "name": "JPEG XS sans option",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-22",
+        "video": {
+          "codec": "JPEG-XS",
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "option_missing",
+        "documentary": "admissible",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "option_missing"
+        ],
+        "evidence": [
+          "TS.preview.jpegxs"
+        ]
+      }
+    },
+    {
+      "name": "S8 option retirée par le backend",
+      "profile": "full_ts",
+      "runtime": "live_no_jpegxs",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-22",
+        "video": {
+          "codec": "JPEG-XS",
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "option_missing",
+        "documentary": "admissible",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "option_not_declared"
+        ],
+        "evidence": [
+          "TS.preview.jpegxs"
+        ]
+      }
+    },
+    {
+      "name": "JPEG XS firmware 4096x4096p30 sous la limite de pixels",
+      "profile": "full_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "TR-08",
+        "video": {
+          "codec": "JPEG-XS",
+          "width": 4096,
+          "height": 4096,
+          "scan": "progressive",
+          "rate": "30",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "FW.decode.jpegxs"
+        ]
+      }
+    },
+    {
+      "name": "JPEG XS firmware 4096x4096p60 au-delà de la limite de pixels",
+      "profile": "full_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "TR-08",
+        "video": {
+          "codec": "JPEG-XS",
+          "width": 4096,
+          "height": 4096,
+          "scan": "progressive",
+          "rate": "60",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "exceeds_pixel_rate"
+        ],
+        "evidence": [
+          "FW.decode.jpegxs"
+        ]
+      }
+    },
+    {
+      "name": "JPEG XS firmware 4096x2160p60 à la limite exacte",
+      "profile": "full_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "ST2110-22",
+        "video": {
+          "codec": "JPEG-XS",
+          "width": 4096,
+          "height": 2160,
+          "scan": "progressive",
+          "rate": "60",
+          "rateUnit": "frames",
+          "sampling": "RGB-4:4:4",
+          "bitDepth": 12
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "FW.decode.jpegxs"
+        ]
+      }
+    },
+    {
+      "name": "JPEG XS fiche 4096x4096 hors enveloppe",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "ST2110-22",
+        "video": {
+          "codec": "JPEG-XS",
+          "width": 4096,
+          "height": 4096,
+          "scan": "progressive",
+          "rate": "30",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "exceeds_envelope"
+        ],
+        "evidence": [
+          "TS.decode.jpegxs"
+        ]
+      }
+    },
+    {
+      "name": "S4 génération PCM -30 1 canal",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-30",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 1
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.gen.pcm"
+        ]
+      }
+    },
+    {
+      "name": "S4 génération PCM -30 64 canaux",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-30",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 64
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.gen.pcm"
+        ]
+      }
+    },
+    {
+      "name": "S4 génération PCM -30 65 canaux",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-30",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 65
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "channels_out_of_range"
+        ],
+        "evidence": [
+          "TS.gen.pcm"
+        ]
+      }
+    },
+    {
+      "name": "S4 génération PCM -30 48 kHz fiche : fréquence à confirmer",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-30",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 2,
+          "sampleRate": 48000
+        }
+      },
+      "expect": {
+        "status": "to_confirm",
+        "documentary": "to_confirm",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "field_to_confirm"
+        ],
+        "evidence": [
+          "TS.gen.pcm"
+        ]
+      }
+    },
+    {
+      "name": "S4 génération PCM -30 48 kHz firmware",
+      "profile": "full_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-30",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 64,
+          "sampleRate": 48000
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "FW.gen.pcm"
+        ]
+      }
+    },
+    {
+      "name": "génération PCM -30 96 kHz 33 canaux firmware",
+      "profile": "full_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-30",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 33,
+          "sampleRate": 96000
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "channels_out_of_range"
+        ],
+        "evidence": [
+          "FW.gen.pcm"
+        ]
+      }
+    },
+    {
+      "name": "génération PCM -30 96 kHz 32 canaux firmware",
+      "profile": "full_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-30",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 16,
+          "channels": 32,
+          "sampleRate": 96000
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "FW.gen.pcm"
+        ]
+      }
+    },
+    {
+      "name": "S4 génération à 192 kHz sans preuve (firmware)",
+      "profile": "full_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-30",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 2,
+          "sampleRate": 192000
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "sample_rate_not_listed"
+        ],
+        "evidence": [
+          "FW.gen.pcm"
+        ]
+      }
+    },
+    {
+      "name": "S4 génération à 192 kHz sans preuve (fiche)",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-30",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 2,
+          "sampleRate": 192000
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "sample_rate_not_listed"
+        ],
+        "evidence": [
+          "TS.gen.pcm"
+        ]
+      }
+    },
+    {
+      "name": "S4 écoute AES67 à 192 kHz (non standard)",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "listen",
+        "transport": "AES67",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "sampleRate": 192000
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [
+          "non_standard_rate"
+        ],
+        "evidence": [
+          "TS.listen.aes67"
+        ]
+      }
+    },
+    {
+      "name": "S4 génération -31 1 canal",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-31",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 1,
+          "channelStatusValid": true
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "channels_out_of_range"
+        ],
+        "evidence": [
+          "TS.gen.aes3"
+        ]
+      }
+    },
+    {
+      "name": "S4 génération -31 2 canaux",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-31",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 2,
+          "channelStatusValid": true
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.gen.aes3"
+        ]
+      }
+    },
+    {
+      "name": "S4 génération -31 40 canaux",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-31",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 40,
+          "channelStatusValid": true
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.gen.aes3"
+        ]
+      }
+    },
+    {
+      "name": "S4 génération -31 42 canaux",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-31",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 42,
+          "channelStatusValid": true
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "channels_out_of_range"
+        ],
+        "evidence": [
+          "TS.gen.aes3"
+        ]
+      }
+    },
+    {
+      "name": "génération -31 3 canaux (paires AES3)",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-31",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 3,
+          "channelStatusValid": true
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "channel_step"
+        ],
+        "evidence": [
+          "TS.gen.aes3"
+        ]
+      }
+    },
+    {
+      "name": "génération -31 sans mot de statut valide",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-31",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "channels": 2
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "channel_status_invalid"
+        ],
+        "evidence": [
+          "TS.gen.aes3"
+        ]
+      }
+    },
+    {
+      "name": "génération -31 16 bits",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-31",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 16,
+          "channels": 2,
+          "channelStatusValid": true
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "bit_depth_not_listed"
+        ],
+        "evidence": [
+          "TS.gen.aes3"
+        ]
+      }
+    },
+    {
+      "name": "S5 analyse 1080i59.94 en champs",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "analysis",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "interlaced",
+          "rate": "59.94",
+          "rateUnit": "fields",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.analysis.1080i"
+        ]
+      }
+    },
+    {
+      "name": "S5 analyse 1080i en images 30000/1001",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "analysis",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "interlaced",
+          "rate": "30000/1001",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.analysis.1080i"
+        ]
+      }
+    },
+    {
+      "name": "S5 analyse 1080p59.94",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "analysis",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "60000/1001",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.analysis.prog.ycbcr"
+        ]
+      }
+    },
+    {
+      "name": "1080i à 60000/1001 images (119.88 champs) non documenté",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "analysis",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "interlaced",
+          "rate": "60000/1001",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": true,
+        "reasons": [
+          "format_not_listed",
+          "observe_only",
+          "rate_not_listed",
+          "sampling_not_listed"
+        ],
+        "evidence": [
+          "TS.analysis.480i",
+          "TS.analysis.576i",
+          "TS.analysis.1080i",
+          "TS.analysis.prog.ycbcr",
+          "TS.analysis.prog.rgb"
+        ]
+      }
+    },
+    {
+      "name": "576i à 25 images = 50 champs",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "analysis",
+        "transport": "ST2022-6",
+        "video": {
+          "width": 720,
+          "height": 576,
+          "scan": "interlaced",
+          "rate": "25",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.analysis.576i"
+        ]
+      }
+    },
+    {
+      "name": "format absent : observation seule",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "analysis",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 12
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": true,
+        "reasons": [
+          "bit_depth_not_listed",
+          "format_not_listed",
+          "observe_only",
+          "sampling_not_listed"
+        ],
+        "evidence": [
+          "TS.analysis.480i",
+          "TS.analysis.576i",
+          "TS.analysis.1080i",
+          "TS.analysis.prog.ycbcr",
+          "TS.analysis.prog.rgb"
+        ]
+      }
+    },
+    {
+      "name": "détection d'un format absent",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "detection",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 12
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.detect"
+        ]
+      }
+    },
+    {
+      "name": "analyse firmware indépendante du format",
+      "profile": "base_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "analysis",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 12
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "FW.analysis.stream"
+        ]
+      }
+    },
+    {
+      "name": "preview YCbCr 4:2:2 12 bits firmware sur demande",
+      "profile": "base_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 12
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "on_request"
+        ],
+        "evidence": [
+          "FW.preview.2110-20.on-request"
+        ]
+      }
+    },
+    {
+      "name": "preview YCbCr 4:4:4 fiche non documenté",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:4:4",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": true,
+        "reasons": [
+          "observe_only",
+          "sampling_not_listed"
+        ],
+        "evidence": [
+          "TS.preview.2110-20.ycbcr",
+          "TS.preview.2110-20.rgb"
+        ]
+      }
+    },
+    {
+      "name": "preview 2022-6 1080i60 champs",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2022-6",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "interlaced",
+          "rate": "60",
+          "rateUnit": "fields",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.preview.2022-6"
+        ]
+      }
+    },
+    {
+      "name": "preview 2022-6 720p48 association SDI invalide",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2022-6",
+        "video": {
+          "width": 1280,
+          "height": 720,
+          "scan": "progressive",
+          "rate": "48",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": true,
+        "reasons": [
+          "observe_only",
+          "rate_not_listed"
+        ],
+        "evidence": [
+          "TS.preview.2022-6"
+        ]
+      }
+    },
+    {
+      "name": "preview 2022-6 2KPsF 29.97",
+      "profile": "base_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2022-6",
+        "video": {
+          "width": 2048,
+          "height": 1080,
+          "scan": "psf",
+          "rate": "29.97",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 8
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "FW.preview.2022-6"
+        ]
+      }
+    },
+    {
+      "name": "preview colorimétrie inconnue",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10,
+          "primaries": "ACES",
+          "transfer": "PQ"
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": true,
+        "reasons": [
+          "observe_only",
+          "primaries_not_listed",
+          "sampling_not_listed"
+        ],
+        "evidence": [
+          "TS.preview.2110-20.ycbcr",
+          "TS.preview.2110-20.rgb"
+        ]
+      }
+    },
+    {
+      "name": "preview PQ Rec.2020",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 3840,
+          "height": 2160,
+          "scan": "progressive",
+          "rate": "59.94",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10,
+          "primaries": "Rec.2020",
+          "transfer": "PQ"
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.preview.2110-20.ycbcr"
+        ]
+      }
+    },
+    {
+      "name": "génération 720p fiche hors profil",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1280,
+          "height": 720,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "format_not_listed"
+        ],
+        "evidence": [
+          "TS.gen.video"
+        ]
+      }
+    },
+    {
+      "name": "génération 720p firmware à confirmer",
+      "profile": "full_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1280,
+          "height": 720,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "to_confirm",
+        "documentary": "to_confirm",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "to_confirm"
+        ],
+        "evidence": [
+          "FW.gen.video.720p"
+        ]
+      }
+    },
+    {
+      "name": "génération 2K fiche hors profil",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 2048,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "format_not_listed"
+        ],
+        "evidence": [
+          "TS.gen.video"
+        ]
+      }
+    },
+    {
+      "name": "génération 2K firmware",
+      "profile": "full_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 2048,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "FW.gen.video"
+        ]
+      }
+    },
+    {
+      "name": "génération 1080PsF50 hors des cinq premières cadences",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "psf",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "rate_not_listed"
+        ],
+        "evidence": [
+          "TS.gen.video"
+        ]
+      }
+    },
+    {
+      "name": "génération 1080PsF23.976",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-20",
+        "redundant": true,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "psf",
+          "rate": "23.976",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.gen.video"
+        ]
+      }
+    },
+    {
+      "name": "génération 1080i60 champs hors profil",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "interlaced",
+          "rate": "60",
+          "rateUnit": "fields",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "rate_not_listed"
+        ],
+        "evidence": [
+          "TS.gen.video"
+        ]
+      }
+    },
+    {
+      "name": "génération 2160p47.952",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 3840,
+          "height": 2160,
+          "scan": "progressive",
+          "rate": "47.952",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.gen.video"
+        ]
+      }
+    },
+    {
+      "name": "génération sans option générateur",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "option_missing",
+        "documentary": "admissible",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "option_missing"
+        ],
+        "evidence": [
+          "TS.gen.video"
+        ]
+      }
+    },
+    {
+      "name": "génération non implémentée par le backend",
+      "profile": "full_ts",
+      "runtime": "live_no_gen",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "not_implemented",
+        "documentary": "admissible",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "not_implemented"
+        ],
+        "evidence": [
+          "TS.gen.video"
+        ]
+      }
+    },
+    {
+      "name": "génération sans interface de données",
+      "profile": "full_ts",
+      "runtime": "live_no_hw",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "hardware_missing",
+        "documentary": "admissible",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "hardware_missing"
+        ],
+        "evidence": [
+          "TS.gen.video"
+        ]
+      }
+    },
+    {
+      "name": "génération ANC heure locale Europe/Paris",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-40",
+        "anc": {
+          "standard": "ST 12-1",
+          "timecodeSource": "local",
+          "timeZone": "Europe/Paris"
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.gen.anc"
+        ]
+      }
+    },
+    {
+      "name": "génération ANC fuseau invalide",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-40",
+        "anc": {
+          "standard": "ST 12-1",
+          "timecodeSource": "local",
+          "timeZone": "Mars/Olympus"
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "invalid_time_zone"
+        ],
+        "evidence": [
+          "TS.gen.anc"
+        ]
+      }
+    },
+    {
+      "name": "génération ANC depuis PTP",
+      "profile": "full_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-40",
+        "anc": {
+          "standard": "ST 12-1",
+          "timecodeSource": "ptp"
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "FW.gen.anc"
+        ]
+      }
+    },
+    {
+      "name": "génération ANC sans source de temps",
+      "profile": "full_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-40",
+        "anc": {
+          "standard": "ST 12-1"
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "timecode_source_not_listed"
+        ],
+        "evidence": [
+          "FW.gen.anc"
+        ]
+      }
+    },
+    {
+      "name": "génération ANC CEA-708 hors profil",
+      "profile": "full_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "generate",
+        "transport": "ST2110-40",
+        "anc": {
+          "standard": "CEA-708",
+          "timecodeSource": "ptp"
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "anc_standard_not_listed"
+        ],
+        "evidence": [
+          "TS.gen.anc"
+        ]
+      }
+    },
+    {
+      "name": "S8 backend débranché",
+      "profile": "base_ts",
+      "runtime": "disconnected",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "offline",
+        "observeOnly": false,
+        "reasons": [
+          "backend_disconnected"
+        ],
+        "evidence": [
+          "TS.preview.2110-20.ycbcr"
+        ]
+      }
+    },
+    {
+      "name": "S8 mesure périmée",
+      "profile": "base_ts",
+      "runtime": "stale",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "stale",
+        "observeOnly": false,
+        "reasons": [
+          "stale"
+        ],
+        "evidence": [
+          "TS.preview.2110-20.ycbcr"
+        ]
+      }
+    },
+    {
+      "name": "S8 données DEMO jamais LIVE",
+      "profile": "base_ts",
+      "runtime": "demo",
+      "request": {
+        "operation": "preview",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "50",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "demo",
+        "observeOnly": false,
+        "reasons": [
+          "implementation_not_declared",
+          "provenance_demo"
+        ],
+        "evidence": [
+          "TS.preview.2110-20.ycbcr"
+        ]
+      }
+    },
+    {
+      "name": "REPLAY jamais LIVE",
+      "profile": "base_ts",
+      "runtime": "replay",
+      "request": {
+        "operation": "listen",
+        "transport": "ST2110-30",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "sampleRate": 48000
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "replay",
+        "observeOnly": false,
+        "reasons": [
+          "implementation_not_declared",
+          "provenance_replay"
+        ],
+        "evidence": [
+          "TS.listen.aes67"
+        ]
+      }
+    },
+    {
+      "name": "mesure flottant 32 bits issu d'AC-3",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "audio_measure",
+        "transport": "ST2022-6",
+        "audio": {
+          "codec": "AC-3",
+          "representation": "float32",
+          "sampleRate": 48000,
+          "layout": "5.1"
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.measure.float"
+        ]
+      }
+    },
+    {
+      "name": "flottant déclaré comme PCM reçu refusé",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "audio_measure",
+        "transport": "ST2022-6",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 32,
+          "representation": "float32",
+          "sampleRate": 48000,
+          "layout": "stereo"
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": true,
+        "reasons": [
+          "bit_depth_not_listed",
+          "codec_not_listed",
+          "layout_not_listed",
+          "observe_only",
+          "representation_mismatch"
+        ],
+        "evidence": [
+          "TS.measure.2022-6.20",
+          "TS.measure.2022-6.24",
+          "TS.measure.float",
+          "TS.measure.immersive",
+          "TS.measure.22.2"
+        ]
+      }
+    },
+    {
+      "name": "mesure 5.1.4 signalé par Dolby",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "audio_measure",
+        "transport": "ST2110-31",
+        "audio": {
+          "layout": "5.1.4",
+          "signalledBy": "dolby"
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.measure.immersive"
+        ]
+      }
+    },
+    {
+      "name": "mesure 5.1.4 non signalé",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "audio_measure",
+        "transport": "ST2110-30",
+        "audio": {
+          "layout": "5.1.4",
+          "signalledBy": "sdp"
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "signalling_required"
+        ],
+        "evidence": [
+          "TS.measure.immersive"
+        ]
+      }
+    },
+    {
+      "name": "mesure 22.2 à confirmer",
+      "profile": "base_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "audio_measure",
+        "transport": "ST2110-30",
+        "audio": {
+          "layout": "22.2"
+        }
+      },
+      "expect": {
+        "status": "to_confirm",
+        "documentary": "to_confirm",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "to_confirm"
+        ],
+        "evidence": [
+          "FW.measure.22.2"
+        ]
+      }
+    },
+    {
+      "name": "mesure PCM firmware non documentée",
+      "profile": "base_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "audio_measure",
+        "transport": "ST2110-30",
+        "audio": {
+          "codec": "PCM",
+          "bitDepth": 24,
+          "sampleRate": 48000,
+          "layout": "stereo"
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": true,
+        "reasons": [
+          "layout_not_listed",
+          "observe_only"
+        ],
+        "evidence": [
+          "FW.measure.immersive",
+          "FW.measure.22.2"
+        ]
+      }
+    },
+    {
+      "name": "rendu E-AC-3 JOC en Lt/Rt",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "render",
+        "transport": "ST2110-31",
+        "audio": {
+          "codec": "E-AC-3-JOC",
+          "target": "stereo-ltrt"
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "TS.render.dolby"
+        ]
+      }
+    },
+    {
+      "name": "rendu vers 7.1.4 non documenté (mesure n'est pas rendu)",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "render",
+        "transport": "ST2110-31",
+        "audio": {
+          "codec": "E-AC-3-JOC",
+          "target": "7.1.4"
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": true,
+        "reasons": [
+          "observe_only",
+          "target_not_listed"
+        ],
+        "evidence": [
+          "TS.render.dolby"
+        ]
+      }
+    },
+    {
+      "name": "rendu sans moteur de rendu",
+      "profile": "base_ts",
+      "runtime": "live_no_hw",
+      "request": {
+        "operation": "render",
+        "transport": "ST2110-31",
+        "audio": {
+          "codec": "AC-3",
+          "target": "5.1"
+        }
+      },
+      "expect": {
+        "status": "hardware_missing",
+        "documentary": "admissible",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "hardware_missing",
+          "not_implemented"
+        ],
+        "evidence": [
+          "TS.render.dolby"
+        ]
+      }
+    },
+    {
+      "name": "écoute Dolby E sur -30 dépend du décodage",
+      "profile": "base_ts",
+      "runtime": "live_no_gen",
+      "request": {
+        "operation": "listen",
+        "transport": "ST2110-30",
+        "audio": {
+          "codec": "DOLBY-E",
+          "sampleRate": 48000
+        }
+      },
+      "expect": {
+        "status": "not_implemented",
+        "documentary": "admissible",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "dependency_not_implemented",
+          "not_implemented"
+        ],
+        "evidence": [
+          "TS.listen.dolby-e"
+        ]
+      }
+    },
+    {
+      "name": "décodage AC-4 fiche non documenté",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "ST2110-31",
+        "audio": {
+          "codec": "AC-4",
+          "sampleRate": 48000
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": true,
+        "reasons": [
+          "codec_not_listed",
+          "observe_only"
+        ],
+        "evidence": [
+          "TS.decode.dolby-dd",
+          "TS.decode.dolby-e"
+        ]
+      }
+    },
+    {
+      "name": "décodage AC-4 firmware",
+      "profile": "base_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "ST2110-31",
+        "audio": {
+          "codec": "AC-4",
+          "sampleRate": 48000
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "FW.decode.dolby-dd"
+        ]
+      }
+    },
+    {
+      "name": "décodage ProRes à confirmer",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "ST2110-22",
+        "video": {
+          "codec": "PRORES-422HQ",
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "25",
+          "rateUnit": "frames"
+        }
+      },
+      "expect": {
+        "status": "to_confirm",
+        "documentary": "to_confirm",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "to_confirm"
+        ],
+        "evidence": [
+          "TS.decode.prores"
+        ]
+      }
+    },
+    {
+      "name": "ANC ST 12-1 sur -40",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "ST2110-40",
+        "anc": {
+          "standard": "ST 12-1"
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "anc:atc"
+        ]
+      }
+    },
+    {
+      "name": "ANC télétexte OP-42 en HD hors profil",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "ST2022-6",
+        "anc": {
+          "standard": "OP-42",
+          "sd": false
+        }
+      },
+      "expect": {
+        "status": "out_of_profile",
+        "documentary": "out_of_profile",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "scope_sd_only"
+        ],
+        "evidence": [
+          "anc:teletext"
+        ]
+      }
+    },
+    {
+      "name": "ANC télétexte sur -40 non documenté",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "ST2110-40",
+        "anc": {
+          "standard": "OP-42",
+          "sd": true
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": true,
+        "reasons": [
+          "observe_only",
+          "transport_not_listed"
+        ],
+        "evidence": [
+          "anc:teletext"
+        ]
+      }
+    },
+    {
+      "name": "ANC S-ADM ST 2127-2 fiche (draft) à confirmer",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "ST2110-41",
+        "anc": {
+          "standard": "ST 2127-2"
+        }
+      },
+      "expect": {
+        "status": "to_confirm",
+        "documentary": "to_confirm",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "to_confirm"
+        ],
+        "evidence": [
+          "anc:sadm2127"
+        ]
+      }
+    },
+    {
+      "name": "ANC S-ADM ST 2127-2 firmware",
+      "profile": "base_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "ST2110-41",
+        "anc": {
+          "standard": "ST 2127-2"
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "anc:sadm2127"
+        ]
+      }
+    },
+    {
+      "name": "ANC CEA-608 firmware à confirmer",
+      "profile": "base_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "ST2110-40",
+        "anc": {
+          "standard": "CEA-608"
+        }
+      },
+      "expect": {
+        "status": "to_confirm",
+        "documentary": "to_confirm",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "to_confirm"
+        ],
+        "evidence": [
+          "anc:cea608"
+        ]
+      }
+    },
+    {
+      "name": "ANC norme inconnue",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "decode",
+        "transport": "ST2110-40",
+        "anc": {
+          "standard": "ST 9999"
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": true,
+        "reasons": [
+          "no_decoder",
+          "observe_only"
+        ],
+        "evidence": []
+      }
+    },
+    {
+      "name": "S6 mixage 5.1 vers Quad",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "mix",
+        "transport": "ST2110-30",
+        "mix": {
+          "from": "5.1",
+          "to": "quad"
+        }
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "mix:5.1>quad"
+        ]
+      }
+    },
+    {
+      "name": "mixage 7.1 vers 7.1 non documenté",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "mix",
+        "transport": "ST2110-30",
+        "mix": {
+          "from": "7.1",
+          "to": "7.1"
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "mix_not_listed"
+        ],
+        "evidence": []
+      }
+    },
+    {
+      "name": "transport inconnu",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "detection",
+        "transport": "ST2110-99"
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "unknown_transport"
+        ],
+        "evidence": []
+      }
+    },
+    {
+      "name": "cadence invalide",
+      "profile": "base_ts",
+      "runtime": "live",
+      "request": {
+        "operation": "analysis",
+        "transport": "ST2110-20",
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "scan": "progressive",
+          "rate": "59.9",
+          "rateUnit": "frames",
+          "sampling": "YCbCr-4:2:2",
+          "bitDepth": 10
+        }
+      },
+      "expect": {
+        "status": "undocumented",
+        "documentary": "undocumented",
+        "availability": "unavailable",
+        "observeOnly": false,
+        "reasons": [
+          "invalid_rate"
+        ],
+        "evidence": []
+      }
+    },
+    {
+      "name": "détection ST 2022-7 redondante",
+      "profile": "base_fw",
+      "runtime": "live",
+      "request": {
+        "operation": "detection",
+        "transport": "ST2110-30",
+        "redundant": true
+      },
+      "expect": {
+        "status": "admissible",
+        "documentary": "admissible",
+        "availability": "live",
+        "observeOnly": false,
+        "reasons": [],
+        "evidence": [
+          "FW.detect"
+        ]
+      }
+    }
+  ]
+}
