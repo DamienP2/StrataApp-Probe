@@ -1,0 +1,304 @@
+// Les tracés de Network › Flows (R01), au canevas : la bande d'historique d'une ligne, le graphe
+// IAT / Drops (une barre par seconde, pertes en rouge sous la ligne de base, colonne de l'instant à
+// droite) et le graphe Packet IAT (une bougie par case de 80 ms). La géométrie vient des variables
+// CSS de .vb (relues au redimensionnement), les valeurs du modèle DEMO.
+import { BIN_MS, candle, cutAt, iatUs, lostIn, secPeak, type Flow } from './demo';
+import { T0, clock } from './sim';
+
+export interface Geo {
+  gutter: number;
+  axisW: number;
+  instW: number;
+  instGap: number;
+  tick: number;
+  c1PxPerS: number;
+  c1Base: number;
+  c1Top: number;
+  c1Drop: number;
+  c1Band: number;
+  c2PxPerS: number;
+  c2Pitch: number;
+  c2Candle: number;
+  c2Top: number;
+  axisFs: number;
+  timeFs: number;
+  axisH: number;
+  sparkBars: number;
+  sparkBand: number;
+  sparkGap: number;
+  sparkTop: number;
+  sparkInst: number;
+  col: Record<string, string>;
+}
+
+const COLORS = ['well', 'page', 'bar', 'bar-edge', 'base', 'drop', 'grid', 'grid-v', 'axis', 'axis-title', 'time', 'time-strong', 'candle-out', 'candle', 'candle-in', 'median'];
+
+export function readGeo(el: Element): Geo {
+  const cs = getComputedStyle(el);
+  const px = (n: string, d: number) => {
+    const v = parseFloat(cs.getPropertyValue(n));
+    return Number.isFinite(v) ? v : d;
+  };
+  const col: Record<string, string> = {};
+  for (const c of COLORS) col[c] = cs.getPropertyValue(`--vb-c-${c}`).trim() || '#888';
+  return {
+    gutter: px('--vb-gutter', 12),
+    axisW: px('--vb-axis-w', 90.5),
+    instW: px('--vb-inst-w', 24.5),
+    instGap: px('--vb-inst-gap', 7.5),
+    tick: px('--vb-tick', 5),
+    c1PxPerS: px('--vb-c1-px-per-s', 11),
+    c1Base: px('--vb-c1-base', 88.5),
+    c1Top: px('--vb-c1-top', 16),
+    c1Drop: px('--vb-c1-drop', 21),
+    c1Band: px('--vb-c1-band', 7),
+    c2PxPerS: px('--vb-c2-px-per-s', 40),
+    c2Pitch: px('--vb-c2-pitch', 3.2),
+    c2Candle: px('--vb-c2-candle', 2),
+    c2Top: px('--vb-c2-top', 3.5),
+    axisFs: px('--vb-axis-fs', 10),
+    timeFs: px('--vb-time-fs', 9.5),
+    axisH: px('--vb-taxis-h', 21.5),
+    sparkBars: px('--vb-spark-bars', 11.5),
+    sparkBand: px('--vb-spark-band', 7),
+    sparkGap: px('--vb-spark-gap', 1),
+    sparkTop: px('--vb-spark-top', 3.5),
+    sparkInst: px('--vb-spark-inst', 15.5),
+    col,
+  };
+}
+
+const NICE = [1, 2, 2.5, 5, 10];
+function niceUp(v: number): number {
+  const p = 10 ** Math.floor(Math.log10(v));
+  for (const n of NICE) if (n * p >= v * 0.999) return n * p;
+  return 10 * p;
+}
+/** Les pas des deux graphes et l'unité, d'après l'écart nominal du flux. */
+export function scales(f: Flow) {
+  const n = iatUs(f);
+  const ms = n >= 500;
+  return { step1: niceUp(n * 1.08), step2: niceUp(n * 0.54), unit: ms ? 'ms' : 'µs', div: ms ? 1000 : 1 };
+}
+const fmtTick = (v: number, div: number) => {
+  const x = v / div;
+  return Number.isInteger(x) ? String(x) : x.toFixed(x < 1 ? 2 : 1).replace(/0$/, '');
+};
+
+/** Les graduations de temps sous un graphe : « :30 », et l'heure en clair à chaque minute. */
+function timeAxis(ctx: CanvasRenderingContext2D, g: Geo, y: number, x0: number, x1: number, now: number, pxPerS: number, every: number) {
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const first = Math.ceil((now - (x1 - x0) / pxPerS * 1000) / (every * 1000)) * every * 1000;
+  for (let t = first; t <= now; t += every * 1000) {
+    const x = x1 - ((now - t) / 1000) * pxPerS;
+    if (x < x0 + 8 || x > x1 - 4) continue;
+    const c = clock(t);
+    const strong = c.s === 0;
+    ctx.font = `${strong ? 600 : 400} ${g.timeFs}px Inter, system-ui, sans-serif`;
+    ctx.fillStyle = strong ? g.col['time-strong'] : g.col.time;
+    ctx.fillText(strong ? `${String(c.h).padStart(2, '0')}:${String(c.m).padStart(2, '0')}` : `:${String(c.s).padStart(2, '0')}`, x, y);
+  }
+}
+function vgrid(ctx: CanvasRenderingContext2D, g: Geo, x0: number, x1: number, y0: number, y1: number, now: number, pxPerS: number, every: number) {
+  ctx.fillStyle = g.col['grid-v'];
+  const first = Math.ceil((now - (x1 - x0) / pxPerS * 1000) / (every * 1000)) * every * 1000;
+  for (let t = first; t <= now; t += every * 1000) {
+    const x = x1 - ((now - t) / 1000) * pxPerS;
+    if (x > x0 && x < x1) ctx.fillRect(Math.round(x * 2) / 2 - 0.5, y0, 1, y1 - y0);
+  }
+}
+function yAxis(ctx: CanvasRenderingContext2D, g: Geo, x: number, ticks: [number, number][], div: number, title: string, w: number, cy: number) {
+  ctx.fillStyle = g.col.axis;
+  ctx.font = `400 ${g.axisFs}px Inter, system-ui, sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  for (const [v, y] of ticks) {
+    ctx.fillRect(x, Math.round(y * 2) / 2 - 0.5, g.tick, 1);
+    ctx.fillText(fmtTick(v, div), x + g.tick + 2.5, y + 0.5);
+  }
+  ctx.save();
+  ctx.translate(w - 16.5, cy);
+  ctx.rotate(Math.PI / 2);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = g.col['axis-title'];
+  ctx.font = `400 ${g.axisFs + 0.5}px Inter, system-ui, sans-serif`;
+  ctx.fillText(title, 0, 0);
+  ctx.restore();
+}
+
+const secIdx = (t: number) => Math.floor((t - T0) / 1000);
+
+/** Le graphe IAT / Drops (hauteur : graphe + bande des heures). */
+export function drawIatDrops(ctx: CanvasRenderingContext2D, w: number, h: number, live: number, f: Flow, g: Geo) {
+  // Le graphe avance d'une barre par seconde ; la seconde en cours est dans la colonne de droite.
+  const now = Math.floor((live - T0) / 1000) * 1000 + T0;
+  const ch = h - g.axisH;
+  const x0 = g.gutter;
+  const x1 = w - g.axisW;
+  const i0 = x1 + g.instGap;
+  const i1 = i0 + g.instW;
+  const { step1, div, unit } = scales(f);
+  const top = step1 * 3;
+  const y = (v: number) => g.c1Base - (Math.min(v, top * 1.22) / top) * (g.c1Base - g.c1Top);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = g.col.well;
+  ctx.fillRect(x0, 0, x1 - x0, ch);
+  ctx.fillRect(i0, 0, i1 - i0, ch);
+  // Les barres des secondes écoulées.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, 0, x1 - x0, ch);
+  ctx.clip();
+  const last = secIdx(now) - 1;
+  const n = Math.ceil((x1 - x0) / g.c1PxPerS) + 1;
+  ctx.fillStyle = g.col.base;
+  ctx.fillRect(x0, g.c1Base, x1 - x0, g.c1Band);
+  for (let s = last - n; s <= last; s++) {
+    const tEnd = T0 + (s + 1) * 1000;
+    const bx1 = x1 - ((now - tEnd) / 1000) * g.c1PxPerS;
+    const bx0 = bx1 - g.c1PxPerS;
+    const v = secPeak(f, s);
+    if (v !== null) {
+      ctx.fillStyle = g.col.bar;
+      ctx.fillRect(bx0, y(v), g.c1PxPerS, g.c1Base - y(v) - 0.5);
+      ctx.fillStyle = g.col['bar-edge'];
+      ctx.fillRect(bx0, y(v), 0.5, g.c1Base - y(v) - 0.5);
+    } else {
+      ctx.fillStyle = g.col.well;
+      ctx.fillRect(bx0, 0, g.c1PxPerS, g.c1Base + g.c1Band);
+    }
+    const lost = lostIn(f, tEnd - 1000, tEnd);
+    if (lost) {
+      ctx.fillStyle = g.col.drop;
+      ctx.fillRect(bx0, g.c1Base, g.c1PxPerS, Math.min(ch - g.c1Base, g.c1Drop * (0.75 + 0.25 * Math.min(1, Math.log10(lost + 1)))));
+    }
+  }
+  vgrid(ctx, g, x0, x1, 0, ch, now, g.c1PxPerS, 15);
+  ctx.restore();
+  // L'instant (la seconde en cours).
+  const cur = secIdx(now);
+  const v = secPeak(f, cur, live);
+  ctx.fillStyle = g.col.base;
+  ctx.fillRect(i0, g.c1Base, i1 - i0, g.c1Band);
+  if (v !== null) {
+    ctx.fillStyle = g.col.bar;
+    ctx.fillRect(i0, y(v), i1 - i0, g.c1Base - y(v) - 0.5);
+  }
+  if (lostIn(f, T0 + cur * 1000, live + 1) || cutAt(f, live)) {
+    ctx.fillStyle = g.col.drop;
+    ctx.fillRect(i0, g.c1Base, i1 - i0, g.c1Drop);
+  }
+  // Graduations horizontales par-dessus les barres.
+  ctx.fillStyle = g.col.grid;
+  const ticks: [number, number][] = [];
+  for (let k = 0; k <= 3; k++) {
+    const yy = y(k * step1);
+    ticks.push([k * step1, yy]);
+    if (k) {
+      ctx.fillRect(x0, Math.round(yy * 2) / 2 - 0.5, x1 - x0, 1);
+      ctx.fillRect(i0, Math.round(yy * 2) / 2 - 0.5, i1 - i0, 1);
+    }
+  }
+  yAxis(ctx, g, i1, ticks, div, `IAT ${unit} / Drops`, w, ch * 0.57);
+  timeAxis(ctx, g, ch + g.axisH / 2 + 1, x0, x1, now, g.c1PxPerS, 15);
+}
+
+/** Le graphe Packet IAT : une bougie par case de 80 ms (min–max, cœur de la distribution, médiane). */
+export function drawPacketIat(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, f: Flow, g: Geo) {
+  const ch = h - g.axisH;
+  const x0 = g.gutter;
+  const x1 = w - g.axisW + g.instGap + g.instW;
+  const { step2, div, unit } = scales(f);
+  const top = step2 * 7;
+  const yb = ch - 0.5;
+  const y = (v: number) => yb - (Math.min(v, top * 1.02) / top) * (yb - g.c2Top);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = g.col.well;
+  ctx.fillRect(x0, 0, x1 - x0, ch);
+  ctx.fillStyle = g.col.grid;
+  const ticks: [number, number][] = [];
+  for (let k = 0; k <= 7; k++) {
+    const yy = y(k * step2);
+    ticks.push([k * step2, yy]);
+    if (k) ctx.fillRect(x0, Math.round(yy * 2) / 2 - 0.5, x1 - x0, 1);
+  }
+  vgrid(ctx, g, x0, x1, 0, ch, now, g.c2PxPerS, 5);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, 0, x1 - x0, ch);
+  ctx.clip();
+  const binPx = (BIN_MS / 1000) * g.c2PxPerS;
+  const last = Math.floor((now - T0) / BIN_MS) - 1;
+  const n = Math.ceil((x1 - x0) / binPx) + 1;
+  const cw = g.c2Candle;
+  for (let b = last - n; b <= last; b++) {
+    const c = candle(f, b);
+    if (!c) continue;
+    const cx = x1 - ((now - (T0 + (b + 1) * BIN_MS)) / 1000) * g.c2PxPerS - binPx / 2;
+    const l = cx - cw / 2;
+    ctx.fillStyle = g.col['candle-out'];
+    ctx.fillRect(l, y(c.max), cw, y(c.min) - y(c.max));
+    ctx.fillStyle = g.col.candle;
+    ctx.fillRect(l, y(c.hi), cw, y(c.lo) - y(c.hi));
+    const a = c.med - (c.med - c.lo) * 0.35;
+    const z = c.med + (c.hi - c.med) * 0.25;
+    ctx.fillStyle = g.col['candle-in'];
+    ctx.fillRect(l, y(z), cw, y(a) - y(z));
+    ctx.fillStyle = g.col.median;
+    ctx.fillRect(l, y(c.med) - 0.5, cw, 1);
+  }
+  ctx.restore();
+  yAxis(ctx, g, x1, ticks, div, `Packet IAT (${unit})`, w, ch * 0.5);
+  timeAxis(ctx, g, ch + g.axisH / 2 + 1, x0, x1, now, g.c2PxPerS, 5);
+}
+
+/** La bande d'historique d'une ligne : les mêmes secondes que le graphe IAT / Drops, tassées. */
+export function drawSpark(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, f: Flow, g: Geo, seconds: number) {
+  ctx.clearRect(0, 0, w, h);
+  const mainW = w - g.instGap - g.sparkInst;
+  const iw = w - mainW - g.instGap;
+  const i0 = mainW + g.instGap;
+  const { step1 } = scales(f);
+  const top = step1 * 3;
+  const yb = g.sparkTop + g.sparkBars;
+  const y = (v: number) => yb - Math.min(1, v / (top * 0.87)) * g.sparkBars;
+  const bandY = yb + g.sparkGap;
+  for (const [x0, ww] of [
+    [0, mainW],
+    [i0, iw],
+  ]) {
+    ctx.fillStyle = g.col.well;
+    ctx.fillRect(x0, 0, ww, h);
+    ctx.fillStyle = g.col.base;
+    ctx.fillRect(x0, bandY, ww, g.sparkBand);
+  }
+  const bw = mainW / seconds;
+  const last = secIdx(now) - 1;
+  for (let k = 0; k < seconds; k++) {
+    const s = last - (seconds - 1 - k);
+    const x = k * bw;
+    const v = secPeak(f, s);
+    if (v !== null) {
+      ctx.fillStyle = g.col.bar;
+      ctx.fillRect(x, y(v), bw, yb - y(v));
+      ctx.fillStyle = g.col['bar-edge'];
+      ctx.fillRect(x, y(v), 0.5, yb - y(v));
+    }
+    const t1 = T0 + (s + 1) * 1000;
+    if (lostIn(f, t1 - 1000, t1) || v === null) {
+      ctx.fillStyle = g.col.drop;
+      ctx.fillRect(x, bandY, bw, g.sparkBand);
+    }
+  }
+  const cur = secIdx(now);
+  const v = secPeak(f, cur, now);
+  if (v !== null) {
+    ctx.fillStyle = g.col.bar;
+    ctx.fillRect(i0, y(v), iw, yb - y(v));
+  }
+  if (lostIn(f, T0 + cur * 1000, now + 1) || cutAt(f, now)) {
+    ctx.fillStyle = g.col.drop;
+    ctx.fillRect(i0, bandY, iw, g.sparkBand);
+  }
+}

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "maquette": "node ../docs/maquettes/build-vb440.mjs",
+    "typecheck:maquettes": "tsc -p maquettes --noEmit"
   },
   "dependencies": {
     "@strata/ui": "file:vendor/strata-ui-0.5.55.tgz",

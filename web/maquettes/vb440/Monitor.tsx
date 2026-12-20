@@ -1,0 +1,298 @@
+// Le moniteur (R07, R08, R12, R15) : le bandeau VIDEO / AUDIO / ANC. (50 / 25 / 25 %) avec les
+// pastilles d'état et les menus HDR et Colourspace, l'image et la colonne des niveaux L / R
+// (0 en haut, 60 en bas, crête tenue), les commandes posées sur l'image (T.Map, F.Color, LUT ou
+// Zebra en SDR, CC et son menu, plein écran) et le timecode. Tailles en cqw : le moniteur garde
+// ses proportions à toute largeur.
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { Maximize2, Minimize2 } from 'lucide-react';
+import { openContextMenu } from '@strata/ui';
+import { GAMUT_LABEL, LUT_LABEL, TRANSFER_LABEL, essenceTone, meter, videoCut, videoTorn, type Gamut, type Path, type Service, type Transfer } from './demo';
+import { createScene, type Look } from './scene';
+import { T0, h32, onFrame, tcOf, useCanvas, useNow } from './sim';
+
+export type Cc = 'off' | '608' | '708' | 'op47';
+export interface View {
+  /** null : Auto (la courbe annoncée par la source). */
+  transfer: Transfer | null;
+  gamut: Gamut | null;
+  lut: boolean;
+  tmap: boolean;
+  fcolor: boolean;
+  zebra: boolean;
+  cc: Cc;
+  ccDebug: boolean;
+}
+export const defaultView = (): View => ({ transfer: null, gamut: null, lut: true, tmap: true, fcolor: false, zebra: false, cc: '608', ccDebug: false });
+
+const CAPTIONS = [
+  ['GOOD EVENING, AND WELCOME', 'TO THE LATE BULLETIN.'],
+  ['OUR TOP STORY TONIGHT:', 'THE STORM REACHES THE COAST.'],
+  ['CREWS HAVE BEEN WORKING', 'THROUGH THE NIGHT.'],
+  ['>> WE ARE LIVE NOW', 'FROM THE HARBOUR.'],
+  ['THE WIND IS EXPECTED', 'TO DROP BY MORNING.'],
+  ['[ MUSIC ]'],
+];
+
+function Captions({ mode, debug, fps }: { mode: Cc; debug: boolean; fps: number }) {
+  const now = useNow(200);
+  if (mode === 'off' && !debug) return null;
+  const k = Math.floor((now - T0) / 3500);
+  const lines = CAPTIONS[k % CAPTIONS.length];
+  const shown = mode === '708' ? lines.map((l) => l.charAt(0) + l.slice(1).toLowerCase()) : lines;
+  const codes = [0x14, 0x2c, 0x14, 0x20, 0x14, 0x70 + (k % 8), 0x13, 0x2f];
+  return (
+    <>
+      {mode !== 'off' && (
+        <div className={`vb-cc ${mode}`}>
+          {shown.map((l) => (
+            <span key={l}>{l}</span>
+          ))}
+        </div>
+      )}
+      {debug && (
+        <div className="vb-cc-debug" aria-hidden>
+          <i className="grid" />
+          <pre>
+            {[0, 1, 2, 3].map((i) => {
+              const f = Math.floor((now - T0) / (1000 / fps)) - i;
+              const a = codes[(f * 2) % 8];
+              const b = codes[(f * 2 + 1) % 8];
+              return `${tcOf(now - (i * 1000) / fps, fps)}  CC1  ${a.toString(16).padStart(2, '0')} ${b.toString(16).padStart(2, '0')}${i === 0 ? '  RCL' : ''}\n`;
+            })}
+          </pre>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Meters({ svc }: { svc: Service }) {
+  const ref = useCanvas((ctx, w, h, now) => {
+    const u = w / 8.2;
+    ctx.clearRect(0, 0, w, h);
+    const y = (db: number) => 5.55 * u + db * 0.7125 * u;
+    const barTop = 3.5 * u;
+    const barBot = y(60) + 0.15 * u;
+    const bx = [4.08 * u, 5.6 * u];
+    const bw = 1.3 * u;
+    ctx.font = `400 ${1.2 * u}px Inter, system-ui, sans-serif`;
+    ctx.fillStyle = '#5c5c5c';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ['L', 'R'].forEach((l, i) => ctx.fillText(l, bx[i] + bw / 2, 2.4 * u));
+    ctx.font = `400 ${1.95 * u}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#707171';
+    for (const d of [0, 6, 12, 20, 30, 40, 50, 60]) {
+      ctx.fillText(String(d), 2.62 * u, y(d) + 0.1 * u);
+      ctx.fillRect(3.02 * u, y(d) - 0.08 * u, 0.55 * u, 0.16 * u);
+    }
+    for (const d of [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 16, 25, 35, 45, 55]) ctx.fillRect(3.12 * u, y(d) - 0.07 * u, 0.36 * u, 0.14 * u);
+    const majors = [0, 6, 12, 20, 30, 40, 50, 60];
+    for (let i = 0; i < 2; i++) {
+      const x = bx[i];
+      const zone = (a: number, b: number, c: string) => {
+        ctx.fillStyle = c;
+        ctx.fillRect(x, a, bw, b - a);
+      };
+      zone(barTop, y(6), '#2f281f');
+      zone(y(6), y(20), '#38381e');
+      zone(y(20), barBot, '#222a16');
+      const m = meter(svc, i, now);
+      if (Number.isFinite(m.level) && m.level > -60) {
+        const top = y(Math.max(0, -m.level));
+        ctx.fillStyle = '#558d48';
+        ctx.fillRect(x, top, bw, barBot - top);
+      }
+      ctx.fillStyle = 'rgba(255,255,255,0.09)';
+      for (const d of majors) ctx.fillRect(x, y(d) - 0.08 * u, bw, 0.16 * u);
+      if (Number.isFinite(m.hold) && m.hold > -60) {
+        ctx.fillStyle = '#e9e9e9';
+        ctx.fillRect(x, y(-m.hold) - 0.1 * u, bw, 0.2 * u);
+      }
+    }
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#6a6b6b';
+    ctx.font = `400 ${1.85 * u}px Inter, system-ui, sans-serif`;
+    ctx.fillText(svc.audio?.layout ?? '–', (bx[0] + bx[1] + bw) / 2, 50.35 * u);
+  });
+  return <canvas ref={ref} className="vb-vu" role="img" aria-label="Audio levels" />;
+}
+
+function Tool({ name, state, on, disabled, onClick, title }: { name: string; state: string; on: boolean; disabled?: boolean; onClick: () => void; title: string }) {
+  return (
+    <button type="button" className={`vb-tool${on ? ' on' : ''}`} disabled={disabled} aria-pressed={on} title={title} onClick={onClick}>
+      <b>{name}</b>
+      <small>{state}</small>
+    </button>
+  );
+}
+
+/** Le timecode (ATC de l'ANC), réécrit à chaque image sans nouveau rendu. */
+function Tc({ svc, path, fps }: { svc: Service; path: Path; fps: number }) {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  const p = useRef({ svc, path });
+  p.current = { svc, path };
+  useEffect(
+    () =>
+      onFrame((t) => {
+        const s = videoCut(p.current.svc, p.current.path, t) ? '--:--:--:--' : tcOf(t, fps);
+        if (ref.current && ref.current.textContent !== s) ref.current.textContent = s;
+      }),
+    [fps],
+  );
+  return <span ref={ref} />;
+}
+
+const CC_LABEL: Record<Cc, string> = { off: 'Off', '608': 'CEA-608', '708': 'CEA-708', op47: 'Teletext' };
+
+export function Monitor({ svc, path, view, setView, full, setFull }: { svc: Service; path: Path; view: View; setView: (v: View) => void; full: boolean; setFull: (v: boolean) => void }) {
+  const now = useNow(250);
+  const v = svc.video;
+  const transfer = view.transfer ?? v?.transfer ?? 'sdr';
+  const gamut = view.gamut ?? v?.gamut ?? '709';
+  const hdr = transfer !== 'sdr';
+  const cv = useRef<HTMLCanvasElement | null>(null);
+  const look = useRef<Look>({ scene: 0, transfer, gamut, lut: true, tmap: true, fcolor: false, zebra: false, tear: 0, tearY: 0.5 });
+  look.current = { ...look.current, scene: v ? v.scene : 0, transfer, gamut, lut: view.lut, tmap: view.tmap, fcolor: view.fcolor, zebra: view.zebra };
+  const svcRef = useRef(svc);
+  svcRef.current = svc;
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  useEffect(() => {
+    const el = cv.current;
+    if (!el) return;
+    let sc: ReturnType<typeof createScene> = null;
+    try {
+      sc = createScene(el);
+    } catch (e) {
+      console.warn(e);
+    }
+    if (!sc) return;
+    const off = onFrame((t) => {
+      const s = svcRef.current;
+      const cut = videoCut(s, pathRef.current, t);
+      const tear = videoTorn(s, pathRef.current, t);
+      sc!.frame({ ...look.current, scene: cut ? 0 : look.current.scene, tear, tearY: 0.15 + 0.7 * h32(Math.floor(t / 1000), 77) }, ((t - T0) / 1000) % 3600);
+    });
+    return () => {
+      off();
+      sc?.dispose();
+    };
+  }, []);
+  const [ccMenu, setCcMenu] = useState(false);
+  useEffect(() => {
+    if (!ccMenu && !full) return;
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (ccMenu) setCcMenu(false);
+      else setFull(false);
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [ccMenu, full, setFull]);
+  const set = (p: Partial<View>) => setView({ ...view, ...p });
+  const tone = (e: 'video' | 'audio' | 'anc') => essenceTone(svc, e, path, now);
+  const menu = (e: MouseEvent, items: { label: string; on: boolean; pick: () => void }[]) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    openContextMenu({ clientX: r.left, clientY: r.bottom + 4, currentTarget: e.currentTarget, preventDefault: () => e.preventDefault(), stopPropagation: () => e.stopPropagation() }, items.map((i) => ({ label: i.label, side: i.on ? '✓' : undefined, onClick: i.pick })));
+  };
+  const fmt = v ? `IP ${v.codec ? `${v.codec} ` : ''}${v.w === 3840 ? '2160' : v.h}${v.scan}${v.fps}` : '–';
+  const ccAvail = (c: Cc) => c === 'off' || !!v?.cc.includes(c);
+  const cut = v ? videoCut(svc, path, now) : false;
+  return (
+    <section className={`vb-mon${full ? ' full' : ''}`} aria-label="Monitor">
+      <div className="vb-mon-in">
+        <header className="vb-mon-head">
+          <div className="g">
+            <b>VIDEO</b>
+            <div className="val">
+              <i className={`dot ${tone('video')}`} />
+              <span>{fmt}</span>
+              {v && (
+                <>
+                  <button type="button" className="box" title="Transfer" onClick={(e) => menu(e, [{ label: 'Auto', on: view.transfer === null, pick: () => set({ transfer: null }) }, ...(['sdr', 'hlg', 'pq', 'slog3'] as Transfer[]).map((x) => ({ label: TRANSFER_LABEL[x], on: view.transfer === x, pick: () => set({ transfer: x }) }))])}>
+                    {TRANSFER_LABEL[transfer]}
+                  </button>
+                  <button type="button" className="box" title="Colourspace" onClick={(e) => menu(e, (['601', '709', '2020'] as Gamut[]).map((x) => ({ label: GAMUT_LABEL[x], on: gamut === x, pick: () => set({ gamut: x }) })))}>
+                    {GAMUT_LABEL[gamut]}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="g">
+            <b>AUDIO</b>
+            <div className="val">
+              <i className={`dot ${tone('audio')}`} />
+              <span>{svc.audio ? `IP ${svc.audio.ch}ch ${svc.audio.rate / 1000}kHz` : '–'}</span>
+            </div>
+          </div>
+          <div className="g">
+            <b>ANC.</b>
+            <div className="val">
+              <i className={`dot ${tone('anc')}`} />
+              <span>{svc.anc ? 'IP' : '–'}</span>
+            </div>
+          </div>
+        </header>
+        <div className="vb-mon-body">
+          <div className="vb-pic">
+            <canvas ref={cv} className="vb-pic-c" />
+            {v && cut && <div className="vb-nosig">No signal</div>}
+            {v && !cut && <Captions mode={view.cc} debug={view.ccDebug} fps={v.fps} />}
+            <div className="vb-tools">
+              {v && hdr && (
+                <>
+                  <Tool name="T.Map" state={view.tmap ? 'ON' : 'OFF'} on={view.tmap} disabled={!view.lut} title="Tonal map" onClick={() => set({ tmap: !view.tmap })} />
+                  <Tool name="F.Color" state={view.fcolor ? 'ON' : 'OFF'} on={view.fcolor} title="False colour" onClick={() => set({ fcolor: !view.fcolor })} />
+                  <Tool name="LUT" state={view.lut ? LUT_LABEL[transfer] : 'OFF'} on={view.lut} title="Lookup table" onClick={() => set({ lut: !view.lut })} />
+                </>
+              )}
+              {v && !hdr && <Tool name="Zebra" state={view.zebra ? 'ON' : 'OFF'} on={view.zebra} title="Zebra" onClick={() => set({ zebra: !view.zebra })} />}
+              {v && (
+                <div className="vb-ccwrap">
+                  <button type="button" className={`vb-tool cc${view.cc !== 'off' ? ' on' : ''}`} aria-pressed={view.cc !== 'off'} aria-haspopup="menu" aria-expanded={ccMenu} aria-label="Closed Captioning" title="Closed Captioning" onClick={() => setCcMenu(!ccMenu)}>
+                    <b className="ccbox">CC</b>
+                  </button>
+                  {ccMenu && (
+                    <div className="vb-ccmenu" role="menu">
+                      <button type="button" role="menuitemcheckbox" aria-checked={view.ccDebug} className={view.ccDebug ? 'dbg on' : 'dbg'} onClick={() => set({ ccDebug: !view.ccDebug })}>
+                        Debug
+                      </button>
+                      {(['708', '608', 'op47', 'off'] as Cc[]).map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={view.cc === c}
+                          disabled={!ccAvail(c)}
+                          className={view.cc === c ? 'on' : ''}
+                          onClick={() => {
+                            set({ cc: c });
+                            setCcMenu(false);
+                          }}
+                        >
+                          {CC_LABEL[c]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              <button type="button" className="vb-tool full" aria-pressed={full} title={full ? 'Restore' : 'Full screen'} onClick={() => setFull(!full)}>
+                {full ? <Minimize2 strokeWidth={2.6} /> : <Maximize2 strokeWidth={2.6} />}
+              </button>
+            </div>
+          </div>
+          <Meters svc={svc} />
+        </div>
+        {v && (
+          <div className="vb-tc">
+            <Tc svc={svc} path={path} fps={v.fps} />
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
