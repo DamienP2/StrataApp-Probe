@@ -99,28 +99,16 @@ export interface Snap {
 // ---------- La source choisie ----------
 
 const q = new URLSearchParams(location.search);
-const KEY = 'probe.instrument.mode';
 function initial(): Mode {
   const m = q.get('mode');
-  if (m === 'live' || m === 'demo') return m;
-  try {
-    const v = localStorage.getItem(KEY);
-    if (v === 'demo') return v;
-  } catch {
-    /* rien */
-  }
+  // DEMO : la source de la maquette, pour les tests seulement (l'appli la refuse sans le drapeau).
+  if (m === 'demo') return m;
   return 'live';
 }
 let mode: Mode = initial();
 const listeners = new Set<() => void>();
 export function setMode(m: Mode) {
   mode = m;
-  try {
-    // REPLAY dépend d'un fichier ouvert : on ne le rouvre pas tout seul.
-    localStorage.setItem(KEY, m === 'replay' ? 'live' : m);
-  } catch {
-    /* rien */
-  }
   listeners.forEach((f) => f());
 }
 export function useMode(): Mode {

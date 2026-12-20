@@ -6,7 +6,7 @@ import { Empty } from '@strata/ui';
 import { Binary } from 'lucide-react';
 import type { Service } from '../demo';
 import { useNow } from '../sim';
-import { ancStat, ancTypes, checksum, decode, hx } from './demo-anc';
+import { ancHead, ancStat, ancTypes, checksum, decode, hx } from './demo-anc';
 
 /** La somme d'une colonne ; « – » quand aucune case n'est mesurée. */
 const sum = (v: (number | null)[]) => (v.every((x) => x === null) ? '–' : v.reduce<number>((n, x) => n + (x ?? 0), 0));
@@ -16,10 +16,10 @@ export function PacketsView({ svc }: { svc: Service }) {
   const types = ancTypes(svc);
   const [sel, setSel] = useState<string | null>(types[0]?.id ?? null);
   if (!types.length) return <Empty icon={Binary} text="No ancillary data" />;
-  const cur = types.find((t) => t.id === sel) ?? null;
+  const cur = types.find((t) => t.id === sel) ?? types[0];
   const stats = types.map((t) => ancStat(svc, t, now));
   const move = (d: number) => {
-    const i = types.findIndex((t) => t.id === sel);
+    const i = types.findIndex((t) => t.id === cur.id);
     const n = types[Math.max(0, Math.min(types.length - 1, i + d))];
     setSel(n.id);
     document.getElementById(`anc-${n.id}`)?.focus();
@@ -62,7 +62,7 @@ export function PacketsView({ svc }: { svc: Service }) {
           const s = stats[i];
           const tone = s.tone ?? (s.rate === null ? 'bad' : s.missing ? 'warn' : 'ok');
           return (
-            <button key={t.id} id={`anc-${t.id}`} type="button" role="option" aria-selected={sel === t.id} className={`an-r${sel === t.id ? ' on' : ''}`} onClick={() => setSel(t.id)}>
+            <button key={t.id} id={`anc-${t.id}`} type="button" role="option" aria-selected={cur.id === t.id} className={`an-r${cur.id === t.id ? ' on' : ''}`} onClick={() => setSel(t.id)}>
               <span>
                 <i className={`dot ${tone}`} />
               </span>
@@ -89,7 +89,7 @@ function Detail({ svc, id, now }: { svc: Service; id: string; now: number }) {
   const s = ancStat(svc, t, now);
   const d = decode(svc, t, now);
   const cs = checksum(t.did, t.sdid, d.udw);
-  const head: [string, string][] = [
+  const head: [string, string][] = ancHead(svc, t, now) ?? [
     ['C', t.c === '–' ? '–' : t.c === 'C' ? '1' : '0'],
     ['Line_Number', t.line === null ? '–' : String(t.line)],
     ['Horizontal_Offset', svc.live ? '–' : '0'],

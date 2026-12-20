@@ -5,6 +5,8 @@ export interface Me {
   version: string;
   server: string;
   mxl: boolean;
+  /** La source DEMO (maquette) est ouverte : tests seulement (`?mode=demo`). */
+  demo?: boolean;
   /** Le fuseau du serveur. */
   timezone?: string | null;
   /** Le Core, vu du navigateur : les réglages de Probe y sont. */

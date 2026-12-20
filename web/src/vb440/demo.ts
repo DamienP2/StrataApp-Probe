@@ -2,7 +2,10 @@
 // Tout se déduit de l'horloge simulée et de la liste des incidents : un incident unique change le
 // badge de la ligne, la barre rouge des graphes, les compteurs, le moniteur et le journal.
 import { EPOCH, T0, h32, hhmmss, keyOf, vnoise } from './sim';
-import type { Session } from './audio/demo-audio';
+import type { AdmInfo, Ed2Info, Session } from './audio/demo-audio';
+import type { AncStat, AncType, Decoded, SrGroup } from './anc/demo-anc';
+import type { PfRow, Timing21 } from './demo-net';
+import type { XsSource } from './video/demo-video';
 
 export type Role = 'Primary' | 'Secondary';
 export type Path = 'Auto' | Role;
@@ -64,6 +67,21 @@ export interface FlowLive {
   latencyMs(t: number): number | null;
   /** Les pertes comptées par le Core sur ce chemin (total), null sans mesure. */
   lostTotal(t: number): number | null;
+  // L'analyseur passif de Probe (l'arrivée de chaque paquet) ; null : pas de mesure.
+  /** La case de 80 ms qui commence à t. */
+  candle?(t: number): Candle | null;
+  /** L'écart le plus long de la seconde qui commence à t (µs). */
+  secPeak?(t: number): number | null;
+  /** ST 2110-21 : le type mesuré et ses limites ; les pics et l'écart de la seconde qui contient t. */
+  t21?(): Timing21;
+  vrx?(t: number): number | null;
+  cmax?(t: number): number | null;
+  troMs?(t: number): number | null;
+  rtpOffsetUs?(t: number): number | null;
+  /** La rangée de 100 ms du nuage qui commence à t (null : pas lue). */
+  pfRow?(t: number): PfRow | null;
+  /** L'écart nominal mesuré entre paquets (µs). */
+  nominalUs?(): number | null;
 }
 
 /** Ce qu'une source réelle donne en plus de ses flux (son, journal, alarmes, image). */
@@ -85,6 +103,21 @@ export interface SvcLive {
   lipsync(): number | null;
   /** Les données lues dans la source (ST 291 : timecode, sous-titres, AFD, SCTE-104), null sans. */
   data(): LiveData | null;
+  // Ce que l'analyseur passif lit dans les paquets ; `reason` : il ne mesure pas ici (le motif).
+  reason?: string | null;
+  /** ST 2022-7 : l'écart entre chemins (µs) et les paquets reçus en premier, sur la dernière seconde. */
+  pathDiffUs?(e: Essence): number | null;
+  firstOn?(e: Essence): { Primary: number; Secondary: number } | null;
+  /** Les paquets ANC lus (null : pas de mesure). */
+  anc?(t: number): { type: AncType; stat: AncStat; decoded: Decoded; head: [string, string][] }[] | null;
+  srLive?(): SrGroup[][] | null;
+  ed2?(): (Ed2Info & { subs: { pos: number | null; count: number | null; crc: number | null }[] }) | null;
+  adm?(): (AdmInfo & { items: { tag: string; name: string; count: number }[] }) | null;
+  xs?(): XsSource[] | null;
+  /** Video › Canvas : les dispositions gardées par Probe (par utilisateur). */
+  canvas?: { load(): Promise<{ layouts: unknown[] | null; active?: string | null }>; save(layouts: unknown[], active: string | null): Promise<unknown> };
+  /** Ancillary › Widgets : l'adresse du module JS et les services que le module connaît. */
+  widgets?: { moduleUrl: string; services: { key: string; label: string }[] };
 }
 export interface LiveData {
   timecode?: string | null;
@@ -270,7 +303,7 @@ export function cutAt(f: Flow, t: number): boolean {
 // ---------- Paquets ----------
 
 /** L'écart nominal entre deux paquets (µs). */
-export const iatUs = (f: Flow) => 1e6 / f.pps;
+export const iatUs = (f: Flow) => f.live?.nominalUs?.() ?? 1e6 / f.pps;
 export const BIN_MS = 80;
 
 export interface Candle {
@@ -293,7 +326,7 @@ function cached<T extends Candle | null | number>(k: string, f: () => T): T {
 
 /** La distribution des écarts entre paquets sur une case de 80 ms (index depuis T0). */
 export function candle(f: Flow, bin: number): Candle | null {
-  if (f.live) return null;
+  if (f.live) return f.live.candle?.(T0 + bin * BIN_MS) ?? null;
   return cached(`c${f.key}:${bin}`, () => {
     const t = T0 + bin * BIN_MS;
     if (cutAt(f, t) || cutAt(f, t + BIN_MS - 1) || t < f.since) return null;
@@ -316,7 +349,7 @@ export function candle(f: Flow, bin: number): Candle | null {
 
 /** L'écart le plus long d'une seconde (index depuis T0), jusqu'à `until` pour la seconde en cours. */
 export function secPeak(f: Flow, sec: number, until = Infinity): number | null {
-  if (f.live) return null;
+  if (f.live) return f.live.secPeak?.(T0 + sec * 1000) ?? null;
   const t0 = T0 + sec * 1000;
   const full = until >= t0 + 1000;
   const run = () => {

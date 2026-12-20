@@ -23,7 +23,7 @@ let nextId = 1;
 const mk = (svc: string): W => ({ id: nextId++, svc, video: true, timecode: true, safe: 'title', audio: true, scope: true });
 
 const HOST = location.host || 'probe.local';
-export function snippet(ws: W[], svcOf: (id: string) => Service = serviceOf): string {
+export function snippet(ws: W[], svcOf: (id: string) => Service = serviceOf, url = `http://${HOST}/probe/jsapi/jsapi.mjs`): string {
   const els: string[] = [];
   const blocks = ws.map((w) => {
     const s = svcOf(w.svc);
@@ -50,7 +50,7 @@ export function snippet(ws: W[], svcOf: (id: string) => Service = serviceOf): st
     `</div>`,
     ``,
     `<script type="module">`,
-    `  import('http://${HOST}/probe/jsapi/jsapi.mjs').then((api) => {`,
+    `  import('${url}').then((api) => {`,
     blocks.join('\n\n'),
     `  });`,
     `</script>`,
@@ -183,7 +183,7 @@ export function WidgetsView({ svc }: { svc: Service }) {
     const id = setTimeout(() => setCopied(null), 1500);
     return () => clearTimeout(id);
   }, [copied]);
-  const code = snippet(ws, svcOf);
+  const code = snippet(ws, svcOf, svc.live?.widgets?.moduleUrl);
   const set = (id: number, p: Partial<W>) => setWs(ws.map((w) => (w.id === id ? { ...w, ...p } : w)));
   const pickSvc = (e: MouseEvent, w: W) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();

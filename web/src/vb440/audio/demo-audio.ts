@@ -402,7 +402,8 @@ export interface Ed2Presentation {
   objects: number[];
 }
 export interface Ed2Info {
-  metadataId: number;
+  /** null : pas lu (LIVE : format Dolby non publié). */
+  metadataId: number | null;
   fps: number;
   /** La position de chaque sous-flux par rapport au début de l'image (µs), sa ligne SDI. */
   pos: [number, number];
@@ -413,6 +414,7 @@ export interface Ed2Info {
 
 /** Les services qui portent du Dolby ED2 (sur ST 2110-31) dans la DEMO. */
 export function ed2Of(svc: Service): Ed2Info | null {
+  if (svc.live) return svc.live.ed2?.() ?? null;
   if (svc.id !== 'mcr' && svc.id !== 'st4') return null;
   return {
     metadataId: svc.id === 'mcr' ? 33229 : 33307,
@@ -459,6 +461,7 @@ export interface AdmInfo {
 }
 
 export function admOf(svc: Service): AdmInfo | null {
+  if (svc.live) return svc.live.adm?.() ?? null;
   if (svc.id !== 'mcr' && svc.id !== 'xs') return null;
   const objs: AdmObject[] = [
     { id: 'ACO_1005', ch: 7, name: 'Object 1', language: 'Norwegian', kind: 'Dialogue', dialogue: 'Dialogue', x: 1, y: 1, z: 0, gain: 0 },
@@ -476,7 +479,8 @@ export function admOf(svc: Service): AdmInfo | null {
 }
 
 /** Les éléments pmd (Professional Metadata) d'un service, comptés par type. */
-export function pmdItems(a: AdmInfo): { tag: string; name: string; count: number }[] {
+export function pmdItems(a: AdmInfo & { items?: { tag: string; name: string; count: number }[] }): { tag: string; name: string; count: number }[] {
+  if (a.items) return a.items;
   return [
     { tag: 'AS', name: 'Audio signals', count: 6 + a.objects.length },
     { tag: 'ABD', name: 'Audio bed description', count: 1 },

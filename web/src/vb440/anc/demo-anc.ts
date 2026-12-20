@@ -3,7 +3,7 @@
 // l'horloge simulée, du format du service et des incidents (une perte non rattrapée sur le flux
 // ANC compte des paquets manquants). Sony SR Live : les réglages de la caméra.
 import { cutAt, incidentsUntil, signalSince, type Service } from '../demo';
-import { T0, clock, h32, tcOf } from '../sim';
+import { T0, clock, h32, sim, tcOf } from '../sim';
 
 export interface AncType {
   id: string;
@@ -37,8 +37,11 @@ function liveValue(svc: Service, id: string): [string, string][] | null {
   return null;
 }
 
+/** Les paquets lus par l'analyseur passif (LIVE), null : pas de mesure. */
+const measured = (svc: Service, t = sim.now()) => svc.live?.anc?.(t) ?? null;
+
 export function ancTypes(svc: Service): AncType[] {
-  if (svc.live) return svc.video || svc.anc ? LIVE_TYPES : [];
+  if (svc.live) return measured(svc)?.map((x) => x.type) ?? (svc.video || svc.anc ? LIVE_TYPES : []);
   const v = svc.video;
   if (!svc.anc || !v) return [];
   const out: AncType[] = [
@@ -81,6 +84,8 @@ export interface AncStat {
 }
 
 export function ancStat(svc: Service, a: AncType, t: number): AncStat {
+  const m = measured(svc, t)?.find((x) => x.type.id === a.id);
+  if (m) return m.stat;
   if (svc.live) return { rate: null, count: null, missing: null, checksum: null, last: null, tone: liveValue(svc, a.id) ? 'ok' : 'none' };
   const f = svc.flows.find((x) => x.essence === 'anc')!;
   const fps = svc.video!.fps;
@@ -113,6 +118,8 @@ export function checksum(did: number, sdid: number, udw: number[]): number {
 }
 
 export function decode(svc: Service, a: AncType, t: number): Decoded {
+  const m = measured(svc, t)?.find((x) => x.type.id === a.id);
+  if (m) return m.decoded;
   if (svc.live) {
     // Les mêmes lignes que la DEMO ; seules les valeurs lues par Probe sont remplies.
     const known = new Map(liveValue(svc, a.id) ?? []);
@@ -261,7 +268,11 @@ export interface SrGroup {
   rows: { label: string; value: string | null; help: string; range?: string }[];
 }
 
+/** L'en-tête ST 2110-40 lu (LIVE), null : pas de mesure. */
+export const ancHead = (svc: Service, a: AncType, t: number) => measured(svc, t)?.find((x) => x.type.id === a.id)?.head ?? null;
+
 export function srLiveOf(svc: Service): SrGroup[][] | null {
+  if (svc.live) return svc.live.srLive?.() ?? null;
   if (svc.id !== 'xs') return null;
   return [
     [

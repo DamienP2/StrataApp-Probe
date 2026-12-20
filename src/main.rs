@@ -272,6 +272,8 @@ async fn me(State(s): State<Arc<App>>, headers: axum::http::HeaderMap, me: User)
         "version": env!("CARGO_PKG_VERSION"),
         "server": std::env::var("STRATA_SERVER_NAME").unwrap_or_default(),
         "mxl": s.mxl().is_some(),
+        // La source DEMO (celle de la maquette) : seulement pour les tests (STRATA_PROBE_DEMO=1).
+        "demo": std::env::var("STRATA_PROBE_DEMO").is_ok_and(|v| v == "1"),
         "timezone": tz,
         "now": now,
         // Le Core, vu du navigateur : les réglages de Probe y sont.

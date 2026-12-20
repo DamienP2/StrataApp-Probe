@@ -21,7 +21,6 @@ export function ProvenanceClock({ mode, source, label, now, tz, more }: { mode: 
     const extra = more?.() ?? [];
     openContextMenu({ clientX: r.left, clientY: r.bottom + 4, currentTarget: e.currentTarget }, [
       { label: 'LIVE', side: mode === 'live' ? '✓' : undefined, onClick: () => setMode('live') },
-      { label: 'DEMO', side: mode === 'demo' ? '✓' : undefined, onClick: () => setMode('demo') },
       { label: 'REPLAY…', side: mode === 'replay' ? '✓' : undefined, onClick: () => file.current?.click() },
       'sep',
       { label: 'Save recording', disabled: mode !== 'live' || !source || !recorded(source), onClick: () => source && saveRecording(source, label ?? source) },
@@ -63,7 +62,7 @@ export function LiveControls({ mode }: { mode: Exclude<Mode, 'demo'> }) {
   return (
     <>
       {replay && <ReplayBar />}
-      <button type="button" className="st-icon-btn ghost" disabled title="Incidents: DEMO only" aria-label="Incidents">
+      <button type="button" className="st-icon-btn ghost" disabled title="Not in LIVE" aria-label="Incidents">
         <Zap size={16} />
       </button>
       <button type="button" className="st-icon-btn ghost" disabled={!replay} title={replay ? (p.playing ? 'Pause' : 'Play') : 'LIVE: always running'} aria-label={replay && p.playing ? 'Pause' : 'Play'} onClick={() => replay && replayPlay(!p.playing)}>

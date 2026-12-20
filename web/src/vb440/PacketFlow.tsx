@@ -24,7 +24,7 @@ function Cloud({ svc, f, side }: { svc: Service; f: Flow; side: 'left' | 'right'
     last.current = k;
     draw(ctx, w, h, now, svc, f, side, pal(el), cssPx(el, '--pf-pitch', 4));
   });
-  return <canvas ref={ref} className="vb-pf-cloud" role="img" aria-label={`${f.role} packet flow`} title={f.live ? 'Per-packet arrival: not reported by the Core' : undefined} />;
+  return <canvas ref={ref} className="vb-pf-cloud" role="img" aria-label={`${f.role} packet flow`} title={svc.live?.reason ?? undefined} />;
 }
 
 const TIME_W = 34;

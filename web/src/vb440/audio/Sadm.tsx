@@ -26,23 +26,27 @@ export function SadmView({ svc }: { svc: Service }) {
   if (!a) return <Empty icon={AudioLines} text="No S-ADM" />;
   const cut = cutNow(svc, now);
   const fps = svc.video?.fps ?? 25;
-  const p = a.presentations[Math.min(pres, a.presentations.length - 1)];
+  const p = a.presentations[Math.min(pres, a.presentations.length - 1)] ?? { id: '–', name: '–', language: '–', objects: [] as string[] };
+  // LIVE : ce que la trame lue dit d'elle-même ; le reste « – ».
+  const lv = svc.live ? (a as typeof a & { standard?: string; compressed?: boolean }) : null;
+  const d = <T,>(v: T): T | null => (lv ? null : v);
+  const xyz = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : '–');
   const details: Row[] = [
     { label: 'Metadata status', value: cut ? 'Missing' : 'Valid', tone: cut ? 'bad' : 'ok', info: info('Metadata status', 'S-ADM frame received and parsed for the current audio frame.', () => (cut ? 'Missing' : 'Valid'), 'Valid') },
-    { label: 'Metadata size', value: cut ? null : `${a.sizeKb}${NB}KB`, info: info('Metadata size', 'Size of the decompressed S-ADM XML frame.', () => `${a.sizeKb} KB`) },
-    { label: 'Profile rec.', value: 'ITU-R BS.[ADM-NGA-EMISSION]-X' },
-    { label: 'Profile name', value: 'AdvSS Emission S-ADM Profile', info: info('Profile name', 'Profile declared in the frame header.', () => 'AdvSS Emission S-ADM Profile') },
+    { label: 'Metadata size', value: cut || (lv && !a.sizeKb) ? null : `${+a.sizeKb.toFixed(1)}${NB}KB`, info: info('Metadata size', 'Size of the decompressed S-ADM XML frame.', () => `${a.sizeKb} KB`) },
+    { label: 'Profile rec.', value: d('ITU-R BS.[ADM-NGA-EMISSION]-X') },
+    { label: 'Profile name', value: d('AdvSS Emission S-ADM Profile'), info: info('Profile name', 'Profile declared in the frame header.', () => 'AdvSS Emission S-ADM Profile') },
   ];
   const header: Row[] = [
-    { label: 'Version', value: '0', info: info('Version', 'ST 2127-10 header version.', () => '0', '0') },
-    { label: 'Format type', value: 'gzip', info: info('Format type', 'Coding of the S-ADM payload.', () => 'gzip', 'gzip or uncompressed') },
+    { label: 'Version', value: d('0'), info: info('Version', 'ST 2127-10 header version.', () => '0', '0') },
+    { label: 'Format type', value: lv ? (lv.compressed === undefined ? null : lv.compressed ? 'gzip' : 'uncompressed') : 'gzip', info: info('Format type', 'Coding of the S-ADM payload.', () => 'gzip', 'gzip or uncompressed') },
   ];
   const ext: Row[] = [
-    { label: 'S-ADM frame rec.', value: 'ITU-R BS.2125-1', info: info('S-ADM frame rec.', 'Serial ADM frame format.', () => 'ITU-R BS.2125-1') },
-    { label: 'ADM rec.', value: 'ITU-R BS.2076-3' },
+    { label: 'S-ADM frame rec.', value: lv ? (lv.standard ?? null) : 'ITU-R BS.2125-1', info: info('S-ADM frame rec.', 'Serial ADM frame format.', () => 'ITU-R BS.2125-1') },
+    { label: 'ADM rec.', value: d('ITU-R BS.2076-3') },
     { label: 'Flow ID', value: a.flowId },
-    { label: 'Profile version', value: '1.0.0', info: info('Profile version', 'Version of the declared profile.', () => '1.0.0') },
-    { label: 'Profile level', value: '1', info: info('Profile level', 'Level of the declared profile.', () => '1', '1 – 3') },
+    { label: 'Profile version', value: d('1.0.0'), info: info('Profile version', 'Version of the declared profile.', () => '1.0.0') },
+    { label: 'Profile level', value: d('1'), info: info('Profile level', 'Level of the declared profile.', () => '1', '1 – 3') },
     { label: 'Frame rate', value: `${fps} fps`, info: info('Frame rate', 'S-ADM frames per second.', () => `${fps} fps`, `${fps} fps (video)`) },
   ];
   return (
@@ -83,7 +87,7 @@ export function SadmView({ svc }: { svc: Service }) {
           <Grid
             cols="minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 3.4em 3.4em 3.4em auto"
             head={['Dynamic object and source chan ID', 'Name', 'Language', 'Content Kind', 'Dialogue Type', 'X', 'Y', 'Z', 'Gain']}
-            rows={a.objects.map((o) => ({ key: o.id, cells: [`${o.id}  Ch ${o.ch}`, o.name, o.language, o.kind, o.dialogue, o.x.toFixed(2), o.y.toFixed(2), o.z.toFixed(2), `${o.gain}${NB}dB`] }))}
+            rows={a.objects.map((o) => ({ key: o.id, cells: [`${o.id}  Ch ${o.ch}`, o.name, o.language, o.kind, o.dialogue, xyz(o.x), xyz(o.y), xyz(o.z), `${o.gain}${NB}dB`] }))}
           />
           <div className="au-pres-sel center">
             <Segmented<string> value={p.id} onChange={(v) => setPres(a.presentations.findIndex((x) => x.id === v))} options={a.presentations.map((x) => ({ value: x.id, label: x.name }))} />
@@ -91,7 +95,7 @@ export function SadmView({ svc }: { svc: Service }) {
           <div className="au-cols2 au-pres">
             <section>
               <h4>Object visualization</h4>
-              <Objects3d label="S-ADM objects" objects={a.objects.map((o) => ({ label: String(o.ch), x: (o.x + 1) / 2, y: (1 - o.y) / 2, z: Math.max(0, o.z), on: p.objects.includes(o.id) }))} />
+              <Objects3d label="S-ADM objects" objects={a.objects.map((o) => ({ label: String(o.ch), x: Number.isFinite(o.x) ? (o.x + 1) / 2 : 0.5, y: Number.isFinite(o.y) ? (1 - o.y) / 2 : 0.5, z: Number.isFinite(o.z) ? Math.max(0, o.z) : 0, on: p.objects.includes(o.id) }))} />
             </section>
             <section>
               <KvTable
@@ -109,7 +113,7 @@ export function SadmView({ svc }: { svc: Service }) {
                 head={['Dynamic object and source chan ID', 'X', 'Y', 'Z', 'Gain']}
                 rows={a.objects.map((o) => {
                   const on = p.objects.includes(o.id);
-                  return { key: o.id, dim: !on, cells: on ? [`${o.id}   Ch ${o.ch}`, o.x.toFixed(2), o.y.toFixed(2), o.z.toFixed(2), `${o.gain}${NB}dB`] : [`${o.id}   Ch ${o.ch}`], span: on ? undefined : 'Unused in presentation' };
+                  return { key: o.id, dim: !on, cells: on ? [`${o.id}   Ch ${o.ch}`, xyz(o.x), xyz(o.y), xyz(o.z), `${o.gain}${NB}dB`] : [`${o.id}   Ch ${o.ch}`], span: on ? undefined : 'Unused in presentation' };
                 })}
               />
             </section>

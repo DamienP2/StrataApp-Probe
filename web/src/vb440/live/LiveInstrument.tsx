@@ -32,7 +32,11 @@ import { STALE_MS, ageOf, record, recordedSnaps, replayPos, replaySnap, setStale
 import { LiveCapture } from './LiveCapture';
 import { logOf, useLog } from './log';
 import { grabVideo } from './LiveMedia';
-import { livePtp, liveService } from './model';
+import { cloudWanted, livePtp, liveService, onCloudWanted } from './model';
+import { usePackets } from './feeds/packets';
+import { useEssences } from './feeds/essences';
+import { useNeighbors } from './feeds/ptp';
+import { loadServices, type WidgetService } from './feeds/widgets';
 import { liveClock } from './parts';
 import '../shell.css';
 import './live.css';
@@ -71,6 +75,17 @@ export function LiveInstrument({ src: srcIn, sources, dimDb, onSelect, bar, now:
   const h5 = usePoll<History>(live ? `/api/analyze/history?source=${enc(src.key)}&range=300` : null, 2000);
   const runtime = usePoll<Runtime>(live ? '/api/instrument/runtime' : null, 10000);
   const logH = useLog(live ? src : null);
+  // L'analyseur passif de Probe : l'arrivée de chaque paquet (le nuage du flux que Packet Flow
+  // montre), ce qu'il lit dans les essences, les horloges PTP voisines, les services des widgets.
+  const [cloud, setCloud] = useState(cloudWanted);
+  useEffect(() => onCloudWanted(() => setCloud(cloudWanted())), []);
+  const packets = usePackets(live ? src.key : null, tab === 'packet' ? cloud : null);
+  const essences = useEssences(live ? src.key : null);
+  const neighbors = useNeighbors(live && tab === 'network' && sub === 'timing');
+  const [widgetSvcs, setWidgetSvcs] = useState<WidgetService[] | null>(null);
+  useEffect(() => {
+    if (live && tab === 'anc') void loadServices().then(setWidgetSvcs, () => setWidgetSvcs(null));
+  }, [live, tab]);
   useCapabilities(live, runtime);
   useEffect(() => {
     if (flows.data) record(flows.data);
@@ -106,7 +121,8 @@ export function LiveInstrument({ src: srcIn, sources, dimDb, onSelect, bar, now:
       setStaleness({ stale: false, age: null, error: null });
     };
   }, [mode, serverNow]);
-  useEffect(() => setPtpFeed(livePtp(ctx.snap, ctx.snaps)), [ctx.snap, ctx.snaps]);
+  const nb = live ? neighbors.data : null;
+  useEffect(() => setPtpFeed(livePtp(ctx.snap, ctx.snaps, nb)), [ctx.snap, ctx.snaps, nb]);
   // L'image et le son : la balise vidéo est partagée entre le moniteur et les scopes ; l'écoute
   // (casque, DIM) est celle de la barre d'écoute de la maquette.
   const video = useRef<HTMLVideoElement>(null);
@@ -117,7 +133,12 @@ export function LiveInstrument({ src: srcIn, sources, dimDb, onSelect, bar, now:
   const st = live ? state.data : null;
   const levels = st?.soundless ? [] : (played ?? st?.audio?.levels ?? []);
   const log = useMemo(() => (live ? logOf(logH, src) : []), [live, logH, src]);
-  const svc = useMemo(() => liveService({ src, snap: ctx.snap, snaps: ctx.snaps, st, log, levels, now: ctx.end }), [src, ctx.snap, ctx.snaps, st, log, levels, ctx.end]);
+  const pk = live && packets.data?.source === src.key ? packets.data : null;
+  const ess = live && essences.data?.source === src.key ? essences.data : null;
+  const svc = useMemo(
+    () => liveService({ src, snap: ctx.snap, snaps: ctx.snaps, st, log, levels, now: ctx.end, pk, ess, widgets: widgetSvcs }),
+    [src, ctx.snap, ctx.snaps, st, log, levels, ctx.end, pk, ess, widgetSvcs],
+  );
   useEffect(() => provideFrames(svc.id, (w) => grabVideo(video.current, w)), [svc.id]);
   const [paths, setPaths] = useState<Path>('Auto');
   const path: Path = svc.redundant ? paths : 'Primary';

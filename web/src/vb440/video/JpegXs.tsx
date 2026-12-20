@@ -13,7 +13,8 @@ const DEMO_SOURCES = xsSources(SERVICES);
 
 export function JpegXsView({ svc }: { svc: Service }) {
   // Une source réelle : elle seule, sans ce que Probe ne décode pas (« – »), jamais les sources DEMO.
-  const SOURCES: XsSource[] = svc.live ? [{ id: svc.id, name: svc.name, transport: 'TR-08', head: '–', nodes: [], foot: [] }] : DEMO_SOURCES;
+  const read = svc.live?.xs?.();
+  const SOURCES: XsSource[] = svc.live ? (read?.length ? read : [{ id: svc.id, name: svc.name, transport: 'TR-08', head: '–', nodes: [], foot: [] }]) : DEMO_SOURCES;
   const [pick, setPick] = useState<string | null>(null);
   const id = pick ?? (SOURCES.some((s) => s.id === svc.id) ? svc.id : SOURCES[SOURCES.length - 1].id);
   const src = SOURCES.find((s) => s.id === id) ?? SOURCES[0];
@@ -22,7 +23,7 @@ export function JpegXsView({ svc }: { svc: Service }) {
   const toggle = (n: string) => setOpen({ ...open, [src.id]: opened.includes(n) ? opened.filter((x) => x !== n) : [...opened, n] });
   return (
     <>
-      <div className="vbv-xs">
+      <div className="vbv-xs" title={svc.live?.reason ?? undefined}>
         <h3>{src.name}</h3>
         <div className="vbv-xs-head">{src.transport === 'TR-07' ? 'Service/Pid' : 'Flow'}</div>
         <div className="vbv-xs-svc">{src.head}</div>
@@ -66,7 +67,7 @@ export function JpegXsView({ svc }: { svc: Service }) {
         </div>
       </div>
       <Bar>
-        <Segmented<string> className="vbv-seg" value={src.id} onChange={setPick} options={SOURCES.map((s) => ({ value: s.id, label: svc.live ? s.name : `${s.name} · ${s.transport}` }))} />
+        <Segmented<string> className="vbv-seg" value={src.id} onChange={setPick} options={SOURCES.map((s) => ({ value: s.id, label: svc.live && !read?.length ? s.name : `${s.name} · ${s.transport}` }))} />
       </Bar>
     </>
   );

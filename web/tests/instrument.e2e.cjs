@@ -1,10 +1,12 @@
 // Parcours de la vue instrument dans le vrai plugin : strata-probe (binaire release, interface
 // embarquée) branché sur un faux Core (fake-core.cjs), piloté par Playwright (Chromium).
 //   node tests/instrument.e2e.cjs [chemin du binaire]
-// Vérifie : Probe en DEMO identique à la maquette (docs/maquettes/vb440.html, au pixel, chaque
-// écran), LIVE à la même géométrie que la DEMO, LIVE avec mesures (pas de chiffres DEMO), perte
-// sur Secondary, LIVE sans données, DEMO étiqueté, capture et téléchargement du pcap, Core puis
-// backend coupés → mesures périmées (§7 scénario 8).
+// Vérifie : Probe en DEMO (source de test, STRATA_PROBE_DEMO=1) identique à la maquette
+// (docs/maquettes/vb440.html, au pixel, chaque écran), LIVE à la même géométrie que la DEMO, LIVE
+// avec mesures du Core et de l'analyseur passif (IAT, ST 2110-21, voisins PTP, nuages, ANC, sur
+// les paquets que le faux Core émet en boucle locale), pas de DEMO dans l'appli, perte sur
+// Secondary, LIVE sans données, capture et téléchargement du pcap, Core puis backend coupés →
+// mesures périmées (§7 scénario 8).
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -58,7 +60,11 @@ async function until(f, ms = 8000) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-e2e-'));
   const probe = spawn(BIN, [], { env: { ...process.env, STRATA_PROBE_DEV: '1', STRATA_CORE_URL: `http://127.0.0.1:${CORE}`, STRATA_APP_BIND: `127.0.0.1:${PROBE}`, STRATA_APP_DATA: data, RUST_LOG: 'warn' }, stdio: ['ignore', 'inherit', 'inherit'] });
   const base = `http://127.0.0.1:${PROBE}`;
-  ok('backend up', await until(async () => (await fetch(`${base}/api/me`)).ok));
+  // La source DEMO (celle de la maquette) n'existe que pour les tests : un second Probe l'ouvre.
+  const demoData = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-e2e-demo-'));
+  const demoProbe = spawn(BIN, [], { env: { ...process.env, STRATA_PROBE_DEV: '1', STRATA_PROBE_DEMO: '1', STRATA_CORE_URL: `http://127.0.0.1:${CORE}`, STRATA_APP_BIND: `127.0.0.1:${PROBE + 1}`, STRATA_APP_DATA: demoData, RUST_LOG: 'warn' }, stdio: ['ignore', 'inherit', 'inherit'] });
+  const demoBase = `http://127.0.0.1:${PROBE + 1}`;
+  ok('backend up', await until(async () => (await fetch(`${base}/api/me`)).ok && (await fetch(`${demoBase}/api/me`)).ok));
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   const errors = [];
@@ -99,7 +105,7 @@ async function until(f, ms = 8000) {
     for (const [tab, sub] of SCREENS) {
       const qs = `tab=${tab}${sub ? `&sub=${sub}` : ''}&paused`;
       const name = `${tab}${sub ? `-${sub}` : ''}`;
-      const [m, d] = await Promise.all([view(`file://${MAQUETTE}?${qs}`), view(`${base}/?mode=demo&${qs}#probe`)]);
+      const [m, d] = await Promise.all([view(`file://${MAQUETTE}?${qs}`), view(`${demoBase}/?mode=demo&${qs}#probe`)]);
       await sleep(1200);
       const [sm, sd] = await Promise.all([m.screenshot(), d.screenshot()]);
       const p = await pct(sm, sd);
@@ -117,18 +123,20 @@ async function until(f, ms = 8000) {
       for (const x of [m, d, l]) await x.context().close();
     }
     await cmp.close();
+    demoProbe.kill('SIGTERM');
     const t0 = Date.now();
     await page.goto(`${base}/#probe`);
     // ---------- LIVE, avec mesures ----------
     await page.waitForSelector('.vb[data-provenance="LIVE"]');
     ok('LIVE by default', (await page.textContent('.vb-prov-btn')).includes('LIVE'));
-    ok('four rows (2 flows × 2 paths)', await until(async () => (await page.$$('.vb-flow')).length === 4));
+    ok('six rows (3 flows × 2 paths)', await until(async () => (await page.$$('.vb-flow')).length === 6));
     ok('flows say their type', (await page.textContent('.vb-flow[data-flow="cam1/Primary"] .vb-type')).includes('2110-20'));
     ok('OK badges once measured', await until(async () => (await page.textContent('.vb-flow[data-flow="cam1/Primary"] .vb-badge')).includes('OK')));
     await page.click('.vb-flow[data-flow="cam1/Primary"] .vb-flow-row');
     const cell = async (label) => page.evaluate((l) => [...document.querySelectorAll('.vb-flow.open .vb-meas > div')].find((d) => d.querySelector('label')?.textContent === l)?.querySelector('.v')?.textContent ?? null, label);
     ok('bitrate from the Core', await until(async () => /2\.60\s?Gbps/.test((await cell('Avg bitrate')) ?? '')), await cell('Avg bitrate'));
-    ok('IAT not measured is a dash', (await cell('Avg IAT')) === '–');
+    ok('IAT measured by Probe', await until(async () => /^\d[\d.]*\s?µs$/.test((await cell('Avg IAT')) ?? '')), await cell('Avg IAT'));
+    ok('TTL and source from the packets', (await cell('IP TTL')) === '1' && (await cell('IP source')) === '127.0.0.1', `${await cell('IP TTL')} ${await cell('IP source')}`);
     ok('delay with PTP locked', /1\.233\s?ms/.test((await cell('Avg delay')) ?? ''), await cell('Avg delay'));
     ok('no DEMO figures in LIVE', !(await page.content()).includes('MCR PGM'));
     await shot('live-flows');
@@ -145,11 +153,13 @@ async function until(f, ms = 8000) {
     await page.click('.vb-tabs button:has-text("Network")');
     await page.click('.vb-subhead button:has-text("Timing")');
     ok('Timing: PTP locked from the Core', await until(async () => /Follow[\s\S]*00:90:f9:ff:fe:34:8f:7d/.test(await page.textContent('.vb-timing'))));
+    ok('Timing: neighbour clock heard', await until(async () => /Synchronized \(6\)/.test(await page.textContent('.vb-nb')), 15000), await page.textContent('.vb-nb tbody'));
+    ok('Timing: ST 2110-21 measured', await until(async () => (await page.$$eval('.vb-t21 tbody tr', (l) => l.map((r) => r.children[2]?.textContent)))[0] !== '–'));
     // ---------- Analyseur passif, horloges voisines, essences, Canvas, widgets ----------
     const rt0 = await (await fetch(`${base}/api/instrument/runtime`)).json();
     const pk = await (await fetch(`${base}/api/instrument/packets?source=${encodeURIComponent('2110in/cam1')}&cloud=cam1`)).json();
     ok('packets: LIVE, available or with its reason', pk.provenance === 'LIVE' && Array.isArray(pk.legs) && (pk.available || typeof pk.reason === 'string') && pk.available === rt0.packets?.ok, pk.reason ?? `${pk.legs.length} legs`);
-    ok('packets: one leg per flow and path', !pk.available || (await until(async () => (await (await fetch(`${base}/api/instrument/packets?source=2110in%2Fcam1`)).json()).legs.length === 4)));
+    ok('packets: one leg per flow and path', !pk.available || (await until(async () => (await (await fetch(`${base}/api/instrument/packets?source=2110in%2Fcam1`)).json()).legs.length === 6)));
     const ess = await (await fetch(`${base}/api/instrument/essences?source=${encodeURIComponent('2110in/cam1')}`)).json();
     ok('essences: LIVE, Dolby audio needs a licence', ess.provenance === 'LIVE' && ess.dolbyAudio?.decoded === false && /licence/.test(ess.dolbyAudio.reason));
     const nb = await (await fetch(`${base}/api/instrument/ptp/neighbors`)).json();
@@ -165,6 +175,17 @@ async function until(f, ms = 8000) {
     const ws = await (await fetch(`${base}/api/instrument/widgets`)).json();
     ok('Widgets: services listed', Array.isArray(ws.services) && ws.services.some((x) => x.key === '2110in/cam1'));
     await shot('live-timing');
+    // Les vues sur l'analyseur passif : nuage et écart entre chemins, ANC, SR Live, widgets.
+    await page.click('.vb-tabs button:has-text("Packet Flow")');
+    ok('Packet Flow: path differential measured', await until(async () => /µs/.test((await page.textContent('.vb-pf-mid')) ?? '')), await page.textContent('.vb-pf-mid'));
+    await shot('live-packet');
+    await page.click('.vb-tabs button:has-text("Ancillary")');
+    ok('ANC: timecode read in the packets', await until(async () => (await page.textContent('.an-table')).includes('Timecode (ATC)')));
+    await page.click('.vb-subhead button:has-text("SR Live")');
+    ok('SR Live: raw unpublished packet', await until(async () => (await page.textContent('.vb-right')).includes('DID 0x51')));
+    await page.click('.vb-subhead button:has-text("Widgets")');
+    ok('Widgets: embed code points to Probe', ((await page.textContent('.wg-code pre')) ?? '').includes(`${base}/jsapi/jsapi.mjs`));
+    await page.click('.vb-tabs button:has-text("Network")');
     // ---------- Capture et pcap ----------
     await page.click('.vb-subhead button:has-text("Capture")');
     const rt = await (await fetch(`${base}/api/instrument/runtime`)).json();
@@ -202,7 +223,7 @@ async function until(f, ms = 8000) {
     await page.waitForSelector('.vb[data-provenance="REPLAY"]');
     ok('REPLAY labelled', (await page.textContent('.vb-prov-btn')).includes('REPLAY'));
     await page.click('.vb-subhead button:has-text("Flows")');
-    ok('REPLAY rows from the recording', await until(async () => (await page.$$('.vb-flow')).length === 4));
+    ok('REPLAY rows from the recording', await until(async () => (await page.$$('.vb-flow')).length === 6));
     await page.click('.vb-subhead button:has-text("Capture")');
     const goR = page.locator('button:has-text("New Capture")');
     ok('REPLAY: capture unavailable', (await goR.isDisabled()) && ((await goR.getAttribute('title')) ?? '').includes('Not in the recording'));
@@ -218,21 +239,18 @@ async function until(f, ms = 8000) {
     await page.click('.vb-tabs button:has-text("Packet Flow")');
     ok('Packet Flow empty', (await page.$$('.vb-pf-cloud')).length === 0);
     await shot('live-empty');
-    // ---------- DEMO, étiqueté ----------
+    // ---------- Pas de DEMO dans l'appli ----------
     await page.click('.vb-prov-btn');
-    await page.click('.st-menu button:has-text("DEMO"), [role="menuitem"]:has-text("DEMO")');
-    await page.waitForSelector('.vb[data-provenance="DEMO"]');
-    ok('DEMO labelled', (await page.textContent('.vb-prov-btn')).includes('DEMO'));
-    ok('DEMO services', (await page.content()).includes('MCR PGM'));
-    ok('no Core source in DEMO', !(await page.textContent('.vb-svcbar')).includes('CAM 1'));
-    await shot('demo');
-    await page.click('.vb-prov-btn');
-    await page.click('.st-menu button:has-text("LIVE"), [role="menuitem"]:has-text("LIVE")');
-    await page.waitForSelector('.vb[data-provenance="LIVE"]');
+    ok('no DEMO in the menu', (await page.$$('[role="menuitem"]:has-text("DEMO")')).length === 0);
+    await page.keyboard.press('Escape');
+    const nd = await browser.newPage();
+    await nd.goto(`${base}/?mode=demo#probe`);
+    ok('?mode=demo without the test flag: LIVE', await until(async () => (await nd.$$('.vb[data-provenance="LIVE"]')).length === 1 && !(await nd.content()).includes('MCR PGM')));
+    await nd.close();
     await page.click('.vb-svcbar button:has-text("CAM 1")');
     await page.click('.vb-tabs button:has-text("Network")');
     await page.click('.vb-subhead button:has-text("Flows")');
-    ok('back to LIVE, fresh', await until(async () => (await page.$$('.vb.is-stale')).length === 0 && (await page.$$('.vb-flow')).length === 4));
+    ok('back to LIVE, fresh', await until(async () => (await page.$$('.vb.is-stale')).length === 0 && (await page.$$('.vb-flow')).length === 6));
     // ---------- §7 scénario 8 : Core muet, puis backend coupé ----------
     await core.close();
     ok('Core silent → stale', await until(async () => (await page.$$('.vb.is-stale')).length === 1, 10000));
@@ -256,7 +274,9 @@ async function until(f, ms = 8000) {
     await browser.close();
     probe.kill('SIGKILL');
     await core.close().catch(() => undefined);
+    demoProbe.kill('SIGKILL');
     fs.rmSync(data, { recursive: true, force: true });
+    fs.rmSync(demoData, { recursive: true, force: true });
   }
   console.log(`${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

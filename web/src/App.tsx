@@ -36,7 +36,9 @@ export function App() {
 
 function Main({ me }: { me: Me }) {
   useLang();
-  const mode = useMode();
+  const asked = useMode();
+  // La source DEMO n'est ouverte qu'aux tests (drapeau du serveur) ; sinon LIVE.
+  const mode = asked === 'demo' && !me.demo ? 'live' : asked;
   const player = usePlayer();
   const server = useServerTime();
   const [demoSvc, setDemoSvc] = useState(initialSvc);

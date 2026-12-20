@@ -10,11 +10,13 @@ Matrice : `docs/parite.md` (colonnes État = maquette, LIVE = vrai backend). Maq
   - LIVE : mesures du Core par flux et par chemin, PTP, captures pcap du serveur, journal, image et son en direct, scopes sur l'aperçu, sonie, données. Sans donnée : « – » ou vide. Mesure de plus de 3 s (Core muet, backend coupé) : grisée, « Stale n s ».
   - Point d'accroche des capacités : `web/src/vb440/live/capability.ts` (`capability(id, mode, runtime)`, `setCapabilitySource`).
 - **Fidélité à la maquette** : coquille commune `vb440/Shell.tsx` (maquette et appli) ; LIVE = mêmes composants que la DEMO, valeurs réelles via `live/model.ts` / `live/session.ts`, donnée absente « – » dans la même case, instrument indisponible : même cadre, motif en infobulle.
+- **DEMO retirée de l'appli** : la source DEMO ne sert qu'à la maquette et aux tests (`?mode=demo` avec `STRATA_PROBE_DEMO=1` côté serveur) ; LIVE par défaut, REPLAY gardé.
+- **Mesures par paquet branchées** (analyseur passif, `live/feeds/`) : IAT, TTL, DSCP, source IP / MAC, PT (Flows), ST 2110-21 et horloges PTP voisines (Timing), nuages et écart entre chemins (Packet Flow), ANC, SR Live, Dolby ED2, S-ADM, JPEG XS, Canvas (dispositions sur le serveur), Widgets (module servi par Probe). Sans le matériel : « – » et le motif en infobulle.
 - Backend : `src/instrument/` — `/api/instrument/flows` (intervalle et total, jauges sur fenêtre, provenance, instant), `/api/instrument/runtime`, `/api/instrument/captures` (AF_PACKET, pcap ns, stop, download, delete).
 
 ## Dernier test exécuté
 - `cargo test --release` : 63 tests (compteurs intervalle / total, remise à zéro, bouclage RTP, changement de SSRC, doubles, absence de signal, cadences fractionnaires sans dérive, filtre BPF, pcap, capture réelle sur la boucle locale).
-- `npm run test:e2e` (binaire release + faux Core + Chromium) : 55/55 — DEMO = maquette au pixel sur chaque écran (< 1 %, mesuré 0.00–0.02 %), géométrie LIVE = DEMO, LIVE mesuré sans chiffre DEMO, perte sur Secondary (Errors / Recovered), capture et pcap téléchargé, REPLAY d'un enregistrement, LIVE sans données, DEMO étiqueté, Core muet puis backend coupé → périmé (§7 scénario 8).
+- `npm run test:e2e` (binaire release + faux Core + Chromium) : 68/68 — faux Core qui émet ses paquets en multicast sur `lo` (vidéo, son, ANC, Announce PTP), DEMO = maquette au pixel sur chaque écran (< 1 %, mesuré 0.00–0.02 %), géométrie LIVE = DEMO, LIVE mesuré sans chiffre DEMO, perte sur Secondary (Errors / Recovered), capture et pcap téléchargé, REPLAY d'un enregistrement, LIVE sans données, DEMO étiqueté, Core muet puis backend coupé → périmé (§7 scénario 8).
 
 ## Prochaine action
 - Brancher le catalogue de capacités sur `setCapabilitySource` (options absentes, hors profil).

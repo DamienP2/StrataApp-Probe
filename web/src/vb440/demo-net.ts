@@ -43,6 +43,30 @@ export interface PtpFeed {
   ifaces: PtpIface[];
   gms: Gm[];
   domain: number | null;
+  /** Les horloges voisines écoutées (null : pas de mesure, `reason` : pourquoi). */
+  neighbors?: Neighbor[] | null;
+  reason?: string | null;
+}
+/** Une horloge PTP voisine (Neighbor PTP Clocks), telle que la mesure la donne. */
+export interface Neighbor {
+  domain: number;
+  preference: number;
+  best: boolean;
+  up: boolean;
+  grandmaster: string | null;
+  clockIdentity: string;
+  vendor: string | null;
+  timeDeltaNs: number | null;
+  timeSource: string | null;
+  priority1: number | null;
+  clockClass: number | null;
+  accuracy: string | null;
+  priority2: number | null;
+  network: string;
+  stepsRemoved: number | null;
+  utcOffset: number | null;
+  announceLog: number | null;
+  syncLog: number | null;
 }
 let ptpFeed: PtpFeed | null = null;
 /** LIVE, REPLAY : le PTP mesuré à la place du scénario DEMO (null : la DEMO). */
@@ -52,6 +76,10 @@ export const gms = () => ptpFeed?.gms ?? GMS;
 export const ptpDomain = () => (ptpFeed ? ptpFeed.domain : PTP_DOMAIN);
 /** Le PTP affiché est mesuré (LIVE, REPLAY) : ce que la mesure ne donne pas reste « – ». */
 export const ptpIsLive = () => ptpFeed !== null;
+/** Les horloges voisines mesurées (LIVE), null : DEMO ou pas de mesure. */
+export const ptpNeighbors = () => ptpFeed?.neighbors ?? null;
+/** Pourquoi les horloges voisines ne sont pas mesurées (LIVE). */
+export const ptpReason = () => ptpFeed?.reason ?? null;
 
 export interface PtpIncident {
   id: number;
@@ -221,7 +249,8 @@ export interface Timing21 {
   troDefault: number | null;
 }
 export function timing21(svc: Service, f: Flow): Timing21 {
-  if (f.essence !== 'video' || !svc.video || f.live) return { type: null, cmax: null, vrxFull: null, troDefault: null };
+  if (f.live) return f.live.t21?.() ?? { type: null, cmax: null, vrxFull: null, troDefault: null };
+  if (f.essence !== 'video' || !svc.video) return { type: null, cmax: null, vrxFull: null, troDefault: null };
   const v = svc.video;
   const tFrame = 1 / v.fps;
   const nPackets = f.pps / v.fps;
@@ -236,6 +265,7 @@ const secT = (sec: number) => T0 + sec * 1000;
 const flowLive = (f: Flow, sec: number) => !cutAt(f, secT(sec) + 500) && secT(sec) >= f.since;
 /** Le pic de VRX de la seconde (paquets). */
 export function vrxPeak(svc: Service, f: Flow, sec: number): number | null {
+  if (f.live) return f.live.vrx?.(secT(sec)) ?? null;
   const tm = timing21(svc, f);
   if (tm.vrxFull === null || !flowLive(f, sec)) return null;
   const lost = lostIn(f, secT(sec), secT(sec + 1));
@@ -245,6 +275,7 @@ export function vrxPeak(svc: Service, f: Flow, sec: number): number | null {
 }
 /** Le pic de CMax de la seconde (paquets). */
 export function cmaxPeak(svc: Service, f: Flow, sec: number): number | null {
+  if (f.live) return f.live.cmax?.(secT(sec)) ?? null;
   const tm = timing21(svc, f);
   if (tm.cmax === null || !flowLive(f, sec)) return null;
   const base = tm.type === 'W' ? 6 : 2;
@@ -253,6 +284,7 @@ export function cmaxPeak(svc: Service, f: Flow, sec: number): number | null {
 }
 /** Le TRO mesuré (ms) : écart entre l'instant de l'image et la lecture du premier paquet. */
 export function troMs(svc: Service, f: Flow, sec: number): number | null {
+  if (f.live) return f.live.troMs?.(secT(sec)) ?? null;
   const tm = timing21(svc, f);
   if (tm.troDefault === null || !flowLive(f, sec) || ptpAt(secT(sec) + 999).follow === null) return null;
   return tm.troDefault + (vnoise(f.key, sec / 8, 25) - 0.5) * 0.004;
@@ -261,7 +293,7 @@ const RTP_BASE: Record<string, number> = { mcr: 2.3, xs: -14.2, gen: 0.8, st4: 2
 /** L'écart RTP (µs) : horodatage RTP du premier paquet moins l'instant d'alignement de l'image (ou
  *  du bloc audio). Mesure absolue : null sans verrouillage PTP. */
 export function rtpOffsetUs(svc: Service, f: Flow, sec: number): number | null {
-  if (f.live) return null;
+  if (f.live) return f.live.rtpOffsetUs?.(secT(sec)) ?? null;
   if (!flowLive(f, sec) || ptpAt(secT(sec) + 999).follow === null) return null;
   const base = (RTP_BASE[svc.id] ?? 0) + (f.essence === 'audio' ? 18.5 : f.essence === 'anc' ? -3.1 : 0);
   return base + (vnoise(f.key, sec / 5, 26) - 0.5) * 0.6 + (h32(f.key, sec, 27) - 0.5) * 0.25;
@@ -291,8 +323,10 @@ const MAX_SAMPLES = 40;
 const NO_SAMPLES = new Float32Array(0);
 export function pfRow(svc: Service, f: Flow, row: number): PfRow {
   if (f.live) {
-    // Le Core ne donne pas l'arrivée de chaque paquet : les pertes et les coupures seulement.
     const t0 = T0 + row * ROW_MS;
+    const r = f.live.pfRow?.(t0);
+    if (r) return r;
+    // Rangée pas lue par l'analyseur : les pertes et les coupures du Core seulement.
     const cut = f.live.cutAt(t0);
     return { samples: NO_SAMPLES, modes: [], lost: cut ? 0 : lostIn(f, t0, t0 + ROW_MS), cut };
   }
@@ -341,7 +375,8 @@ const DIFF_BASE: Record<string, number> = { mcr: 1.562, xs: -0.841, gen: 0.118 }
  *  seconde. Positif : Secondary arrive en premier. null sans les deux chemins. */
 export function pathDiffUs(svc: Service, e: Essence, t: number): number | null {
   const [p, s] = pair(svc, e);
-  if (!p || !s || p.live || cutAt(p, t) || cutAt(s, t)) return null;
+  if (svc.live) return svc.live.pathDiffUs?.(e) ?? null;
+  if (!p || !s || cutAt(p, t) || cutAt(s, t)) return null;
   const k = keyOf(`${svc.id}/${e}/diff`);
   return (DIFF_BASE[svc.id] ?? 0) + (e === 'audio' ? -0.08 : e === 'anc' ? 0.05 : 0) + (vnoise(k, t / 3000, 1) - 0.5) * 0.06;
 }
@@ -351,7 +386,8 @@ export function pair(svc: Service, e: Essence): [Flow | undefined, Flow | undefi
 /** Les paquets reçus en premier sur chaque chemin, sur la dernière seconde. */
 export function firstOn(svc: Service, e: Essence, t: number): { Primary: number; Secondary: number } | null {
   const [p, s] = pair(svc, e);
-  if (!p || p.live) return null;
+  if (svc.live) return svc.live.firstOn?.(e) ?? null;
+  if (!p) return null;
   const pc = cutAt(p, t);
   const sc = !s || cutAt(s, t);
   if (pc && sc) return null;

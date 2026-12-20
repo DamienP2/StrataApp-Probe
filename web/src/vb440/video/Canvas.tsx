@@ -133,7 +133,29 @@ function Body({ t, svc }: { t: Tile; svc: Service }) {
 }
 
 export function CanvasView({ svc, services }: { svc: Service; services: Service[] }) {
-  const [st, setSt] = useState(load);
+  // LIVE : les dispositions sont gardées par Probe, au nom de l'utilisateur.
+  const store = svc.live?.canvas ?? null;
+  const [st, setSt] = useState(() => {
+    if (!store) return load();
+    const p = presets().map((l) => ({ ...l, tiles: l.tiles.map((t) => ({ ...t, svc: svc.id })) }));
+    return { layouts: p, cur: p[0].id };
+  });
+  useEffect(() => {
+    if (!store) return;
+    let on = true;
+    store
+      .load()
+      .then((v) => {
+        const ls = v.layouts as Layout[] | null;
+        if (!on || !ls?.length) return;
+        for (const l of ls) for (const t of l.tiles) seq = Math.max(seq, Number(t.id.slice(1)) || 0);
+        setSt({ layouts: ls, cur: ls.some((l) => l.id === v.active) ? (v.active as string) : ls[0].id });
+      })
+      .catch(() => undefined);
+    return () => void (on = false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [svc.id]);
+  const keep = (n: { layouts: Layout[]; cur: string }) => (store ? void store.save(n.layouts, n.cur).catch(() => undefined) : save(n));
   const [edit, setEdit] = useState(false);
   const [drag, setDrag] = useState<string | null>(null);
   const grid = useRef<HTMLDivElement | null>(null);
@@ -141,7 +163,7 @@ export function CanvasView({ svc, services }: { svc: Service; services: Service[
   const put = (l: Layout) => {
     const n = { ...st, layouts: st.layouts.map((x) => (x.id === l.id ? l : x)) };
     setSt(n);
-    save(n);
+    keep(n);
   };
   const setTile = (id: string, p: Partial<Tile>) => put({ ...lay, tiles: lay.tiles.map((t) => (t.id === id ? { ...t, ...p } : t)) });
   const svcOf = (id: string) => services.find((s) => s.id === id) ?? services[0];
@@ -196,7 +218,7 @@ export function CanvasView({ svc, services }: { svc: Service; services: Service[
           onChange={(id) => {
             const n = { ...st, cur: id };
             setSt(n);
-            save(n);
+            keep(n);
           }}
           options={st.layouts.map((l) => ({ value: l.id, label: l.name }))}
         />

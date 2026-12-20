@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Star } from 'lucide-react';
 import { Badge, Segmented } from '@strata/ui';
 import type { Flow, Service } from './demo';
-import { cmaxPeak, gms, ifaces, ptpDomain, ptpIsLive, dateTime, fmtNs, latencyMs, onPtp, ptpAt, ptpDelayNs, ptpOffsetNs, rtpOffsetUs, timing21, triggerPtp, troMs, vrxPeak } from './demo-net';
+import { cmaxPeak, gms, ifaces, ptpDomain, ptpIsLive, ptpNeighbors, ptpReason, dateTime, type Neighbor, fmtNs, latencyMs, onPtp, ptpAt, ptpDelayNs, ptpOffsetNs, rtpOffsetUs, timing21, triggerPtp, troMs, vrxPeak } from './demo-net';
 import { drawPanel, drawTimeAxis, usePal, type StackPanel } from './netcharts';
 import { T0, sim, useCanvas, useNow } from './sim';
 import './net.css';
@@ -63,6 +63,18 @@ const Cls = () =>
   );
 /** Une valeur que seule la DEMO connaît : « – » sur une mesure réelle. */
 const demoOnly = <T,>(v: T): T | null => (ptpIsLive() ? null : v);
+/** L'horloge choisie par le BMCA parmi les voisines mesurées (LIVE), dans le domaine suivi. */
+const bestNeighbor = (): Neighbor | null => {
+  const nb = ptpNeighbors() ?? [];
+  return nb.find((n) => n.best && n.domain === ptpDomain()) ?? nb.find((n) => n.best) ?? null;
+};
+const logS = (l: number | null) => (l === null ? null : `${+(2 ** l).toFixed(3)}${NB}s (${l < 0 ? '−' : ''}${Math.abs(l)})`);
+/** DEMO : la valeur du scénario ; LIVE : celle de l'horloge voisine choisie, « – » sans elle. */
+const fromBest = <T,>(demo: T, live: (n: Neighbor) => T | null): T | null => {
+  if (!ptpIsLive()) return demo;
+  const b = bestNeighbor();
+  return b ? live(b) : null;
+};
 
 function PtpStatusTable() {
   const now = useNow(250);
@@ -132,15 +144,15 @@ function PtpStatusTable() {
                   ['Delay mechanism', demoOnly('E2E')],
                   ['Offset from master', fo ? fmtNs(ptpOffsetNs(fo, now)) : null],
                   ['Mean path delay', fo ? fmtNs(ptpDelayNs(fo, now)) : null],
-                  ['Steps removed', fo ? demoOnly('2') : null],
-                  ['GM clock class', s.gm ? demoOnly('6') : null],
-                  ['GM accuracy', s.gm && gm.accuracy !== '–' ? gm.accuracy : null],
-                  ['GM priority1', s.gm && gm.p1 ? String(gm.p1) : null],
-                  ['GM priority2', s.gm ? demoOnly('128') : null],
-                  ['GM time source', s.gm ? demoOnly('GPS (32)') : null],
-                  ['UTC offset', demoOnly('37 s')],
-                  ['Announce interval', demoOnly(`0.25${NB}s (−2)`)],
-                  ['Sync interval', demoOnly(`0.125${NB}s (−3)`)],
+                  ['Steps removed', fo ? fromBest('2', (n) => (n.stepsRemoved === null ? null : String(n.stepsRemoved + 1))) : null],
+                  ['GM clock class', s.gm ? fromBest('6', (n) => (n.clockClass === null ? null : String(n.clockClass))) : null],
+                  ['GM accuracy', s.gm && gm.accuracy !== '–' ? gm.accuracy : s.gm ? fromBest(null, (n) => n.accuracy) : null],
+                  ['GM priority1', s.gm && gm.p1 ? String(gm.p1) : s.gm ? fromBest(null, (n) => (n.priority1 === null ? null : String(n.priority1))) : null],
+                  ['GM priority2', s.gm ? fromBest('128', (n) => (n.priority2 === null ? null : String(n.priority2))) : null],
+                  ['GM time source', s.gm ? fromBest('GPS (32)', (n) => n.timeSource) : null],
+                  ['UTC offset', fromBest('37 s', (n) => (n.utcOffset === null ? null : `${n.utcOffset}${NB}s`))],
+                  ['Announce interval', fromBest(`0.25${NB}s (−2)`, (n) => logS(n.announceLog))],
+                  ['Sync interval', fromBest(`0.125${NB}s (−3)`, (n) => logS(n.syncLog))],
                   ['State since', dateTime(s.since)],
                 ].map(([l, v]) => (
                   <div key={l}>
@@ -157,12 +169,56 @@ function PtpStatusTable() {
   );
 }
 
+/** Les horloges voisines mesurées (LIVE) : une ligne par horloge, la choisie étoilée. */
+function NeighborRows({ list }: { list: Neighbor[] }) {
+  return (
+    <>
+      {list.map((n) => (
+        <tr key={`${n.domain}/${n.clockIdentity}/${n.network}`} className={n.up ? '' : 'off'}>
+          <td>{n.domain}</td>
+          <td>
+            {n.preference}
+            {n.best && <Star size={11} className="star" fill="currentColor" aria-label="preferred" />}
+          </td>
+          <td className="mono">{n.grandmaster ?? '–'}</td>
+          <td className="mono">{n.clockIdentity}</td>
+          <td className="ell">{n.vendor ?? '–'}</td>
+          <td className="num">{n.timeDeltaNs === null ? '–' : n.timeDeltaNs === 0 ? '0' : fmtNs(n.timeDeltaNs)}</td>
+          <td>{n.timeSource ?? '–'}</td>
+          <td>{n.priority1 ?? '–'}</td>
+          <td>
+            {n.up ? (
+              n.clockClass === null ? (
+                '–'
+              ) : (
+                <>
+                  <span className={`vb-dotx ${n.clockClass <= 7 ? 'ok' : 'warn'}`} />
+                  {n.clockClass <= 7 ? 'Synchronized' : 'Not synchronized'} ({n.clockClass})
+                </>
+              )
+            ) : (
+              <>
+                <span className="vb-dotx bad" />
+                Announce timeout
+              </>
+            )}
+          </td>
+          <td>{n.accuracy ?? '–'}</td>
+          <td>{n.priority2 ?? '–'}</td>
+          <td>{n.network}</td>
+        </tr>
+      ))}
+    </>
+  );
+}
+
 function Neighbors() {
   const now = useNow(500);
   const s = ptpAt(now);
+  const nb = ptpNeighbors();
   const ref = s.follow ? ptpOffsetNs(s.follow, now) : null;
   return (
-    <table className="vb-tbl vb-nb">
+    <table className="vb-tbl vb-nb" title={ptpReason() ?? undefined}>
       <thead>
         <tr>
           <th>Domain</th>
@@ -180,7 +236,7 @@ function Neighbors() {
         </tr>
       </thead>
       <tbody>
-        {ifaces().map((i, k) => {
+        {nb?.length ? <NeighborRows list={nb} /> : ifaces().map((i, k) => {
           const up = s.available[i.role];
           const live = ptpIsLive();
           const gm = ptpAt(now).gm ?? gms()[0];

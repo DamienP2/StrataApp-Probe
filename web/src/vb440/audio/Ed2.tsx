@@ -8,12 +8,15 @@ import { Empty, Segmented } from '@strata/ui';
 import { AudioLines } from 'lucide-react';
 import { incidentsUntil, type Service } from '../demo';
 import { T0, clock, h32, sim as clockSim, useNow } from '../sim';
+import { ptpAt, ptpIsLive } from '../demo-net';
 import { Card, InfoTip } from './InfoCard';
 import { Grid, KvTable, type Row } from './Kv';
 import { cutNow, ed2Of, type Ed2Info } from './demo-audio';
 import { Objects3d } from './Objects3d';
 
 const NB = '\u202f';
+/** Aucune présentation lue (LIVE : format Dolby non publié) : les mêmes cases, « – ». */
+const NO_PRES = { id: 0, description: '–', bed: { id: 0, chans: '–', config: '–', gain: 0 }, objects: [] as number[] };
 const sim = () => clockSim.now();
 const LO = 450;
 const HI = 1860;
@@ -21,10 +24,15 @@ const HI = 1860;
 interface Sub {
   pos: number | null;
   count: number | null;
-  crc: number;
+  crc: number | null;
 }
 
+const NONE: Sub = { pos: null, count: null, crc: null };
 function subs(svc: Service, e: Ed2Info, now: number): Sub[] {
+  if (svc.live) {
+    const l = svc.live.ed2?.()?.subs ?? [];
+    return [0, 1].map((k) => (l[k] ? { ...l[k], pos: l[k].pos !== null && Number.isFinite(l[k].pos) ? l[k].pos : null } : NONE));
+  }
   const cut = cutNow(svc, now);
   const frame = Math.floor((now - T0) / (1000 / e.fps));
   // Les pertes audio non rattrapées depuis le départ : chacune abîme une trame du sous-flux 2.
@@ -46,6 +54,8 @@ export function Ed2View({ svc }: { svc: Service }) {
   const [pres, setPres] = useState(0);
   if (!e) return <Empty icon={AudioLines} text="No Dolby ED2" />;
   const s = subs(svc, e, now);
+  const live = !!svc.live;
+  const ptp0 = ptpAt(now);
   const sdi = svc.video ? `${svc.video.h}${svc.video.scan}${svc.video.fps}` : null;
   const inRange = (p: number | null) => p !== null && p >= LO && p <= HI;
   const intraUs = s[0].pos !== null && s[1].pos !== null ? s[1].pos - s[0].pos : null;
@@ -89,11 +99,11 @@ export function Ed2View({ svc }: { svc: Service }) {
   };
   const simple = (lead: string, cur: () => string, exp?: string, rng?: string, bad?: () => boolean) => () => <Card lead={lead} parts={[{ fact: { tone: bad?.() ? 'bad' : 'ok', current: cur(), expected: exp, range: rng } }]} />;
   const top: Row[] = [
-    { label: 'Metadata ID', value: String(e.metadataId) },
+    { label: 'Metadata ID', value: e.metadataId === null ? null : String(e.metadataId) },
     { label: 'Substream misalignment', value: misalign, tone: misTone, info: { label: 'Substream misalignment', render: misCard } },
     { label: 'Local PTP clock', value: ptp },
-    { label: 'PTP state', value: 'Locked', tone: 'ok' },
-    { label: 'Traceable', value: 'Yes' },
+    { label: 'PTP state', value: !live ? 'Locked' : ptp0.state === 'Follow' ? 'Locked' : ptp0.state === '–' ? null : ptp0.state, tone: !live || ptp0.state === 'Follow' ? 'ok' : ptp0.tone },
+    { label: 'Traceable', value: live && ptpIsLive() ? null : 'Yes' },
   ];
   const ideal = 729;
   const right: Row[] = [
@@ -101,7 +111,7 @@ export function Ed2View({ svc }: { svc: Service }) {
     { label: `In SDI (${sdi ?? '–'})`, sub: true, value: sdi ? `Line ${lineOf(ideal, e.fps)} ± 2` : null },
     { label: 'Valid range', value: `${LO}${NB}µs – ${HI}${NB}µs`, info: { label: 'Valid range', render: simple('Positions of the ED2 frame that keep it clear of the video switching point.', () => `${LO}–${HI} µs`, undefined, `0 – ${(1e6 / e.fps).toFixed(0)} µs`) } },
     { label: `In SDI (${sdi ?? '–'})`, sub: true, value: sdi ? `Lines ${lineOf(LO, e.fps)} – ${lineOf(HI, e.fps)}` : null },
-    { label: 'Genlock', value: 'PTP (ST 2110)', tone: 'ok', info: { label: 'Genlock', render: simple('Reference aligning audio frames to video frames.', () => 'PTP (ST 2110)', 'PTP or black burst') } },
+    { label: 'Genlock', value: live && ptp0.state !== 'Follow' ? null : 'PTP (ST 2110)', tone: live && ptp0.state !== 'Follow' ? undefined : 'ok', info: { label: 'Genlock', render: simple('Reference aligning audio frames to video frames.', () => 'PTP (ST 2110)', 'PTP or black burst') } },
     { label: 'Two-frame alignment', value: null, info: { label: 'Two-frame alignment', render: simple('Above 30 fps one ED2 frame spans two video frames: the first must start on the first of the pair.', () => (e.fps > 30 ? 'Aligned' : '– (not applicable at 25 fps)'), 'Aligned') } },
   ];
   type SubRow = { label: string; sub?: boolean; v: (x: Sub, k: number) => string | null; tone?: (x: Sub) => 'ok' | 'bad' | undefined; info?: (k: number) => () => ReactNode };
@@ -112,9 +122,9 @@ export function Ed2View({ svc }: { svc: Service }) {
     { label: 'Program configuration', v: () => e.config, info: () => simple('Programs × channels carried in the substream.', () => e.config) },
     { label: 'Frame rate', v: () => `${e.fps} fps`, info: () => simple('Frame rate of the ED2 bitstream.', () => `${e.fps} fps`, svc.video ? `${svc.video.fps} fps (video)` : undefined) },
     { label: 'Original frame rate', v: () => `${e.fps} fps`, info: () => simple('Frame rate at encoding.', () => `${e.fps} fps`) },
-    { label: 'CRC errors', v: (x) => String(x.crc), tone: (x) => (x.crc ? 'bad' : undefined), info: (k) => simple('Frames whose CRC check failed since the probe started.', () => String(subs(svc, e, sim())[k].crc), '0', undefined, () => subs(svc, e, sim())[k].crc > 0) },
+    { label: 'CRC errors', v: (x) => (x.crc === null ? null : String(x.crc)), tone: (x) => (x.crc ? 'bad' : undefined), info: (k) => simple('Frames whose CRC check failed since the probe started.', () => String(subs(svc, e, sim())[k]?.crc ?? '–'), '0', undefined, () => (subs(svc, e, sim())[k]?.crc ?? 0) > 0) },
   ];
-  const p = e.presentations[Math.min(pres, e.presentations.length - 1)];
+  const p = e.presentations[Math.min(pres, e.presentations.length - 1)] ?? NO_PRES;
   return (
     <div className="au-meta">
       <div className="au-cols2">
