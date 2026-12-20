@@ -202,6 +202,7 @@ body {
 }
 .vb-subhead .st-subtabrow {
   display: flex;
+  margin: 0;
 }
 .vb-subhead .st-tabs button {
   font-size: 12.5px;
@@ -281,7 +282,7 @@ body {
   width: 100%;
   height: var(--vb-row-h);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto var(--vb-spark-w) 35px;
+  grid-template-columns: minmax(0, 1fr) auto auto var(--vb-spark-w) 35px;
   align-items: center;
   padding: 0 0 0 var(--vb-gutter);
   border: 0;
@@ -310,6 +311,11 @@ body {
   letter-spacing: 0;
   margin-left: 9px;
   vertical-align: 1px;
+}
+.vb-type {
+  margin-right: 8px;
+  display: inline-flex;
+  flex: none;
 }
 .vb-badge {
   margin-right: 7.5px;

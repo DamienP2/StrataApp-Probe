@@ -70,6 +70,9 @@ function Row({ f, open, onToggle, paneW }: { f: Flow; open: boolean; onToggle: (
           {f.name}
           <span className="role">{f.role}</span>
         </span>
+        <span className="vb-type">
+          <Badge>{f.transport.replace(/^ST /, '').replace(/ .*$/, '')}</Badge>
+        </span>
         <span className="vb-badge">
           <Badge tone={errors ? 'bad' : 'ok'}>{errors ? 'Errors' : 'OK'}</Badge>
         </span>

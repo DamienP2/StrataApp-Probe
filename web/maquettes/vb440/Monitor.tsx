@@ -9,6 +9,7 @@ import { openContextMenu } from '@strata/ui';
 import { GAMUT_LABEL, LUT_LABEL, TRANSFER_LABEL, essenceTone, meter, videoCut, videoTorn, type Gamut, type Path, type Service, type Transfer } from './demo';
 import { createScene, type Look } from './scene';
 import { ccDebugLines } from './video/demo-video';
+import { ListenBar } from './audio/ListenBar';
 import { T0, h32, onFrame, tcOf, useCanvas, useNow } from './sim';
 
 export type Cc = 'off' | '608' | '708' | 'op47';
@@ -294,6 +295,7 @@ export function Monitor({ svc, path, view, setView, full, setFull }: { svc: Serv
             <Tc svc={svc} path={path} fps={v.fps} />
           </div>
         )}
+        {svc.audio && <ListenBar svc={svc} />}
       </div>
     </section>
   );

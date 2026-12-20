@@ -20,6 +20,8 @@ import { StatusView } from './vb440/Status';
 import { VideoTab } from './vb440/video/VideoTab';
 import { Monitor, defaultView, type View } from './vb440/Monitor';
 import { sim, useNow } from './vb440/sim';
+import { AudioTab } from './vb440/audio/AudioTab';
+import { AncTab } from './vb440/anc/AncTab';
 
 type Tab = 'status' | 'network' | 'packet' | 'video' | 'audio' | 'anc';
 type Sub = 'flows' | 'capture' | 'timing' | 'events';
@@ -141,6 +143,10 @@ function App() {
               </div>
             ) : tab === 'video' ? (
               <VideoTab svc={svc} path={path} view={view} setView={(v) => setViews({ ...views, [svc.id]: v })} />
+            ) : tab === 'audio' ? (
+              <AudioTab svc={svc} />
+            ) : tab === 'anc' ? (
+              <AncTab svc={svc} />
             ) : (
               <div className="vb-scroll">
                 <Empty icon={Hourglass} text="Non maquetté" />
