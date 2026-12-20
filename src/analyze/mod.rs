@@ -1385,11 +1385,11 @@ fn channels_of(s: &str) -> Vec<usize> {
     v
 }
 
-fn find(s: &App, key: &str) -> Result<Source, (StatusCode, String)> {
+pub(crate) fn find(s: &App, key: &str) -> Result<Source, (StatusCode, String)> {
     s.core.source(key).map_err(|e| (StatusCode::NOT_FOUND, e))
 }
 
-fn mxl(s: &App) -> Result<Arc<Mxl>, (StatusCode, String)> {
+pub(crate) fn mxl(s: &App) -> Result<Arc<Mxl>, (StatusCode, String)> {
     s.mxl().ok_or((
         StatusCode::SERVICE_UNAVAILABLE,
         "MXL is not available".into(),
@@ -1745,6 +1745,33 @@ async fn overview(
     })
     .await??;
     Ok(Json(v))
+}
+
+/// Une source d'un coup d'œil, pour les widgets intégrables : format, niveaux (crête dBFS par
+/// canal), sonie intégrée, timecode, image présente. Bloquant.
+pub(crate) fn glance(s: &Arc<App>, key: &str) -> Result<Value, (StatusCode, String)> {
+    let src = find(s, key)?;
+    let session = s.analyzer.session(src.clone(), mxl(s)?, s.clone());
+    let snap = session.snap.lock().unwrap().clone();
+    let st = session.status.lock().unwrap().clone();
+    let tc = st["timecode"]
+        .as_str()
+        .map(|t| json!(t))
+        .unwrap_or_else(|| snap["data"]["timecode"].clone());
+    let levels: Vec<Value> = snap["audio"]["levels"]
+        .as_array()
+        .map(|l| l.iter().map(|x| x["peak"].clone()).collect())
+        .unwrap_or_default();
+    Ok(json!({
+        "source": src.key,
+        "label": src.label,
+        "format": snap["format"],
+        "picture": !snap["video"].is_null(),
+        "levels": levels,
+        "integrated": snap["audio"]["loudness"]["integrated"],
+        "timecode": tc,
+        "alarms": session.history.lock().unwrap().active(now_ms()),
+    }))
 }
 
 #[derive(Deserialize)]

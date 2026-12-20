@@ -145,7 +145,25 @@ async function until(f, ms = 8000) {
     await page.click('.vb-tabs button:has-text("Network")');
     await page.click('.vb-subhead button:has-text("Timing")');
     ok('Timing: PTP locked from the Core', await until(async () => /Follow[\s\S]*00:90:f9:ff:fe:34:8f:7d/.test(await page.textContent('.vb-timing'))));
-    ok('Timing: ST 2110-21 not measured', (await page.$$eval('.vb-t21 tbody tr', (l) => l.map((r) => r.children[2]?.textContent))).every((v) => v === '–'));
+    // ---------- Analyseur passif, horloges voisines, essences, Canvas, widgets ----------
+    const rt0 = await (await fetch(`${base}/api/instrument/runtime`)).json();
+    const pk = await (await fetch(`${base}/api/instrument/packets?source=${encodeURIComponent('2110in/cam1')}&cloud=cam1`)).json();
+    ok('packets: LIVE, available or with its reason', pk.provenance === 'LIVE' && Array.isArray(pk.legs) && (pk.available || typeof pk.reason === 'string') && pk.available === rt0.packets?.ok, pk.reason ?? `${pk.legs.length} legs`);
+    ok('packets: one leg per flow and path', !pk.available || (await until(async () => (await (await fetch(`${base}/api/instrument/packets?source=2110in%2Fcam1`)).json()).legs.length === 4)));
+    const ess = await (await fetch(`${base}/api/instrument/essences?source=${encodeURIComponent('2110in/cam1')}`)).json();
+    ok('essences: LIVE, Dolby audio needs a licence', ess.provenance === 'LIVE' && ess.dolbyAudio?.decoded === false && /licence/.test(ess.dolbyAudio.reason));
+    const nb = await (await fetch(`${base}/api/instrument/ptp/neighbors`)).json();
+    ok('PTP neighbours: LIVE table', nb.provenance === 'LIVE' && Array.isArray(nb.clocks));
+    const layouts = { layouts: [{ id: 'l1', name: 'Quad', cols: 2, rows: 2, tiles: [{ id: 't1', x: 0, y: 0, w: 1, h: 1, kind: 'preview', svc: '2110in/cam1' }] }] };
+    const put = await fetch(`${base}/api/instrument/canvas`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(layouts) });
+    const got = await (await fetch(`${base}/api/instrument/canvas`)).json();
+    ok('Canvas: layouts saved per user', put.ok && got.layouts?.[0]?.name === 'Quad', String(put.status));
+    const bad = await fetch(`${base}/api/instrument/canvas`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ layouts: [{ id: 'x', name: 'x', cols: 1, rows: 1, tiles: [{ id: 't1', x: 3, y: 0, w: 1, h: 1, kind: 'preview', svc: 's' }] }] }) });
+    ok('Canvas: tile outside the grid refused', bad.status === 400, String(bad.status));
+    const mod = await fetch(`${base}/jsapi/jsapi.mjs`);
+    ok('Widgets: JS module served', mod.ok && /javascript/.test(mod.headers.get('content-type') ?? '') && (await mod.text()).includes('export class Widget'));
+    const ws = await (await fetch(`${base}/api/instrument/widgets`)).json();
+    ok('Widgets: services listed', Array.isArray(ws.services) && ws.services.some((x) => x.key === '2110in/cam1'));
     await shot('live-timing');
     // ---------- Capture et pcap ----------
     await page.click('.vb-subhead button:has-text("Capture")');

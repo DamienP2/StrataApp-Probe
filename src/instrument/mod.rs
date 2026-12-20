@@ -10,11 +10,14 @@
 //!   verrouillé.
 //! - Le Core ne mesure ni l'écart entre paquets (IAT), ni TTL, DSCP, adresse et MAC de l'émetteur,
 //!   SSRC : ils sont `null` ici ; une capture (capture.rs) les mesure sur ses paquets.
+pub mod canvas;
 pub mod capture;
 pub mod counters;
+pub mod packets;
 pub mod pcap;
 pub mod rate;
 pub mod rtp;
+pub mod widgets;
 
 use axum::{
     extract::{Query, State},
@@ -92,7 +95,7 @@ struct Track {
 }
 
 /// L'essence d'un flux du Core (`video`, `audio`, `anc`).
-fn essence(f: &Value) -> &'static str {
+pub(crate) fn essence(f: &Value) -> &'static str {
     let e = f["essence"].as_str().unwrap_or("").to_ascii_lowercase();
     let std = f["standard"].as_str().unwrap_or("");
     if e.contains("audio") || std.ends_with("-30") || std.ends_with("-31") {
@@ -302,6 +305,10 @@ pub struct Tracker {
 pub struct Instruments {
     trackers: Mutex<HashMap<String, Arc<Tracker>>>,
     pub captures: Arc<capture::Captures>,
+    /// L'analyseur passif par source (heure d'arrivée de chaque paquet).
+    monitors: Mutex<HashMap<String, Arc<packets::Monitor>>>,
+    neighbors: Mutex<Option<Arc<packets::Neighbors>>>,
+    pub canvas: canvas::Store,
 }
 
 impl Instruments {
@@ -309,6 +316,9 @@ impl Instruments {
         Instruments {
             trackers: Mutex::new(HashMap::new()),
             captures: Arc::new(capture::Captures::new(data_dir)),
+            monitors: Mutex::new(HashMap::new()),
+            neighbors: Mutex::new(None),
+            canvas: canvas::Store::new(data_dir),
         }
     }
 
@@ -336,6 +346,9 @@ impl Instruments {
                     let now = now_ms();
                     let st = a2.core.status(&k2);
                     let rate = video_rate(&a2, &k2);
+                    if let Ok(v) = &st {
+                        a2.instruments.feed_monitor(&a2, &k2, v);
+                    }
                     *t2.tried.lock().unwrap() = (now, st.as_ref().err().cloned());
                     let w = t2.window_ms.load(Ordering::Relaxed);
                     t2.track
@@ -354,6 +367,51 @@ impl Instruments {
         for t in self.trackers.lock().unwrap().values() {
             t.stop.store(true, Ordering::Relaxed);
         }
+        for m in self.monitors.lock().unwrap().values() {
+            m.stop();
+        }
+        if let Some(n) = self.neighbors.lock().unwrap().as_ref() {
+            n.stop();
+        }
+    }
+
+    /// L'analyseur passif d'une source : démarré (si la machine le permet) et tenu à jour avec
+    /// l'état du Core (adresses des flux, PTP, format).
+    fn feed_monitor(&self, app: &App, key: &str, st: &Value) {
+        if !packets::raw_ok() {
+            return;
+        }
+        let shared = app.core.shared().ok();
+        let cfg = packets::config_of(st, video_fmt(app, key), shared.as_deref());
+        let m = {
+            let mut map = self.monitors.lock().unwrap();
+            map.retain(|_, m| !m.done.load(Ordering::Relaxed));
+            map.entry(key.to_string())
+                .or_insert_with(|| {
+                    let m = packets::Monitor::new();
+                    m.spawn(key);
+                    m
+                })
+                .clone()
+        };
+        m.configure(cfg);
+        m.touch();
+    }
+
+    fn monitor(&self, key: &str) -> Option<Arc<packets::Monitor>> {
+        let map = self.monitors.lock().unwrap();
+        map.get(key)
+            .filter(|m| !m.done.load(Ordering::Relaxed))
+            .cloned()
+    }
+
+    /// Le PTP local est verrouillé selon le dernier état du Core lu (une source suivie).
+    fn ptp_locked(&self) -> bool {
+        self.trackers
+            .lock()
+            .unwrap()
+            .values()
+            .any(|t| t.track.lock().unwrap().snap["ptp"]["locked"] == true)
     }
 }
 
@@ -367,6 +425,21 @@ fn video_rate(app: &App, key: &str) -> Option<Value> {
     Some(
         json!({ "frames": r.frames, "fields": r.fields, "interlaced": r.interlaced, "fps": r.frames.as_f64(), "format": r.format(v.height), "width": v.width, "height": v.height }),
     )
+}
+
+/// Le format de la vidéo de la source (MXL) pour l'analyseur.
+fn video_fmt(app: &App, key: &str) -> packets::VideoFmt {
+    let Some(v) = app.core.source(key).ok().and_then(|src| {
+        app.mxl()?
+            .video_of(crate::core::flow_of(src.video.as_deref()?))
+    }) else {
+        return packets::VideoFmt::default();
+    };
+    packets::VideoFmt {
+        height: Some(v.height),
+        interlaced: v.interlaced,
+        frames: rate::VideoRate::of(v.rate, v.interlaced).map(|r| (r.frames.num, r.frames.den)),
+    }
 }
 
 // ---------- L'API ----------
@@ -383,6 +456,16 @@ pub fn routes() -> Router<Arc<App>> {
         )
         .route("/api/instrument/captures/stop", post(stop_capture))
         .route("/api/instrument/captures/file", get(capture_file))
+        .route("/api/instrument/packets", get(packets_of))
+        .route("/api/instrument/essences", get(essences_of))
+        .route("/api/instrument/ptp/neighbors", get(neighbors))
+        .route(
+            "/api/instrument/canvas",
+            get(canvas::get_layouts).put(canvas::put_layouts),
+        )
+        .route("/api/instrument/widgets", get(widgets::services))
+        .route("/api/instrument/widgets/data", get(widgets::data))
+        .route("/jsapi/jsapi.mjs", get(widgets::module))
 }
 
 #[derive(Deserialize)]
@@ -426,6 +509,8 @@ pub struct Machine {
     pub core: bool,
     pub mxl: bool,
     pub raw: bool,
+    /// L'heure d'arrivée de chaque paquet : None si mesurable, sinon le motif.
+    pub packets: Option<String>,
 }
 
 pub fn machine(s: &App) -> Machine {
@@ -437,10 +522,17 @@ pub fn machine(s: &App) -> Machine {
         }
         fd >= 0
     };
+    let shared = s.core.shared().ok();
+    let packets = if raw {
+        packets::packets_reason(shared.as_deref())
+    } else {
+        Some(CAPTURE_REASON.to_string())
+    };
     Machine {
         core,
         mxl: s.mxl().is_some(),
         raw,
+        packets,
     }
 }
 
@@ -454,6 +546,7 @@ async fn runtime(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>>
             "core": m.core,
             "mxl": m.mxl,
             "capture": { "ok": m.raw, "reason": if m.raw { Value::Null } else { json!(CAPTURE_REASON) } },
+            "packets": { "ok": m.packets.is_none(), "reason": m.packets },
             "captureStore": capture::STORE_BYTES,
             "captureUsed": s2.instruments.captures.used(),
         })
@@ -601,6 +694,114 @@ async fn capture_file(
         ],
         axum::body::Body::from_stream(body),
     ))
+}
+
+#[derive(Deserialize)]
+struct PacketsQuery {
+    source: String,
+    window: Option<i64>,
+    /// Le flux dont on veut le nuage Packet Flow.
+    cloud: Option<String>,
+}
+
+/// Ce que l'analyseur passif mesure d'une source (par flux et par chemin).
+async fn packets_of(
+    State(s): State<Arc<App>>,
+    _me: User,
+    Query(q): Query<PacketsQuery>,
+) -> ApiResult<Json<Value>> {
+    let s2 = s.clone();
+    let v = blocking(move || {
+        // Le suivi de la source fait tourner l'analyseur.
+        s2.instruments.tracker(&s2, &q.source);
+        let w = q.window.unwrap_or(WINDOW_S).clamp(1, KEEP_S);
+        let mut v = match s2.instruments.monitor(&q.source) {
+            Some(m) => {
+                m.touch();
+                m.snapshot(w, q.cloud.as_deref())
+            }
+            None => json!({ "provenance": "LIVE", "at": null, "legs": [], "pairs": [] }),
+        };
+        let shared = s2.core.shared().ok();
+        let reason = if packets::raw_ok() {
+            packets::packets_reason(shared.as_deref())
+        } else {
+            Some(CAPTURE_REASON.to_string())
+        };
+        v["source"] = json!(q.source);
+        v["available"] = json!(reason.is_none());
+        v["reason"] = json!(reason);
+        v["now"] = json!(now_ms());
+        v
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+/// Les données lues dans les paquets : ANC (ST 2110-40), audio (ST 337, Dolby E, S-ADM ST 2116),
+/// ST 2110-41 (S-ADM ST 2127), JPEG XS (TR-08, TR-07).
+async fn essences_of(
+    State(s): State<Arc<App>>,
+    _me: User,
+    Query(q): Query<Pick>,
+) -> ApiResult<Json<Value>> {
+    let s2 = s.clone();
+    let v = blocking(move || {
+        s2.instruments.tracker(&s2, &q.source);
+        let profile = s2.settings().caps.document;
+        let mut v = match s2.instruments.monitor(&q.source) {
+            Some(m) => {
+                m.touch();
+                m.essences(&profile)
+            }
+            None => json!({ "provenance": "LIVE", "at": null, "anc": [], "audio": [], "fast": [], "jxs": [] }),
+        };
+        v["source"] = json!(q.source);
+        v["now"] = json!(now_ms());
+        v["dolbyAudio"] = json!({ "decoded": false, "reason": "Dolby E / ED2 audio decoding needs a Dolby licence (not installed)" });
+        v
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+/// Les horloges PTP voisines vues sur les interfaces média et PTP.
+async fn neighbors(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
+    let s2 = s.clone();
+    let v = blocking(move || {
+        if !packets::raw_ok() {
+            return json!({ "provenance": "LIVE", "at": null, "clocks": [], "available": false, "reason": CAPTURE_REASON });
+        }
+        let shared = s2.core.shared().ok();
+        let ([m1, m2], p) = packets::media_ifaces(shared.as_deref());
+        let mut ifaces: Vec<(String, i32)> = [m1, m2, p]
+            .into_iter()
+            .flatten()
+            .filter_map(|n| packets::ring::ifindex(&n).map(|i| (n, i)))
+            .collect();
+        ifaces.sort();
+        ifaces.dedup();
+        if ifaces.is_empty() {
+            ifaces.push(("any".into(), 0));
+        }
+        let n = {
+            let mut slot = s2.instruments.neighbors.lock().unwrap();
+            match slot.as_ref() {
+                Some(n) if !n.done.load(Ordering::Relaxed) => n.clone(),
+                _ => {
+                    let n = packets::Neighbors::start(ifaces);
+                    *slot = Some(n.clone());
+                    n
+                }
+            }
+        };
+        n.touch(s2.instruments.ptp_locked());
+        let mut v = n.snapshot();
+        v["available"] = json!(true);
+        v
+    })
+    .await?;
+    Ok(Json(v))
 }
 
 #[cfg(test)]

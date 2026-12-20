@@ -23,6 +23,9 @@ libc = "0.2"
 jiff = "1"
 base64 = "0.22"
 jpeg-encoder = "0.6"
+# S-ADM : le XML (ITU-R BS.2125) et sa compression gzip (ST 2127-10).
+roxmltree = "0.20"
+flate2 = "1"
 
 [profile.release]
 lto = "thin"
