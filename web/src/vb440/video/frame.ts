@@ -84,8 +84,29 @@ function target(c: NonNullable<typeof ctx>, w: number, h: number) {
 
 const cache = new Map<string, Frame | null>();
 
+/** Les trames d'une source LIVE (l'image de la balise vidéo du moniteur), par id de service. */
+type Provider = (w: number) => Frame | null;
+const providers = new Map<string, Provider>();
+/** Branche une source LIVE : ses instruments lisent `provide` au lieu de la scène DEMO. */
+export function provideFrames(id: string, provide: Provider): () => void {
+  providers.set(id, provide);
+  return () => {
+    if (providers.get(id) === provide) providers.delete(id);
+  };
+}
+
 /** La trame source du service à l'instant t (largeur `w`, 16:9), ou null sans vidéo. */
 export function grab(svc: Service, path: Path, t: number, w = 768): Frame | null {
+  const live = providers.get(svc.id);
+  if (live) {
+    const at = Math.floor(t / GRAB_MS) * GRAB_MS;
+    const key = `${svc.id}|live|${w}|${at}`;
+    if (cache.has(key)) return cache.get(key)!;
+    const f = live(w);
+    if (cache.size > 24) cache.delete(cache.keys().next().value!);
+    cache.set(key, f);
+    return f;
+  }
   const v = svc.video;
   if (!v) return null;
   const at = Math.floor(t / GRAB_MS) * GRAB_MS;

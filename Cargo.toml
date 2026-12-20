@@ -14,7 +14,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net", "fs", "io-util"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 rust-embed = { version = "8", features = ["mime-guess"] }
 mime_guess = "2"

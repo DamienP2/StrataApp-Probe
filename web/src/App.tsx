@@ -6,7 +6,12 @@ import { ArrowUpRight, Bell, BellOff, LayoutGrid, Monitor, Moon, Plus, Sun, Tras
 import { TopBar, UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
-import { ProbeView, type Me } from './ProbeView';
+import type { Me } from './ProbeView';
+import { DemoInstrument } from './vb440/DemoInstrument';
+import { LiveInstrument, NoSource } from './vb440/live/LiveInstrument';
+import { Provenance } from './vb440/live/Provenance';
+import { usePlayer, useMode } from './vb440/live/feed';
+import { setLiveTimeZone } from './vb440/live/parts';
 import { ServerClock } from './clock';
 import { MosaicView, type Settings } from './Views';
 import { SrcLogo, enc, kindIcon, nameOf, senderOf, sourceGroups, typeOf, type Overview, type Source } from './probe/parts';
@@ -32,11 +37,14 @@ export function App() {
   const me = usePoll<Me>('/api/me', 30000);
   if (!me) return null;
   setPrefUser(me.user.name || me.user.id);
+  setLiveTimeZone(me.timezone);
   return <Main me={me} />;
 }
 
 function Main({ me }: { me: Me }) {
   useLang();
+  const mode = useMode();
+  const player = usePlayer();
   const list = usePoll<{ sources: Source[]; mxl: boolean; watched: string[]; pinned?: string[]; quiet?: string[] }>('/api/sources', 5000);
   const settings = usePoll<Settings>('/api/settings', 10000);
   const [view, setView] = useState<View>(() => {
@@ -105,7 +113,10 @@ function Main({ me }: { me: Me }) {
     next.splice(next.indexOf(target) + (keys.indexOf(k) < keys.indexOf(target) ? 1 : 0), 0, k);
     savePins(next);
   };
-  const src = sources.find((s) => s.key === key) ?? pinned[0] ?? sources[0];
+  // En REPLAY : la source de l'enregistrement (même si le serveur ne l'a plus).
+  const recSrc: Source | undefined = mode === 'replay' && player ? (sources.find((s) => s.key === player.rec.source) ?? { key: player.rec.source, label: player.rec.label, kind: '2110', way: 'in', audio: [] }) : undefined;
+  const src = recSrc ?? sources.find((s) => s.key === key) ?? pinned[0] ?? sources[0];
+  const demo = view === 'probe' && mode === 'demo';
   // Le voyant de chaque source suivie, dans la barre du bas.
   const ov = usePoll<Overview>(view === 'probe' && pinned.length ? `/api/analyze/overview?keys=${enc(pinned.map((s) => s.key).join(','))}` : null, 2000);
   const gravity = (k: string) => gravityOf(ov?.sources.find((x) => x.source.key === k)?.alarms);
@@ -139,7 +150,9 @@ function Main({ me }: { me: Me }) {
     setThemeState(next);
   };
   const title =
-    view === 'probe' && src ? (
+    demo ? (
+      'DEMO'
+    ) : view === 'probe' && src ? (
       <>
         <SrcLogo s={src} size={20} />
         {src.way === 'app' && <span className="st-badge">{badgeOf(src)}</span>}
@@ -183,7 +196,14 @@ function Main({ me }: { me: Me }) {
         </aside>
         <main className="pb-main">
           {list && !list.mxl && <p className="core-warn pb-warn">{t('MXL is not available: the probe needs it.')}</p>}
-          {view === 'probe' && (src ? <ProbeView src={src} me={me} dimDb={settings?.dimDb ?? -20} /> : <p className="st-muted pb-pad">{t('No source on this server')}</p>)}
+          {view === 'probe' &&
+            (demo ? (
+              <DemoInstrument extra={(id) => <Provenance mode="demo" demoSvc={id} />} />
+            ) : src ? (
+              <LiveInstrument key={mode} src={src} sources={sources} dimDb={settings?.dimDb ?? -20} onSelect={open} />
+            ) : (
+              <NoSource />
+            ))}
           {view === 'mosaic' && (
             <MosaicView
               keys={pinned.map((s) => s.key)}
@@ -201,7 +221,7 @@ function Main({ me }: { me: Me }) {
               menu={canEdit ? pinMenu : undefined}
             />
           )}
-          {(view === 'probe' || view === 'mosaic') && (
+          {(view === 'probe' || view === 'mosaic') && !demo && (
             <nav className="pb-srcbar" aria-label={t('Watched sources')}>
               {pinned.map((s) => (
                 <button

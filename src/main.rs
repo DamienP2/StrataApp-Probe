@@ -5,6 +5,7 @@
 mod analyze;
 mod captions;
 mod core;
+mod instrument;
 mod media;
 mod strata;
 mod user;
@@ -128,6 +129,8 @@ pub struct App {
     pub data_dir: PathBuf,
     pub core: core::Core,
     pub analyzer: analyze::Analyzer,
+    /// La vue instrument en LIVE : mesures par flux et par chemin, captures.
+    pub instruments: instrument::Instruments,
     /// Les réglages en mémoire (lus chaque seconde par l'analyse).
     settings: std::sync::RwLock<Settings>,
     mxl: OnceLock<Mutex<Option<Arc<Mxl>>>>,
@@ -333,6 +336,7 @@ async fn main() {
         data_dir: data_dir.clone(),
         core: core::Core::new(&core_url),
         analyzer: analyze::Analyzer::default(),
+        instruments: instrument::Instruments::new(&data_dir),
         settings: std::sync::RwLock::new(Settings::load(&data_dir)),
         mxl: OnceLock::new(),
         failed: Mutex::new(None),
@@ -359,6 +363,7 @@ async fn main() {
         .merge(strata::routes())
         .route("/api/groups", get(groups))
         .merge(analyze::routes())
+        .merge(instrument::routes())
         .fallback(web)
         .with_state(app.clone());
     let listener = match tokio::net::TcpListener::bind(&bind).await {
@@ -380,6 +385,7 @@ async fn main() {
         .with_graceful_shutdown(shutdown)
         .await;
     app.analyzer.stop_all();
+    app.instruments.stop_all();
     tracing::info!("Strata Probe stopped");
 }
 
