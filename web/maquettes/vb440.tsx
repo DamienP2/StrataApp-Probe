@@ -17,6 +17,7 @@ import { CaptureView } from './vb440/Capture';
 import { TimingView } from './vb440/Timing';
 import { PacketFlowView } from './vb440/PacketFlow';
 import { StatusView } from './vb440/Status';
+import { VideoTab } from './vb440/video/VideoTab';
 import { Monitor, defaultView, type View } from './vb440/Monitor';
 import { sim, useNow } from './vb440/sim';
 
@@ -138,6 +139,8 @@ function App() {
               <div className="vb-scroll">
                 <StatusView svc={svc} onEvents={() => (setTab('network'), setSub('events'))} />
               </div>
+            ) : tab === 'video' ? (
+              <VideoTab svc={svc} path={path} view={view} setView={(v) => setViews({ ...views, [svc.id]: v })} />
             ) : (
               <div className="vb-scroll">
                 <Empty icon={Hourglass} text="Non maquetté" />
