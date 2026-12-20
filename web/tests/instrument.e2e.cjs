@@ -43,6 +43,21 @@ async function until(f, ms = 8000) {
   const probe = spawn(BIN, [], { env: { ...process.env, STRATA_PROBE_DEV: '1', STRATA_CORE_URL: `http://127.0.0.1:${CORE}`, STRATA_APP_BIND: `127.0.0.1:${PROBE}`, STRATA_APP_DATA: data, RUST_LOG: 'warn' }, stdio: ['ignore', 'inherit', 'inherit'] });
   const base = `http://127.0.0.1:${PROBE}`;
   ok('backend up', await until(async () => (await fetch(`${base}/api/me`)).ok));
+  // ---------- Les entrées : Probe ne montre que les sources reliées (Core › Routage) ----------
+  const keys = async () => (await (await fetch(`${base}/api/sources`)).json()).sources.map((x) => x.key);
+  ok('no input: no source', (await keys()).length === 0);
+  const add = async (source) => (await (await fetch(`${base}/strata/inputs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source }) })).json()).id;
+  const ids = [await add('2110in/cam1'), await add('sdi/0/1'), await add('stream-in/lyon')];
+  ok('three inputs', ids.join() === '1,2,3', ids.join());
+  ok('three sources', (await keys()).join() === '2110in/cam1,sdi/0/1,stream-in/lyon');
+  const named = (await (await fetch(`${base}/strata/inputs`)).json()).inputs;
+  ok('an input has its source name', named.map((i) => i.name).join() === 'CAM 1,SDI 1,LYON');
+  ok('linked twice: the same input', (await add('sdi/0/1')) === '2');
+  await fetch(`${base}/strata/inputs/3`, { method: 'DELETE' });
+  ok('unlinked: gone', (await keys()).join() === '2110in/cam1,sdi/0/1');
+  ok('not linked: not analysed', (await fetch(`${base}/api/analyze/state?source=stream-in%2Flyon`)).status === 404);
+  const flowsOf = await (await fetch(`${base}/api/instrument/flows?source=stream-in%2Flyon`)).json();
+  ok('not linked: no instrument reading', flowsOf.core.ok === false || flowsOf.readAt === null);
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   const errors = [];
@@ -63,6 +78,7 @@ async function until(f, ms = 8000) {
     ok('IAT not measured is a dash', (await cell('Avg IAT')) === '–');
     ok('delay with PTP locked', /1\.233\s?ms/.test((await cell('Avg delay')) ?? ''), await cell('Avg delay'));
     ok('no DEMO figures in LIVE', !(await page.content()).includes('MCR PGM'));
+    ok('only the linked sources', !(await page.content()).includes('LYON'));
     await shot('live-flows');
     // Une perte sur Secondary, rattrapée par Primary.
     core.loss(3);

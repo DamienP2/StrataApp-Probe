@@ -2,6 +2,8 @@
 //! l'état de chacune (`/api/sources`), le matériel partagé (`/api/hardware/shared` : destinations
 //! du générateur, timecode maison), et les destinations NDI ou réseau que Probe alimente.
 //! Les réponses sont gardées un instant : plusieurs écrans ouverts ne multiplient pas les appels.
+//! Probe ne voit que les sources qu'on lui a reliées (ses entrées, `inputs`) : `sources`, `source`
+//! et `status` ne connaissent qu'elles.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -76,6 +78,8 @@ pub struct Core {
     base: String,
     agent: ureq::Agent,
     cache: Mutex<Cache>,
+    /// Les sources reliées à Probe (ses entrées), dans leur ordre.
+    linked: std::sync::RwLock<Vec<String>>,
 }
 
 /// L'identifiant MXL d'un flux de source : son nom Strata, ou `uuid:<id>` (un flux d'appli).
@@ -95,7 +99,21 @@ impl Core {
             base: base.trim_end_matches('/').to_string(),
             agent,
             cache: Mutex::new(Cache::default()),
+            linked: std::sync::RwLock::new(Vec::new()),
         }
+    }
+
+    /// Les sources reliées à Probe : les seules qu'il voit.
+    pub fn set_linked(&self, keys: Vec<String>) {
+        *self.linked.write().unwrap() = keys;
+    }
+
+    pub fn linked(&self) -> Vec<String> {
+        self.linked.read().unwrap().clone()
+    }
+
+    pub fn is_linked(&self, key: &str) -> bool {
+        self.linked.read().unwrap().iter().any(|k| k == key)
     }
 
     pub fn url(&self) -> &str {
@@ -139,8 +157,15 @@ impl Core {
         Ok(res.body_mut().read_json::<Value>().unwrap_or(Value::Null))
     }
 
-    /// Les sources du serveur (gardées 2 s).
+    /// Les sources reliées à Probe, dans l'ordre de ses entrées (une source reliée que le Core ne
+    /// donne plus n'y est pas).
     pub fn sources(&self) -> Result<Arc<SourceList>, String> {
+        let all = self.all_sources()?;
+        Ok(Arc::new(only(&all, &self.linked())))
+    }
+
+    /// Toutes les sources du serveur (gardées 2 s) : pour nommer les entrées.
+    pub fn all_sources(&self) -> Result<Arc<SourceList>, String> {
         if let Some((t, v)) = &self.cache.lock().unwrap().sources {
             if t.elapsed() < Duration::from_secs(2) {
                 return Ok(v.clone());
@@ -180,6 +205,9 @@ impl Core {
     /// L'état d'une source (gardé 0,8 s) : réception IP, PTP, flux réseau, timecode. Le demander
     /// garde aussi reçue une source à la demande (NDI, AES67).
     pub fn status(&self, key: &str) -> Result<Arc<Value>, String> {
+        if !self.is_linked(key) {
+            return Err("no such source".into());
+        }
         if let Some((t, v)) = self.cache.lock().unwrap().status.get(key) {
             if t.elapsed() < Duration::from_millis(800) {
                 return Ok(v.clone());
@@ -193,6 +221,17 @@ impl Core {
         c.status
             .insert(key.to_string(), (Instant::now(), v.clone()));
         Ok(v)
+    }
+}
+
+/// Les sources `keys` de `all`, dans l'ordre de `keys`.
+pub fn only(all: &SourceList, keys: &[String]) -> SourceList {
+    SourceList {
+        sources: keys
+            .iter()
+            .filter_map(|k| all.sources.iter().find(|s| &s.key == k).cloned())
+            .collect(),
+        mxl: all.mxl.clone(),
     }
 }
 
@@ -219,5 +258,29 @@ mod tests {
         assert_eq!(flow_of("2110/rvid"), strata_mxl::flow_id("2110/rvid"));
         let id = strata_mxl::flow_id("x");
         assert_eq!(flow_of(&format!("uuid:{id}")), id);
+    }
+
+    #[test]
+    fn only_the_linked_sources() {
+        let src = |k: &str| Source {
+            key: k.into(),
+            ..Source::default()
+        };
+        let all = SourceList {
+            sources: vec![src("a"), src("b"), src("c")],
+            mxl: Some("/dev/shm/mxl".into()),
+        };
+        let l = only(&all, &["c".into(), "gone".into(), "a".into()]);
+        assert_eq!(
+            l.sources.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(),
+            ["c", "a"]
+        );
+        assert_eq!(l.mxl.as_deref(), Some("/dev/shm/mxl"));
+        assert!(only(&all, &[]).sources.is_empty());
+        let core = Core::new("http://127.0.0.1:1");
+        assert!(
+            core.status("a").unwrap_err().contains("no such source"),
+            "not linked: not asked"
+        );
     }
 }
