@@ -31,7 +31,7 @@ Version du PDF vérifiée : 6.5.1-8-2, conforme au contrat. Les tableaux utiles 
 | E18 | 22.2 | « Audio metering support » sans transport | idem | `to_confirm` | — | `evaluate.json` « mesure 22.2 » |
 | E19 | ST 2127-2 | « (draft) » | sans mention de brouillon, note SMPTE 2110-41 | TS `to_confirm`, FW `documented` ; édition applicable à vérifier | — | `evaluate.json` « S-ADM ST 2127-2 » |
 | E20 | CEA-608 | listé dans les normes | absent du tableau ANC | FW `to_confirm` | — | `evaluate.json` « CEA-608 firmware » |
-| E21 | SR Live | listé | listé | DID/SDID non publiés : aucun décodeur identifiable | Pas d'exemple valide/tronqué testable | point ouvert : obtenir le DID/SDID |
+| E21 | SR Live | listé | listé | DID/SDID non publiés : aucun décodeur identifiable ; les paquets ANC non reconnus sont montrés bruts (DID/SDID/UDW, « format non publié ») | Pas d'exemple valide/tronqué testable | `anc.rs` « unknown raw UDW » ; point ouvert : obtenir le DID/SDID |
 | E22 | Décompte JPEG XS redondant | inconnu | inconnu | Une paire ST 2022-7 = 1 flux logique (`jpegxsRedundantPairCountsAs` = 1, preuve `to_confirm`) | 8 paires admises | `budget.json` « JPEG XS 8 flux » |
 | E23 | IP10, ProRes | listés sans tableau | IP10 4:2:2 10 bits ≤ 4K60 (p.11) ; ProRes absent | TS : `to_confirm` ; FW : IP10 documenté | Aucune opération ProRes annoncée | `evaluate.json` « décodage ProRes » |
 | E24 | TR-10 | parties 0/1/2/3/4/7/11/12 | certification IPMX 6.5.1-7 | Une ligne par partie (`ipmxParts`), version de référence « à confirmer » | — | à lever avec les versions VSF |
@@ -39,7 +39,17 @@ Version du PDF vérifiée : 6.5.1-8-2, conforme au contrat. Les tableaux utiles 
 
 ## Implémentation (ce serveur)
 
-Le serveur déclare en LIVE ce qu'il exécute (`src/caps/api.rs`, `implemented()`) : détection ST 2110-20/-30/-40 et AES67 via le Core, preview ST 2110-20, écoute et mesure PCM ST 2110-30/AES67, sous-titres CDP/608 sur ST 2110-40, mixage navigateur. Tout le reste du catalogue est « non implémenté » en LIVE, motif à l'appui. Le matériel vient de la machine (`core`, `mxl`, `capture` si CAP_NET_RAW, comme `GET /api/instrument/runtime`) et de `STRATA_PROBE_FEATURES` (vide par défaut : `data_interface`, `dolby_decoder`, `dolby_renderer`, `packet_timestamps` absents). Le Core ne donne pas l'heure d'arrivée par paquet : IAT, VRX/CMax/TRO, nuages et écart de chemins sont « matériel absent » (`packet_timestamps`) ; Dolby E/ED2 « matériel absent » (`dolby_decoder`) ; JPEG XS « option absente » puis « non implémenté » ; S-ADM, SR Live « non implémenté » ; voisins PTP, canevas, API de widgets : hors catalogue, « non implémenté ». La vue évalue des requêtes représentatives (1080p50 YCbCr 4:2:2 10 bits, PCM 24 bits 48 kHz stéréo), pas le format réel du flux affiché. Aucune émission réseau n'est possible : la validation du générateur répond, rien n'est émis.
+Le serveur déclare en LIVE ce qu'il exécute (`src/caps/api.rs`, `implemented()`) : détection et analyse ST 2110-20/-22/-30/-31/-40/-41, AES67, TR-07, TR-08 ; décodage ANC ST 2110-40 (CDP, 608, ATC, ST 352, SCTE-104, AFD, ST 2031, ST 2108, OP-47, EDH, SR Live brut) ; ST 337 / 337A et S-ADM ST 2116 sur -31/-30 ; S-ADM ST 2127-2 sur -41 ; preview, écoute, mesure PCM, mixage. Le matériel vient de la machine (`core`, `mxl`, `capture` si CAP_NET_RAW, `packet_timestamps` si l'analyseur passif voit les paquets, comme `GET /api/instrument/runtime`) et de `STRATA_PROBE_FEATURES`.
+
+Analyseur passif (`src/instrument/packets/`) : PACKET_MMAP TPACKET_V3, BPF par groupe:port (snaplen 128 octets en -20), jonction IGMP sur l'interface média, horodatage matériel si la carte l'a déjà activé (sinon noyau), budget CPU par fil (`STRATA_PROBE_PACKET_CPU`, 0,5 cœur ; au-delà, une trame vidéo sur 2…16 pour -21). Il donne IAT, TTL, DSCP, IP/MAC source, ST 2110-21 (VRX, CMax, TRO, N/NL/W), nuages, écart de chemins, ANC, ST 337, S-ADM, JPEG XS. Mesures absolues à « – » sans PTP verrouillé.
+
+Reste indisponible, motif à l'appui :
+- noyau aveugle (Core en DPDK ou AF_XDP, interface absente de `/sys/class/net` ou programme XDP attaché) ou sans CAP_NET_RAW : `packet_timestamps` « matériel absent » ;
+- son Dolby E / ED2 : « licence requise » (décodeur Dolby) ; CRC, compteur de trame, objets/présentations ED2, Metadata ID : format non publié (« – ») ; plage valide et position idéale non documentées ;
+- image JPEG XS : seulement si le Core la donne par MXL ; JPEG XS reste soumis à l'option JPEGXS-OPT du profil ;
+- SR Live : format non publié, paquets bruts seulement.
+
+La vue évalue des requêtes représentatives (1080p50 YCbCr 4:2:2 10 bits, PCM 24 bits 48 kHz stéréo), pas le format réel du flux affiché. Aucune émission réseau n'est possible : la validation du générateur répond, rien n'est émis.
 
 ## Fiche appliance (§2)
 

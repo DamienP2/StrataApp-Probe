@@ -47,7 +47,11 @@ pub fn routes() -> Router<Arc<App>> {
 
 /// Les opérations que ce serveur exécute réellement (le reste du catalogue est documenté, pas
 /// implémenté ici) : les sources lues en MXL via le Core, l'écoute et la mesure du son PCM, les
-/// sous-titres CEA-608/708 des données ANC, le mixage du navigateur. Pas d'émission.
+/// sous-titres CEA-608/708 des données ANC, le mixage du navigateur ; et ce que l'analyseur passif
+/// lit dans les paquets (`instrument::packets`) : l'analyse des flux (ST 2110-20/-22/-30/-31/-40/-41,
+/// TR-07, TR-08), les paquets ANC décodés par le registre (SR Live : bruts, format non publié),
+/// ST 337 (dont l'en-tête Dolby E), S-ADM ST 2116 et ST 2127. Pas d'émission ; le son Dolby
+/// n'est pas décodé (licence).
 pub fn implemented() -> Vec<Implemented> {
     let op = |operation, transports: &[&str], codecs: Option<&[&str]>| Implemented {
         operation,
@@ -58,12 +62,32 @@ pub fn implemented() -> Vec<Implemented> {
     vec![
         op(
             Operation::Detection,
-            &["ST2110-20", "ST2110-30", "AES67", "ST2110-40"],
+            &[
+                "ST2110-20",
+                "ST2110-22",
+                "ST2110-30",
+                "AES67",
+                "ST2110-31",
+                "ST2110-40",
+                "ST2110-41",
+                "TR-07",
+                "TR-08",
+            ],
             None,
         ),
         op(
             Operation::Analysis,
-            &["ST2110-20", "ST2110-30", "AES67", "ST2110-40"],
+            &[
+                "ST2110-20",
+                "ST2110-22",
+                "ST2110-30",
+                "AES67",
+                "ST2110-31",
+                "ST2110-40",
+                "ST2110-41",
+                "TR-07",
+                "TR-08",
+            ],
             None,
         ),
         op(Operation::Preview, &["ST2110-20"], Some(&["uncompressed"])),
@@ -76,8 +100,27 @@ pub fn implemented() -> Vec<Implemented> {
         op(
             Operation::Decode,
             &["ST2110-40"],
-            Some(&["anc:cdp", "anc:cea608"]),
+            Some(&[
+                "anc:cdp",
+                "anc:cea608",
+                "anc:atc",
+                "anc:st352",
+                "anc:scte104",
+                "anc:afd",
+                "anc:st2031",
+                "anc:st2108",
+                "anc:op47",
+                "anc:edh",
+                "anc:service_id",
+                "anc:srlive",
+            ]),
         ),
+        op(
+            Operation::Decode,
+            &["ST2110-31", "ST2110-30", "AES67"],
+            Some(&["anc:st337", "anc:st337a", "anc:sadm2116"]),
+        ),
+        op(Operation::Decode, &["ST2110-41"], Some(&["anc:sadm2127"])),
         op(Operation::Mix, &[], None),
     ]
 }
@@ -96,7 +139,13 @@ pub fn server_runtime(profile: &CapabilityProfile, m: Option<&Machine>) -> Runti
         .collect();
     // La machine (comme GET /api/instrument/runtime) : Core, MXL, capture brute.
     if let Some(m) = m {
-        for (on, f) in [(m.core, "core"), (m.mxl, "mxl"), (m.raw, "capture")] {
+        let packets = m.packets.is_none();
+        for (on, f) in [
+            (m.core, "core"),
+            (m.mxl, "mxl"),
+            (m.raw, "capture"),
+            (packets, "packet_timestamps"),
+        ] {
             if on {
                 features.push(f.into());
             }

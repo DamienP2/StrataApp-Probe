@@ -4,13 +4,20 @@ import { limitsOf, type CapabilityProfile, type CapsSnapshot, type Runtime as Ca
 import { ENTRIES, capability, setCapsSnapshot, setMachine, type Runtime } from './capability';
 
 // Ce que déclare le serveur (src/caps/api.rs, server_runtime).
+const STREAMS = ['ST2110-20', 'ST2110-22', 'ST2110-30', 'AES67', 'ST2110-31', 'ST2110-40', 'ST2110-41', 'TR-07', 'TR-08'];
 const implemented: CapsRuntime['implemented'] = [
-  { operation: 'detection', transports: ['ST2110-20', 'ST2110-30', 'AES67', 'ST2110-40'] },
-  { operation: 'analysis', transports: ['ST2110-20', 'ST2110-30', 'AES67', 'ST2110-40'] },
+  { operation: 'detection', transports: STREAMS },
+  { operation: 'analysis', transports: STREAMS },
   { operation: 'preview', transports: ['ST2110-20'], codecs: ['uncompressed'] },
   { operation: 'listen', transports: ['ST2110-30', 'AES67'], codecs: ['PCM'] },
   { operation: 'audio_measure', transports: ['ST2110-30', 'AES67'], codecs: ['PCM'] },
-  { operation: 'decode', transports: ['ST2110-40'], codecs: ['anc:cdp', 'anc:cea608'] },
+  {
+    operation: 'decode',
+    transports: ['ST2110-40'],
+    codecs: ['anc:cdp', 'anc:cea608', 'anc:atc', 'anc:st352', 'anc:scte104', 'anc:afd', 'anc:st2031', 'anc:st2108', 'anc:op47', 'anc:edh', 'anc:service_id', 'anc:srlive'],
+  },
+  { operation: 'decode', transports: ['ST2110-31', 'ST2110-30', 'AES67'], codecs: ['anc:st337', 'anc:st337a', 'anc:sadm2116'] },
+  { operation: 'decode', transports: ['ST2110-41'], codecs: ['anc:sadm2127'] },
   { operation: 'mix' },
 ];
 const snap = (active: CapabilityProfile, features = ['core', 'mxl', 'capture']): CapsSnapshot => ({
@@ -22,8 +29,9 @@ const snap = (active: CapabilityProfile, features = ['core', 'mxl', 'capture']):
   reservations: {},
 });
 const BASE: CapabilityProfile = { document: 'TECH_SPECS', options: ['BASE'] };
-const ALL: Runtime = { core: true, mxl: true, capture: { ok: true } };
+const ALL: Runtime = { core: true, mxl: true, capture: { ok: true }, packets: { ok: true } };
 const RAW = 'Capture needs the CAP_NET_RAW capability (strata-probe)';
+const DPDK = 'ens2f0 is driven by DPDK: the kernel does not see its packets (hardware missing for per-packet timing)';
 
 describe('capability (LIVE, catalogue)', () => {
   beforeEach(() => {
@@ -41,15 +49,19 @@ describe('capability (LIVE, catalogue)', () => {
       expect(capability(id, 'live'), id).toMatchObject({ status: 'available', catalog: 'admissible' });
   });
 
-  it('per-packet timing: hardware missing, with its reason', () => {
-    expect(capability('network.flows.iat', 'live')).toEqual({ status: 'notMeasured', reason: 'The Core does not time each packet', catalog: 'hardware_missing' });
-    expect(capability('network.timing.st2110-21', 'live').reason).toContain('per-packet');
-    for (const id of ['packet.cloud', 'packet.differential']) expect(capability(id, 'live')).toMatchObject({ status: 'unavailable', catalog: 'hardware_missing' });
+  it('per-packet timing: measured by the passive analyser', () => {
+    for (const id of ['network.flows.iat', 'network.timing.st2110-21', 'packet.cloud', 'packet.differential'])
+      expect(capability(id, 'live'), id).toMatchObject({ status: 'available', catalog: 'admissible' });
   });
 
-  it('declared timestamps lift the hardware gap', () => {
-    setCapsSnapshot(snap(BASE, ['core', 'mxl', 'capture', 'packet_timestamps']));
-    expect(capability('network.flows.iat', 'live').status).toBe('available');
+  it('per-packet timing in DPDK / AF_XDP: hardware missing with the machine reason', () => {
+    const rt: Runtime = { ...ALL, packets: { ok: false, reason: DPDK } };
+    expect(capability('network.flows.iat', 'live', rt)).toEqual({ status: 'notMeasured', reason: DPDK, catalog: 'hardware_missing' });
+    expect(capability('network.timing.st2110-21', 'live', rt)).toMatchObject({ status: 'notMeasured', reason: DPDK });
+    for (const id of ['packet.cloud', 'packet.differential', 'anc.srlive', 'audio.sadm', 'audio.ed2'])
+      expect(capability(id, 'live', rt), id).toMatchObject({ status: 'unavailable', catalog: 'hardware_missing', reason: DPDK });
+    // Sans CAP_NET_RAW : le motif de la capture.
+    expect(capability('network.timing.neighbors', 'live', { ...ALL, capture: { ok: false, reason: RAW } })).toMatchObject({ status: 'unavailable', reason: RAW });
   });
 
   it('capture without CAP_NET_RAW: hardware missing with the runtime reason', () => {
@@ -61,27 +73,36 @@ describe('capability (LIVE, catalogue)', () => {
     expect(capability('video.scopes', 'live', { ...ALL, mxl: false })).toMatchObject({ status: 'unavailable', reason: 'MXL is not available' });
   });
 
-  it('JPEG XS: option first, then implementation', () => {
+  it('JPEG XS: option first, then the packets; the picture from MXL', () => {
     expect(capability('video.jxs', 'live')).toMatchObject({ status: 'unavailable', reason: 'Option JPEGXS-OPT is not active', catalog: 'option_missing' });
     setCapsSnapshot(snap({ ...BASE, options: ['BASE', 'JPEGXS-OPT'] }));
-    expect(capability('video.jxs', 'live')).toMatchObject({ status: 'notImplemented', catalog: 'not_implemented' });
-    // L'option ne remplace pas la machine.
-    expect(capability('video.jxs', 'live', { ...ALL, mxl: false })).toMatchObject({ catalog: 'hardware_missing' });
+    expect(capability('video.jxs', 'live')).toMatchObject({ status: 'available', catalog: 'admissible' });
+    expect(capability('video.jxs.image', 'live')).toMatchObject({ status: 'available' });
+    expect(capability('video.jxs.image', 'live', { ...ALL, mxl: false })).toMatchObject({ status: 'unavailable', reason: 'The JPEG XS picture comes from the Core (MXL)' });
   });
 
-  it('Dolby E / ED2: no decoder; S-ADM, SR Live: not implemented', () => {
-    expect(capability('audio.ed2', 'live')).toMatchObject({ status: 'unavailable', reason: 'Dolby E / ED2 is not decoded', catalog: 'hardware_missing' });
-    expect(capability('audio.sadm', 'live')).toMatchObject({ status: 'notImplemented', reason: 'S-ADM is not decoded' });
-    expect(capability('anc.srlive', 'live')).toMatchObject({ status: 'notImplemented', reason: 'SR Live metadata is not decoded' });
+  it('Dolby E / ED2: ST 337 and header read, audio decoding needs a licence; S-ADM and SR Live from the packets', () => {
+    expect(capability('audio.ed2', 'live')).toMatchObject({ status: 'available', catalog: 'admissible' });
+    expect(capability('audio.ed2.stream', 'live')).toMatchObject({ status: 'available' });
+    expect(capability('audio.ed2.decode', 'live')).toMatchObject({ status: 'unavailable', reason: 'Dolby E / ED2 audio decoding needs a Dolby licence', catalog: 'hardware_missing' });
+    expect(capability('audio.sadm', 'live')).toMatchObject({ status: 'available', catalog: 'admissible' });
+    expect(capability('audio.sadm.41', 'live')).toMatchObject({ status: 'available', catalog: 'to_confirm' });
+    expect(capability('anc.srlive', 'live')).toMatchObject({ status: 'available', catalog: 'to_confirm' });
+    expect(capability('anc.packets.decoded', 'live')).toMatchObject({ status: 'available' });
   });
 
-  it('outside the catalogue: not implemented', () => {
-    for (const id of ['video.canvas', 'anc.widgets', 'network.timing.neighbors']) expect(capability(id, 'live')).toMatchObject({ status: 'notImplemented', catalog: 'not_implemented' });
+  it('interface functions and PTP neighbours: available', () => {
+    for (const id of ['video.canvas', 'anc.widgets', 'network.timing.neighbors']) expect(capability(id, 'live')).toMatchObject({ status: 'available' });
+  });
+
+  it('nothing is left not implemented', () => {
+    for (const id of Object.keys(ENTRIES)) expect(capability(id, 'live').status, id).not.toBe('notImplemented');
   });
 
   it('firmware profile: same verdicts on the measured instruments', () => {
     setCapsSnapshot(snap({ document: 'FW_6_5_1_8_2', options: ['BASE'] }));
-    expect(capability('network.timing.st2110-21', 'live').catalog).toBe('hardware_missing');
+    expect(capability('network.timing.st2110-21', 'live').catalog).toBe('admissible');
+    expect(capability('audio.ed2', 'live').status).toBe('available');
     expect(capability('video.scopes', 'live').status).toBe('available');
   });
 

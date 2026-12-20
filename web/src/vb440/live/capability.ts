@@ -2,7 +2,8 @@
 // Chaque instrument de la vue est rapporté à une opération du catalogue (catalog/vb440.catalog.json)
 // et évalué par evaluateCapability avec le profil actif et le runtime du serveur (GET /api/caps),
 // complété par ce que la machine dit d'elle-même (GET /api/instrument/runtime : Core, MXL,
-// capture brute). Les vues ne lisent que `capability(id, mode, runtime)`.
+// capture brute, heure d'arrivée par paquet). Les vues ne lisent que `capability(id, mode, runtime)`.
+// Les données par paquet (analyseur passif de Probe) : feeds/*.ts.
 import { useEffect, useState } from 'react';
 import { catalog, evaluateCapability, defaultProfile, type CapabilityProfile, type CapabilityRequest, type CapsSnapshot, type Runtime as CapsRuntime, type Status } from '../../probe/caps';
 import { api } from '../../api';
@@ -22,6 +23,8 @@ export interface Runtime {
   core: boolean;
   mxl: boolean;
   capture: { ok: boolean; reason?: string | null };
+  /** L'heure d'arrivée de chaque paquet (analyseur passif : CAP_NET_RAW, noyau qui voit les paquets). */
+  packets?: { ok: boolean; reason?: string | null };
   captureStore?: number;
   captureUsed?: number;
 }
@@ -30,8 +33,11 @@ export interface Runtime {
 type Need = 'core' | 'mxl' | 'capture' | 'packet_timestamps';
 
 interface Entry {
-  /** L'opération du catalogue ; absente : rien dans le catalogue, non implémenté. */
+  /** L'opération du catalogue ; absente : seulement les besoins de la machine (`local`), sinon
+   *  non implémenté. */
   req?: CapabilityRequest;
+  /** Une fonction de l'interface ou de Probe, hors catalogue : disponible si la machine suit. */
+  local?: boolean;
   needs?: Need[];
   /** Le motif quand un besoin de la machine manque (sinon celui du besoin). */
   missing?: string;
@@ -43,34 +49,39 @@ interface Entry {
 
 const VIDEO = { codec: 'uncompressed', width: 1920, height: 1080, scan: 'progressive', rate: '50', rateUnit: 'frames', sampling: 'YCbCr-4:2:2', bitDepth: 10 } as const;
 const detect = (transport: string): CapabilityRequest => ({ operation: 'detection', transport });
-const PER_PACKET = 'Per-packet arrival on both paths is not reported by the Core';
+const ANALYSIS_31: CapabilityRequest = { operation: 'analysis', transport: 'ST2110-31' };
 
 /** Les instruments de la vue → le catalogue. */
 export const ENTRIES: Record<string, Entry> = {
   status: { req: detect('ST2110-20'), needs: ['core'] },
   'network.flows': { req: detect('ST2110-20'), needs: ['core'] },
-  'network.flows.iat': { req: { operation: 'analysis', transport: 'ST2110-30' }, needs: ['core', 'packet_timestamps'], missing: 'The Core does not time each packet', measured: true },
+  'network.flows.iat': { req: { operation: 'analysis', transport: 'ST2110-30' }, needs: ['core', 'packet_timestamps'], measured: true },
   'network.capture': { req: detect('ST2110-20'), needs: ['capture'] },
   'network.timing.ptp': { req: detect('ST2110-20'), needs: ['core'] },
   'network.timing.rtp': { req: detect('ST2110-20'), needs: ['core'] },
-  'network.timing.st2110-21': { req: { operation: 'analysis', transport: 'ST2110-20', video: VIDEO }, needs: ['core', 'packet_timestamps'], missing: 'VRX, CMax and TRO need per-packet arrival times', measured: true },
-  'network.timing.neighbors': { ni: 'Neighbour PTP clocks are not reported by the Core' },
+  'network.timing.st2110-21': { req: { operation: 'analysis', transport: 'ST2110-20', video: VIDEO }, needs: ['core', 'packet_timestamps'], measured: true },
+  'network.timing.neighbors': { local: true, needs: ['capture'] },
   'network.events': { req: detect('ST2110-20'), needs: ['core'] },
   'packet.counters': { req: detect('ST2110-20'), needs: ['core'] },
-  'packet.cloud': { req: { operation: 'analysis', transport: 'ST2110-20', redundant: true, video: VIDEO }, needs: ['core', 'packet_timestamps'], missing: PER_PACKET },
-  'packet.differential': { req: { operation: 'analysis', transport: 'ST2110-20', redundant: true, video: VIDEO }, needs: ['core', 'packet_timestamps'], missing: PER_PACKET },
+  'packet.cloud': { req: { operation: 'analysis', transport: 'ST2110-20', redundant: true, video: VIDEO }, needs: ['core', 'packet_timestamps'] },
+  'packet.differential': { req: { operation: 'analysis', transport: 'ST2110-20', redundant: true, video: VIDEO }, needs: ['core', 'packet_timestamps'] },
   'video.scopes': { req: { operation: 'preview', transport: 'ST2110-20', video: VIDEO }, needs: ['mxl'] },
   'video.hdr': { req: { operation: 'preview', transport: 'ST2110-20', video: VIDEO }, needs: ['mxl'] },
   'video.cc': { req: { operation: 'decode', transport: 'ST2110-40', anc: { standard: 'CEA-608' } }, needs: ['mxl', 'core'] },
-  'video.jxs': { req: { operation: 'decode', transport: 'TR-08', video: { ...VIDEO, codec: 'JPEG-XS' } }, needs: ['mxl'], ni: 'JPEG XS (TR-07, TR-08) is not decoded' },
+  'video.jxs': { req: { operation: 'analysis', transport: 'TR-08', video: { ...VIDEO, codec: 'JPEG-XS' } }, needs: ['packet_timestamps'] },
+  'video.jxs.image': { local: true, needs: ['mxl'], missing: 'The JPEG XS picture comes from the Core (MXL)' },
   'video.avsync': { req: { operation: 'preview', transport: 'ST2110-20', video: VIDEO }, needs: ['mxl'] },
-  'video.canvas': { ni: 'Canvas layouts run on DEMO only' },
+  'video.canvas': { local: true },
   'audio.meters': { req: { operation: 'audio_measure', transport: 'ST2110-30', audio: { codec: 'PCM', bitDepth: 24, sampleRate: 48000, channels: 2, layout: 'stereo' } }, needs: ['core'] },
-  'audio.ed2': { req: { operation: 'decode', transport: 'ST2110-31', audio: { codec: 'ED2', sampleRate: 48000 } }, missing: 'Dolby E / ED2 is not decoded', ni: 'Dolby E / ED2 is not decoded' },
-  'audio.sadm': { req: { operation: 'decode', transport: 'ST2110-31', anc: { standard: 'ST 2116' } }, ni: 'S-ADM is not decoded' },
+  'audio.ed2': { req: { operation: 'decode', transport: 'ST2110-31', anc: { standard: 'ST 337' } }, needs: ['packet_timestamps'] },
+  'audio.ed2.decode': { req: { operation: 'decode', transport: 'ST2110-31', audio: { codec: 'ED2', sampleRate: 48000 } }, missing: 'Dolby E / ED2 audio decoding needs a Dolby licence' },
+  'audio.ed2.stream': { req: ANALYSIS_31, needs: ['packet_timestamps'] },
+  'audio.sadm': { req: { operation: 'decode', transport: 'ST2110-31', anc: { standard: 'ST 2116' } }, needs: ['packet_timestamps'] },
+  'audio.sadm.41': { req: { operation: 'decode', transport: 'ST2110-41', anc: { standard: 'ST 2127-2' } }, needs: ['packet_timestamps'] },
   'anc.packets': { req: detect('ST2110-40'), needs: ['core'] },
-  'anc.srlive': { req: { operation: 'decode', transport: 'ST2110-40', anc: { standard: 'SR Live' } }, ni: 'SR Live metadata is not decoded' },
-  'anc.widgets': { ni: 'The Widglets API is not served' },
+  'anc.packets.decoded': { req: { operation: 'decode', transport: 'ST2110-40', anc: { standard: 'ST 12-1' } }, needs: ['packet_timestamps'] },
+  'anc.srlive': { req: { operation: 'decode', transport: 'ST2110-40', anc: { standard: 'SR Live' } }, needs: ['packet_timestamps'] },
+  'anc.widgets': { local: true },
 };
 
 /** Les instruments relus d'un enregistrement (REPLAY) : les mesures de flux et le PTP seulement. */
@@ -80,7 +91,7 @@ const NEED_REASON: Record<Need, string> = {
   core: 'The Core does not answer',
   mxl: 'MXL is not available',
   capture: 'Capture is not possible here',
-  packet_timestamps: 'The Core does not time each packet',
+  packet_timestamps: 'Per-packet arrival times are not available here',
 };
 
 // ---------- L'état connu : le profil et le runtime du serveur, la machine ----------
@@ -110,6 +121,7 @@ function features(rt: Runtime | null): Set<string> {
     ['core', m?.core],
     ['mxl', m?.mxl],
     ['capture', m?.capture.ok],
+    ['packet_timestamps', m?.packets?.ok],
   ];
   for (const [k, v] of facts) {
     if (v === undefined ? !caps : v) f.add(k);
@@ -132,8 +144,13 @@ const MAP: Record<Status, CapStatus> = {
 export function liveCap(id: string, rt: Runtime | null): Cap {
   const e = ENTRIES[id];
   if (!e) return { status: 'notImplemented', reason: 'Not implemented', catalog: 'not_implemented' };
-  if (!e.req) return { status: 'notImplemented', reason: e.ni ?? 'Not implemented', catalog: 'not_implemented' };
   const f = features(rt);
+  if (!e.req) {
+    if (!e.local) return { status: 'notImplemented', reason: e.ni ?? 'Not implemented', catalog: 'not_implemented' };
+    const miss = (e.needs ?? []).find((n) => !f.has(n));
+    if (!miss) return { status: 'available', catalog: 'admissible' };
+    return { status: e.measured ? 'notMeasured' : 'unavailable', reason: needReason(miss, rt, e), catalog: 'hardware_missing' };
+  }
   const runtime: CapsRuntime = {
     provenance: 'LIVE',
     connected: true,
@@ -149,8 +166,7 @@ export function liveCap(id: string, rt: Runtime | null): Cap {
   // La machine ne change rien à un refus du profil ou d'une option.
   if (missing && ['admissible', 'to_confirm', 'hardware_missing', 'not_implemented'].includes(status)) {
     status = 'hardware_missing';
-    const m = rt ?? machine;
-    reason = missing === 'capture' && m?.capture.reason ? m.capture.reason : (e.missing ?? NEED_REASON[missing]);
+    reason = needReason(missing, rt, e);
   } else if (status === 'hardware_missing') reason = e.missing ?? 'Hardware not present';
   else if (status === 'not_implemented') reason = e.ni ?? 'Not implemented';
   else if (status === 'option_missing') {
@@ -159,6 +175,15 @@ export function liveCap(id: string, rt: Runtime | null): Cap {
   } else if (status === 'out_of_profile' || status === 'undocumented') reason = 'Not in the active profile';
   const cs = status === 'hardware_missing' && e.measured ? 'notMeasured' : MAP[status];
   return { status: cs, reason, catalog: status };
+}
+
+/** Le motif d'un besoin de la machine qui manque : celui que la machine donne, sinon celui de
+ *  l'instrument, sinon le motif générique. */
+function needReason(n: Need, rt: Runtime | null, e: Entry): string {
+  const m = rt ?? machine;
+  if (n === 'capture' && m?.capture.reason) return m.capture.reason;
+  if (n === 'packet_timestamps' && m?.packets?.reason) return m.packets.reason;
+  return e.missing ?? NEED_REASON[n];
 }
 
 let lookup = (id: string, mode: Mode, rt: Runtime | null): Cap => {
