@@ -514,7 +514,7 @@ pub struct Machine {
 }
 
 pub fn machine(s: &App) -> Machine {
-    let core = s.core.sources().is_ok();
+    let core = s.core.all_sources().is_ok();
     let raw = unsafe {
         let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW | libc::SOCK_CLOEXEC, 0);
         if fd >= 0 {
@@ -557,11 +557,12 @@ async fn runtime(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>>
 
 pub const CAPTURE_REASON: &str = "Capture needs the CAP_NET_RAW capability (strata-probe)";
 
+/// Les captures des sources reliées à Probe.
 async fn list_captures(State(s): State<Arc<App>>, _me: User) -> Json<Value> {
     let c = &s.instruments.captures;
-    Json(
-        json!({ "jobs": c.list(), "used": c.used(), "store": capture::STORE_BYTES, "now": now_ms() }),
-    )
+    let mut jobs = c.list();
+    jobs.retain(|j| s.core.is_linked(&j.source));
+    Json(json!({ "jobs": jobs, "used": c.used(), "store": capture::STORE_BYTES, "now": now_ms() }))
 }
 
 #[derive(Deserialize)]

@@ -102,6 +102,32 @@ async function until(f, ms = 8000) {
       return p;
     };
     const rects = (p) => p.evaluate((sel) => sel.map((s) => document.querySelector(s)?.getBoundingClientRect().toJSON() ?? null), FRAME);
+    // ---------- Aucune entrée : la vue de la maquette, sans valeur, « Aucune source » ----------
+    {
+      const [n, d] = await Promise.all([view(`${base}/?tab=network&sub=flows#probe`), view(`${demoBase}/?mode=demo&tab=network&sub=flows&paused#probe`)]);
+      await sleep(1500);
+      ok('no input: « No source », nothing else', /^(Aucune source|No source)$/.test(((await n.textContent('.vb-svc-name')) ?? '').trim()) && (await n.$$('.vb-flow')).length === 0 && (await n.$$('.vb-svcbar button')).length === 0, await n.textContent('.vb-svc-name'));
+      const [rd, rn] = await Promise.all([rects(d), rects(n)]);
+      const off = FRAME.filter((_, i) => (rd[i] === null) !== (rn[i] === null) || (rd[i] && ['x', 'y', 'width', 'height'].some((k) => Math.abs(rd[i][k] - rn[i][k]) > 1)));
+      ok('no input: geometry of the mockup', off.length === 0, off.join(' '));
+      for (const x of [n, d]) await x.context().close();
+    }
+    // ---------- Les entrées : Probe ne montre que les sources reliées (Core › Routage) ----------
+    const keys = async () => (await (await fetch(`${base}/api/sources`)).json()).sources.map((x) => x.key);
+    ok('no input: no source', (await keys()).length === 0);
+    const add = async (source) => (await (await fetch(`${base}/strata/inputs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source }) })).json()).id;
+    const ids = [await add('2110in/cam1'), await add('sdi/0/1'), await add('stream-in/lyon')];
+    ok('three inputs', ids.join() === '1,2,3', ids.join());
+    ok('three sources', (await keys()).join() === '2110in/cam1,sdi/0/1,stream-in/lyon');
+    const named = (await (await fetch(`${base}/strata/inputs`)).json()).inputs;
+    ok('an input has its source name', named.map((i) => i.name).join() === 'CAM 1,SDI 1,LYON');
+    ok('linked twice: the same input', (await add('sdi/0/1')) === '2');
+    await fetch(`${base}/strata/inputs/3`, { method: 'DELETE' });
+    ok('unlinked: gone', (await keys()).join() === '2110in/cam1,sdi/0/1');
+    ok('not linked: not analysed', (await fetch(`${base}/api/analyze/state?source=stream-in%2Flyon`)).status === 404);
+    const flowsOf = await (await fetch(`${base}/api/instrument/flows?source=stream-in%2Flyon`)).json();
+    ok('not linked: no instrument reading', flowsOf.core.ok === false || flowsOf.readAt === null);
+    ok('not linked: shown nowhere', !(await (await fetch(`${base}/api/analyze/overview?keys=stream-in%2Flyon`)).text()).includes('LYON'));
     for (const [tab, sub] of SCREENS) {
       const qs = `tab=${tab}${sub ? `&sub=${sub}` : ''}&paused`;
       const name = `${tab}${sub ? `-${sub}` : ''}`;
@@ -139,6 +165,7 @@ async function until(f, ms = 8000) {
     ok('TTL and source from the packets', (await cell('IP TTL')) === '1' && (await cell('IP source')) === '127.0.0.1', `${await cell('IP TTL')} ${await cell('IP source')}`);
     ok('delay with PTP locked', /1\.233\s?ms/.test((await cell('Avg delay')) ?? ''), await cell('Avg delay'));
     ok('no DEMO figures in LIVE', !(await page.content()).includes('MCR PGM'));
+    ok('only the linked sources', !(await page.content()).includes('LYON'));
     await shot('live-flows');
     // Une perte sur Secondary, rattrapée par Primary.
     core.loss(3);

@@ -1,6 +1,7 @@
 // Un faux Core pour les tests de la vue instrument : une source ST 2110 redondante (vidéo, son,
 // données), dont les compteurs avancent chaque seconde comme ceux de MTL, une source SDI sans flux
-// IP, et le PTP verrouillé. `loss()` ajoute une perte sur Secondary (rattrapée par Primary).
+// IP, une source réseau jamais reliée à Probe, et le PTP verrouillé. `loss()` ajoute une perte sur
+// Secondary (rattrapée par Primary).
 // Les paquets de la source sont aussi émis pour de vrai en multicast sur la boucle locale (les
 // interfaces média du Core sont `lo`) : l'analyseur passif de Probe les mesure (IAT, ST 2110-21,
 // nuages, écart entre chemins, ANC), et un maître PTP voisin y envoie ses Announce.
@@ -174,6 +175,8 @@ function fakeCore() {
   const sources = [
     { key: '2110in/cam1', label: 'CAM 1', kind: '2110', way: 'in', video: '2110/cam1', audio: ['2110/cam1a'], data: null },
     { key: 'sdi/0/1', label: 'SDI 1', kind: 'sdi', way: 'in', video: 'sdi/0/1', audio: ['sdi/0/1/audio'], data: null },
+    // Pas reliée à Probe : il ne la montre pas.
+    { key: 'stream-in/lyon', label: 'LYON', kind: 'stream', way: 'in', video: 'stream-in/lyon', audio: [], data: null },
   ];
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');

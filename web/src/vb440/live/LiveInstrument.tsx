@@ -151,7 +151,7 @@ export function LiveInstrument({ src: srcIn, sources, dimDb, onSelect, bar, now:
   const open = openSet ?? (firstVideo.find((f) => f.role === 'Secondary') ?? firstVideo[0] ? [(firstVideo.find((f) => f.role === 'Secondary') ?? firstVideo[0]).id] : []);
   const srcMenu = (e: MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu({ clientX: r.left, clientY: r.bottom + 4, currentTarget: e.currentTarget }, sources.length ? sources.map((s) => ({ label: nameOf(s), side: s.key === src.key ? '✓' : undefined, onClick: () => onSelect(s.key) })) : [{ note: t('No source on this server') }]);
+    openContextMenu({ clientX: r.left, clientY: r.bottom + 4, currentTarget: e.currentTarget }, sources.length ? sources.map((s) => ({ label: nameOf(s), side: s.key === src.key ? '✓' : undefined, onClick: () => onSelect(s.key) })) : [{ note: t('No source') }]);
   };
   const scopes = capability('video.scopes', mode, runtime);
   const capCap = capability('network.capture', mode, runtime);
@@ -189,7 +189,7 @@ export function LiveInstrument({ src: srcIn, sources, dimDb, onSelect, bar, now:
         <div className="vb-top">
           <div className="vb-svc">
             <button type="button" className="vb-svc-name" aria-haspopup="menu" onClick={srcMenu}>
-              {mode === 'replay' && player ? player.rec.label : srcIn ? nameOf(src) : '–'}
+              {mode === 'replay' && player ? player.rec.label : srcIn ? nameOf(src) : t('No source')}
               <ChevronDown size={15} />
             </button>
             <Segmented<Path>

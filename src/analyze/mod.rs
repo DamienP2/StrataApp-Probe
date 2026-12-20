@@ -1396,13 +1396,16 @@ pub(crate) fn mxl(s: &App) -> Result<Arc<Mxl>, (StatusCode, String)> {
     ))
 }
 
-/// Les sources du serveur (celles du Core), et celles qu'on surveille en continu.
+/// Les sources reliées à Probe (ses entrées, dans le Routage du Core), et celles qu'on surveille en
+/// continu parmi elles.
 async fn list(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
     let s2 = s.clone();
     let v = blocking(move || {
         let list = s2.core.sources().map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
         let set = s2.settings();
-        Ok::<_, (StatusCode, String)>(json!({ "sources": list.sources, "mxl": s2.mxl().is_some(), "watched": s2.analyzer.watched(), "pinned": set.pinned, "quiet": set.quiet }))
+        let mine = |l: &[String]| l.iter().filter(|k| s2.core.is_linked(k)).cloned().collect::<Vec<_>>();
+        let watched: Vec<String> = s2.analyzer.watched().into_iter().filter(|k| s2.core.is_linked(k)).collect();
+        Ok::<_, (StatusCode, String)>(json!({ "sources": list.sources, "mxl": s2.mxl().is_some(), "watched": watched, "pinned": mine(&set.pinned), "quiet": mine(&set.quiet) }))
     })
     .await??;
     Ok(Json(v))

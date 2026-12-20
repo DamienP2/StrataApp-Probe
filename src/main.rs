@@ -6,6 +6,7 @@ mod analyze;
 mod caps;
 mod captions;
 mod core;
+mod inputs;
 mod instrument;
 mod media;
 mod strata;
@@ -134,6 +135,8 @@ pub struct App {
     pub app_id: String,
     pub data_dir: PathBuf,
     pub core: core::Core,
+    /// Les sources reliées à Probe dans le Routage du Core : les seules qu'il montre.
+    pub inputs: inputs::Inputs,
     pub analyzer: analyze::Analyzer,
     /// La vue instrument en LIVE : mesures par flux et par chemin, captures.
     pub instruments: instrument::Instruments,
@@ -153,7 +156,7 @@ impl App {
             let domain = std::env::var("STRATA_MXL_DOMAIN")
                 .ok()
                 .filter(|d| !d.is_empty())
-                .or_else(|| self.core.sources().ok().and_then(|l| l.mxl.clone()))?;
+                .or_else(|| self.core.all_sources().ok().and_then(|l| l.mxl.clone()))?;
             if self.failed.lock().unwrap().as_deref() == Some(domain.as_str()) {
                 return None;
             }
@@ -339,10 +342,14 @@ async fn main() {
     if let Err(e) = std::fs::create_dir_all(&data_dir) {
         tracing::error!("ERROR cannot create {}: {e}", data_dir.display());
     }
+    let inputs = inputs::Inputs::load(&data_dir);
+    let core = core::Core::new(&core_url);
+    core.set_linked(inputs.sources());
     let app = Arc::new(App {
         app_id,
         data_dir: data_dir.clone(),
-        core: core::Core::new(&core_url),
+        core,
+        inputs,
         analyzer: analyze::Analyzer::default(),
         instruments: instrument::Instruments::new(&data_dir),
         settings: std::sync::RwLock::new(Settings::load(&data_dir)),
@@ -369,6 +376,7 @@ async fn main() {
         .route("/api/me", get(me))
         .route("/api/settings", get(settings).put(save_settings))
         .merge(strata::routes())
+        .merge(inputs::routes())
         .route("/api/groups", get(groups))
         .merge(analyze::routes())
         .merge(instrument::routes())

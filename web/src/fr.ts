@@ -1251,7 +1251,7 @@ export const fr: Record<string, string> = {
   'Momentary': 'Momentanée',
   'No solo: the mix of all the channels. The headphones on one or several channels: only those. The sound comes from the Core; the source is not touched.': 'Aucun solo : le mixage de tous les canaux. Le casque sur un ou plusieurs canaux : on n’entend qu’eux. Le son vient du Core ; la source n’est pas touchée.',
   'No sound': 'Pas de son',
-  'No source on this server': 'Aucune source sur ce serveur',
+  'No source': 'Aucune source',
   'Out of gamut': 'Hors gamut',
   'Phase 1-2': 'Phase 1-2',
   'Range (LRA)': 'Plage (LRA)',

@@ -7,10 +7,16 @@ access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.153, <1"
+core = ">=0.5.171, <1"
 
 [run]
 command = "bin/strata-probe"
+
+# Ses entrées : les sources reliées à Probe dans Flux › Routage du Core, autant qu'on veut (une
+# entrée par source). Probe ne montre et n'analyse qu'elles.
+[inputs]
+path = "/strata/inputs"
+multiple = true
 
 # API, montrée par le Core (Réglages › Probe › API). Pas de [control] : Probe n'écoute ni OSC ni
 # TCP. Ses chemins passent par le Core avec une session (jeton Bearer du Core).
@@ -48,7 +54,7 @@ params = [{ id = "source", name = "Source", description = "clé de la source", e
 id = "sources"
 group = "État"
 name = "Sources"
-description = "Les sources du serveur."
+description = "Les sources reliées à Probe."
 http = "GET /sources"
 
 [[api.commands]]
