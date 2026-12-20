@@ -136,6 +136,8 @@ export interface Service {
   video?: { codec?: string; w: number; h: number; scan: 'p' | 'i'; fps: number; transfer: Transfer; gamut: Gamut; scene: 0 | 1 | 2 | 3; cc: ('608' | '708' | 'op47')[]; label?: string };
   audio?: { ch: number; rate: number; layout: string; level: number; label?: string };
   anc?: boolean;
+  /** Le bandeau ANC du moniteur (défaut : « IP », un flux ST 2110-40). */
+  ancLabel?: string;
   flows: Flow[];
   /** Une source réelle (LIVE, REPLAY). */
   live?: SvcLive;

@@ -45,9 +45,10 @@ pub struct Settings {
     /// Les groupes qui peuvent changer les générateurs et les réglages (en plus des
     /// administrateurs des serveurs).
     pub editors: Vec<String>,
-    /// Les sources suivies (la barre du bas, la mosaïque), dans l'ordre.
+    /// L'ordre des sources reliées dans la barre du bas et la mosaïque (les autres suivent, dans
+    /// l'ordre des entrées). Toutes les sources reliées y sont.
     pub pinned: Vec<String>,
-    /// Les sources suivies dont les alarmes ne partent pas au Core.
+    /// Les sources reliées dont les alarmes ne partent pas au Core.
     pub quiet: Vec<String>,
     /// Les seuils d'alarme : un défaut est une alarme quand il a duré ce temps (s).
     pub silence_s: u32,
@@ -102,8 +103,11 @@ impl Settings {
         let mut seen = std::collections::HashSet::new();
         self.pinned
             .retain(|k| !k.trim().is_empty() && seen.insert(k.clone()));
-        self.pinned.truncate(32);
-        self.quiet.retain(|k| self.pinned.contains(k));
+        self.pinned.truncate(64);
+        let mut seen = std::collections::HashSet::new();
+        self.quiet
+            .retain(|k| !k.trim().is_empty() && seen.insert(k.clone()));
+        self.quiet.truncate(64);
         self.silence_s = self.silence_s.clamp(1, 600);
         self.frozen_s = self.frozen_s.clamp(1, 600);
         self.black_s = self.black_s.clamp(1, 600);
@@ -419,6 +423,6 @@ mod tests {
         };
         s.clamp();
         assert_eq!(s.pinned, ["a", "b"]);
-        assert_eq!(s.quiet, ["b"]);
+        assert_eq!(s.quiet, ["b", "c"], "any linked source can be quiet");
     }
 }

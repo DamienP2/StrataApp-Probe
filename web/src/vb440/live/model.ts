@@ -66,7 +66,7 @@ const parseFormat = (f: string | null | undefined) => {
   return m ? { h: Number(m[1]), scan: m[2] as 'p' | 'i', fps: Number(m[3]) } : null;
 };
 const layoutOf = (ch: number) => (ch === 2 ? '2.0' : ch === 6 ? '5.1' : ch === 8 ? '7.1' : ch === 16 ? '2 × 7.1' : ch ? `${ch}ch` : '–');
-const prefixOf = (src: Source) => (src.kind === '2110' ? 'IP' : src.kind === 'stream' ? 'TS' : src.kind.toUpperCase());
+const prefixOf = (src: Source, type?: string) => (src.kind === '2110' ? 'IP' : (type ?? (src.kind === 'stream' ? 'TS' : src.kind.toUpperCase())));
 
 /** Les crêtes tenues 2 s, par source et par canal (les vumètres du moniteur). */
 const holds = new Map<string, { v: number; at: number }[]>();
@@ -84,6 +84,8 @@ export interface LiveInput {
   pk?: PacketsSnap | null;
   ess?: EssencesSnap | null;
   widgets?: WidgetService[] | null;
+  /** Le type de la source (SDI, NDI, SRT…), comme la barre du bas le dit. */
+  type?: string;
 }
 
 /** Le flux dont Packet Flow montre le nuage (demandé à l'analyseur). */
@@ -277,11 +279,11 @@ export function liveService(i: LiveInput): Service {
   }
   const redundant = !!snap?.flows.some((f) => f.redundant);
   const vflow = snap?.flows.find((f) => f.essence === 'video');
-  const fmt = parseFormat(vflow?.rate?.format ?? vflow?.format ?? st?.format);
+  const fmt = parseFormat(vflow?.rate?.format ?? vflow?.format ?? st?.format ?? st?.stream?.format ?? st?.receiver?.format);
   const hasVideo = !!src.video || !!vflow;
   const levels = i.levels;
   const hasAudio = src.audio.length > 0 || !!snap?.flows.some((f) => f.essence === 'audio');
-  const prefix = prefixOf(src);
+  const prefix = prefixOf(src, i.type);
   const hold = holds.get(src.key) ?? [];
   holds.set(src.key, hold);
   const loud = st?.audio?.loudness;
@@ -347,6 +349,8 @@ export function liveService(i: LiveInput): Service {
       : undefined,
     audio: hasAudio ? { ch: levels.length, rate: 48000, layout: layoutOf(levels.length), level: 0, label: `${prefix} ${levels.length ? `${levels.length}ch ` : ''}48kHz` } : undefined,
     anc: !!snap?.flows.some((f) => f.essence === 'anc') || !!st?.data,
+    // Hors ST 2110 : ce que l'analyse lit dans les données (comme l'ancien bandeau ANC).
+    ancLabel: src.kind === '2110' ? undefined : [prefix, st?.data?.timecode ? 'TC' : null, st?.data?.captions ? 'CC' : null, st?.data?.afd != null ? 'AFD' : null, st?.data?.scte104 ? 'SCTE-104' : null].filter(Boolean).join(' · '),
     flows,
     live: svcLive,
   };

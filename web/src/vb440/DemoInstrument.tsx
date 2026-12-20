@@ -17,10 +17,11 @@ import { Monitor, defaultView, type View } from './Monitor';
 import { sim, useNow } from './sim';
 import { AudioTab } from './audio/AudioTab';
 import { AncTab } from './anc/AncTab';
+import { HistoryView } from './Signal';
 import './shell.css';
 
 export type Tab = 'status' | 'network' | 'packet' | 'video' | 'audio' | 'anc';
-export type Sub = 'flows' | 'capture' | 'timing' | 'events';
+export type Sub = 'flows' | 'capture' | 'timing' | 'events' | 'history';
 export const TABS: [Tab, string][] = [
   ['status', 'Status'],
   ['network', 'Network'],
@@ -34,6 +35,7 @@ export const SUBS: [Sub, string][] = [
   ['capture', 'Capture'],
   ['timing', 'Timing'],
   ['events', 'Events'],
+  ['history', 'History'],
 ];
 
 const q = new URLSearchParams(location.search);
@@ -136,6 +138,7 @@ export function DemoInstrument({ svcId: svcIdIn, onSvc }: { svcId?: string; onSv
                 {sub === 'events' && <EventsView svc={svc} />}
                 {sub === 'capture' && <CaptureView key={svc.id} svc={svc} />}
                 {sub === 'timing' && <TimingView key={svc.id} svc={svc} />}
+                {sub === 'history' && <HistoryView key={svc.id} svc={svc} />}
               </div>
             </>
           ) : tab === 'packet' ? (
@@ -164,6 +167,7 @@ export function DemoInstrument({ svcId: svcIdIn, onSvc }: { svcId?: string; onSv
             <button key={s.id} type="button" className={s.id === svc.id ? 'on' : ''} aria-current={s.id === svc.id || undefined} onClick={() => setSvcId(s.id)}>
               {tone !== 'ok' && <i className={`dot ${tone}`} />}
               {s.name}
+              <small>2110</small>
             </button>
           );
         })}

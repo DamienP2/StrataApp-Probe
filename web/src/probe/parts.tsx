@@ -26,6 +26,8 @@ export interface Source {
   sender?: string;
   /** Écrite par une appli (`way` = `app`) : le nom de l'appli ; le libellé est « <appli> · <flux> ». */
   app?: string;
+  /** Une entrée UDP ou RTP multicast : son flux d'origine. */
+  raw?: string;
 }
 
 /** L'appli qui écrit une source (`way` = `app`) : donnée par le Core, sinon tirée du libellé
@@ -244,6 +246,23 @@ export function lostOf(io: IoStatus | null | undefined): number {
 export const KIND: Record<Source['kind'], string> = { sdi: 'SDI', '2110': 'ST 2110', audio: 'ST 2110', stream: 'Network stream', ndi: 'NDI', pattern: 'Test patterns', mxl: 'App' };
 /** Le type d'une source, tel qu'on le range dans la liste. */
 export const typeOf = (s: Source) => (s.way === 'app' ? (appOf(s) ?? t('App')) : s.key.startsWith('aes67/') ? 'AES67' : s.key.startsWith('ndi-in/') || s.kind === 'ndi' ? 'NDI' : t(KIND[s.kind]));
+/** Le type d'une source à côté de son nom (barre du bas, titre) : 2110, SDI, NDI, AES67, mire,
+ *  l'appli qui l'écrit ; pour un flux réseau, ce que le serveur en dit (`types` : SRT, HLS, UDP,
+ *  TS). */
+export const badgeOf = (s: Source, types?: Record<string, string>): string =>
+  s.way === 'app'
+    ? (appOf(s) ?? t('App'))
+    : s.key.startsWith('aes67/')
+      ? 'AES67'
+      : s.key.startsWith('ndi-in/') || s.kind === 'ndi'
+        ? 'NDI'
+        : s.kind === 'stream'
+          ? (types?.[s.key] ?? 'TS')
+          : s.kind === 'audio'
+            ? '2110'
+            : s.kind === 'pattern'
+              ? t('Test pattern')
+              : s.kind.toUpperCase();
 export const ORDER: string[] = ['sdi', '2110', 'audio', 'aes67', 'ndi', 'stream', 'pattern', 'mxl'];
 export const WAYS: Source['way'][] = ['in', 'out', 'app'];
 /** Les sources rangées par type (puis reçues, émises, des applications), dans l'ordre du menu. */

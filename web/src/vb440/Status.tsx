@@ -1,6 +1,7 @@
 // Status : la synthèse du service choisi. Essences (format, état de chaque chemin, sortie
 // reconstruite), PTP, alarmes actives et dernières entrées du journal, tirées de la même source
 // DEMO que les autres vues (une perte ou une coupure y apparaît au même instant).
+import type { ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Badge } from '@strata/ui';
 import { GAMUT_LABEL, TRANSFER_LABEL, essenceTone, flowBps, fmtBps, type Essence, type Flow, type Service } from './demo';
@@ -33,7 +34,8 @@ function PathCell({ f, now }: { f: Flow | undefined; now: number }) {
   );
 }
 
-export function StatusView({ svc, onEvents }: { svc: Service; onEvents?: () => void }) {
+/** `extra` : ce que l'analyse de Probe ajoute en LIVE (signal, réception, EPG), après le PTP. */
+export function StatusView({ svc, onEvents, extra }: { svc: Service; onEvents?: () => void; extra?: ReactNode }) {
   const now = useNow(250);
   const ess = svc.flows.map((f) => f.essence).filter((x, i, a) => a.indexOf(x) === i);
   const ptp = ptpAt(now);
@@ -119,6 +121,7 @@ export function StatusView({ svc, onEvents }: { svc: Service; onEvents?: () => v
           </tbody>
         </table>
       </section>
+      {extra}
       <section>
         <h3>
           Alarms <span className="vb-count">{alarms.length}</span>

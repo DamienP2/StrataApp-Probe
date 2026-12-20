@@ -1,6 +1,7 @@
 // Un faux Core pour les tests de la vue instrument : une source ST 2110 redondante (vidéo, son,
-// données), dont les compteurs avancent chaque seconde comme ceux de MTL, une source SDI sans flux
-// IP, une source réseau jamais reliée à Probe, et le PTP verrouillé. `loss()` ajoute une perte sur
+// données), dont les compteurs avancent chaque seconde comme ceux de MTL, une source de chaque
+// autre type sans flux IP (SDI, NDI, flux TS en SRT avec son EPG, flux UDP, mire), une source
+// réseau jamais reliée à Probe, et le PTP verrouillé. `loss()` ajoute une perte sur
 // Secondary (rattrapée par Primary).
 // Les paquets de la source sont aussi émis pour de vrai en multicast sur la boucle locale (les
 // interfaces média du Core sont `lo`) : l'analyseur passif de Probe les mesure (IAT, ST 2110-21,
@@ -150,7 +151,39 @@ function fakeCore() {
   const pk = sender(flows);
   const status = (key) => {
     const s = (Date.now() - t0) / 1000;
-    if (key !== '2110in/cam1') return { source: { key, label: 'SDI 1' }, ptp: { running: true, locked: true, domain: 127, portState: 'SLAVE', grandmaster: '00:90:f9:ff:fe:34:8f:7d', offsetNs: 9.5, pathDelayNs: 812.0 } };
+    const ptp = { running: true, locked: true, domain: 127, portState: 'SLAVE', grandmaster: '00:90:f9:ff:fe:34:8f:7d', offsetNs: 9.5, pathDelayNs: 812.0 };
+    const frames = Math.floor(s * 25);
+    if (key === 'sdi/0/1') return { source: { key, label: 'SDI 1' }, ptp, timecode: '10:00:00:00' };
+    if (key === 'ndi-in/GFX') return { source: { key, label: 'GFX' }, ptp, receiver: { state: 'running', format: '1080p25', frames, fps: 25, channels: 2, repeated: 0 } };
+    if (key === 'pattern/bars') return { source: { key, label: 'MIRE' }, ptp };
+    if (key === 'stream-in/paris' || key === 'stream-in/udp') {
+      // Un flux TS : SRT reçu par le Core (son lien), ou UDP multicast ; son service et son EPG.
+      const srt = key === 'stream-in/paris' ? { mode: 'caller', state: 'connected', peer: '10.0.0.1:9000', connections: 1, rttMs: 12, rateMbps: 8.1, linkMbps: 900, latencyMs: 120, bufferMs: 118, received: frames * 60, lost: 0, retransmitted: 0, dropped: 0, belated: 0, undecrypted: 0, history: [] } : null;
+      const start = Math.floor(Date.now() / 1000 / 3600) * 3600;
+      return {
+        source: { key },
+        ptp,
+        settling: false,
+        stream: {
+          state: 'running',
+          source: ['Video: h264 (High), yuv420p, 1920x1080, 25 fps', 'Audio: aac, 48000 Hz, stereo'],
+          format: '1080i25',
+          frames,
+          fps: 25,
+          audio: true,
+          decoder: 'cpu',
+          restarts: 0,
+          bufferMs: 400,
+          repeated: 0,
+          dropped: 0,
+          service: 'France Info',
+          provider: 'Strata Test',
+          epg: { now: { name: 'Le Journal', text: 'Les titres de l’actualité', start, duration: 3600 }, next: { name: 'La Météo', text: '', start: start + 3600, duration: 600 } },
+          srt,
+        },
+      };
+    }
+    if (key !== '2110in/cam1') return { source: { key, label: 'SDI 1' }, ptp };
     return {
       source: { key, label: 'CAM 1' },
       ptp: { running: true, locked: true, domain: 127, portState: 'SLAVE', grandmaster: '00:90:f9:ff:fe:34:8f:7d', offsetNs: 8 + Math.sin(s) * 3, pathDelayNs: 812 + Math.cos(s) * 2, jitterNs: 2.1, by: 'ptp4l' },
@@ -175,6 +208,10 @@ function fakeCore() {
   const sources = [
     { key: '2110in/cam1', label: 'CAM 1', kind: '2110', way: 'in', video: '2110/cam1', audio: ['2110/cam1a'], data: null },
     { key: 'sdi/0/1', label: 'SDI 1', kind: 'sdi', way: 'in', video: 'sdi/0/1', audio: ['sdi/0/1/audio'], data: null },
+    { key: 'ndi-in/GFX', label: 'GFX', kind: 'ndi', way: 'in', video: 'ndi-in/GFX', audio: ['ndi-in/GFX/audio'], data: null, onDemand: true },
+    { key: 'stream-in/paris', label: 'PARIS', kind: 'stream', way: 'in', video: 'stream-in/paris', audio: ['stream-in/paris/audio'], data: null, relay: 'tcp://127.0.0.1:1' },
+    { key: 'stream-in/udp', label: 'MULTICAST', kind: 'stream', way: 'in', video: 'stream-in/udp', audio: [], data: null, raw: 'tcp://127.0.0.1:1' },
+    { key: 'pattern/bars', label: 'MIRE', kind: 'pattern', way: 'in', video: 'pattern/bars', audio: ['pattern/bars/audio'], data: null },
     // Pas reliée à Probe : il ne la montre pas.
     { key: 'stream-in/lyon', label: 'LYON', kind: 'stream', way: 'in', video: 'stream-in/lyon', audio: [], data: null },
   ];

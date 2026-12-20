@@ -128,6 +128,11 @@ async function until(f, ms = 8000) {
     const flowsOf = await (await fetch(`${base}/api/instrument/flows?source=stream-in%2Flyon`)).json();
     ok('not linked: no instrument reading', flowsOf.core.ok === false || flowsOf.readAt === null);
     ok('not linked: shown nowhere', !(await (await fetch(`${base}/api/analyze/overview?keys=stream-in%2Flyon`)).text()).includes('LYON'));
+    // Une source de chaque type, reliée elle aussi : toutes dans la barre du bas.
+    for (const k of ['ndi-in/GFX', 'stream-in/paris', 'stream-in/udp', 'pattern/bars']) await add(k);
+    ok('every linked source listed', (await keys()).join() === '2110in/cam1,sdi/0/1,ndi-in/GFX,stream-in/paris,stream-in/udp,pattern/bars', (await keys()).join());
+    const types = (await (await fetch(`${base}/api/sources`)).json()).types;
+    ok('stream types from the Core', types['stream-in/paris'] === 'SRT' && types['stream-in/udp'] === 'UDP', JSON.stringify(types));
     for (const [tab, sub] of SCREENS) {
       const qs = `tab=${tab}${sub ? `&sub=${sub}` : ''}&paused`;
       const name = `${tab}${sub ? `-${sub}` : ''}`;
@@ -266,6 +271,52 @@ async function until(f, ms = 8000) {
     await page.click('.vb-tabs button:has-text("Packet Flow")');
     ok('Packet Flow empty', (await page.$$('.vb-pf-cloud')).length === 0);
     await shot('live-empty');
+    // ---------- Toutes les sources reliées, en bas, avec leur type ----------
+    await page.click('.vb-tabs button:has-text("Status")');
+    const bar = await page.$$eval('.vb-svcbar button', (l) => l.map((b) => `${b.dataset.source}=${b.dataset.type}=${b.querySelector('small')?.textContent}`));
+    ok('bar: all six sources with their type', bar.join() === ['2110in/cam1=2110=2110', 'sdi/0/1=SDI=SDI', 'ndi-in/GFX=NDI=NDI', 'stream-in/paris=SRT=SRT', 'stream-in/udp=UDP=UDP', 'pattern/bars=Mire=Mire'].join(), bar.join());
+    const TABS = ['Status', 'Network', 'Packet Flow', 'Video', 'Audio', 'Ancillary'];
+    for (const k of ['sdi/0/1', 'ndi-in/GFX', 'stream-in/paris', 'stream-in/udp', 'pattern/bars', '2110in/cam1']) {
+      await page.click(`.vb-svcbar button[data-source="${k}"]`);
+      const e0 = errors.length;
+      for (const tb of TABS) {
+        await page.click(`.vb-tabs button:has-text("${tb}")`);
+        await sleep(250);
+      }
+      const r = await rects(page);
+      ok(`select ${k}: every tab, no error, same frame`, errors.length === e0 && FRAME.slice(0, 5).every((_, i) => r[i] !== null), errors.slice(e0).join(' | '));
+      ok(`select ${k}: title says it`, ((await page.textContent('.vb-title')) ?? '').includes(await page.$eval(`.vb-svcbar button[data-source="${k}"] small`, (x) => x.textContent)));
+    }
+    await page.click('.vb-svcbar button[data-source="sdi/0/1"]');
+    await page.click('.vb-tabs button:has-text("Packet Flow")');
+    ok('not IP: Packet Flow « – » with its reason', ((await page.getAttribute('.vb-pf', 'title')) ?? '').includes('SDI') && (await page.$$('.vb-pf-none')).length >= 1);
+    // ---------- L'EPG d'un flux TS ----------
+    await page.click('.vb-svcbar button[data-source="stream-in/paris"]');
+    await page.click('.vb-tabs button:has-text("Status")');
+    ok('EPG: now and next in Status', await until(async () => /Le Journal[\s\S]*La Météo/.test((await page.textContent('[data-section="epg"]')) ?? '')), await page.textContent('[data-section="epg"]').catch(() => ''));
+    ok('EPG: service and provider', /France Info[\s\S]*Strata Test/.test((await page.textContent('[data-section="epg"]')) ?? ''));
+    ok('Input: the stream as received', /1080i25/.test((await page.textContent('[data-section="input"]')) ?? ''));
+    await shot('live-epg');
+    await page.click('.vb-tabs button:has-text("Ancillary")');
+    await page.click('.vb-subhead button:has-text("Data")');
+    ok('Ancillary › Data: programme guide', await until(async () => (await page.textContent('.vb-data')).includes('Le Journal')));
+    await page.click('.vb-tabs button:has-text("Network")');
+    await page.click('.vb-subhead button:has-text("Flows")');
+    ok('Network › Flows: the SRT link', await until(async () => /10\.0\.0\.1:9000/.test((await page.textContent('.vb-right')) ?? '')));
+    await shot('live-srt');
+    await page.click('.vb-subhead button:has-text("History")');
+    ok('Network › History: timeline', (await page.$$('.pb-tl')).length === 1);
+    await page.click('.vb-svcbar button[data-source="ndi-in/GFX"]');
+    await page.click('.vb-subhead button:has-text("Flows")');
+    ok('NDI: its reception in Network › Flows', await until(async () => /1080p25/.test((await page.textContent('.vb-right')) ?? '')));
+    // ---------- La coquille des applis Strata : rail, titre, utilisateur ----------
+    ok('rail: Probe, Mosaic, settings in the Core', (await page.$$('.vb-rail button')).length === 3 && (await page.$$('.vb-rail button.on')).length === 1);
+    ok('user menu in the top bar', ((await page.textContent('.st-topbar')) ?? '').includes('Développement'));
+    await page.click('.vb-rail button[aria-label="Mosaïque"]');
+    ok('rail: mosaic of every source', await until(async () => (await page.$$('.vb-mosaic-view')).length === 1 && (await page.$$('.vb-svcbar button')).length === 6));
+    await shot('mosaic');
+    await page.click('.vb-rail button[aria-label="Sonde"]');
+    await page.waitForSelector('.vb[data-provenance="LIVE"]');
     // ---------- Pas de DEMO dans l'appli ----------
     await page.click('.vb-prov-btn');
     ok('no DEMO in the menu', (await page.$$('[role="menuitem"]:has-text("DEMO")')).length === 0);

@@ -18,6 +18,104 @@ body {
   flex-direction: column;
   height: 100%;
 }
+/* La coquille des applis Strata : titre au centre de la barre du haut, rail des vues à gauche. */
+.vb-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.vb-title .st-badge {
+  font-weight: 600;
+}
+.vb-title-logo,
+.vb-logo {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: contain;
+  background: #fff;
+}
+.vb-warn {
+  display: inline-flex;
+  color: var(--warn);
+}
+.vb-frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.vb-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.vb-rail {
+  width: 52px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+  box-sizing: border-box;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+.vb-rail button {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.vb-rail button:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.vb-rail button.on {
+  background: var(--accent-soft);
+  color: var(--accent-2);
+}
+.vb-rail button.on::before {
+  content: '';
+  position: absolute;
+  left: -7px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.vb-rail-fill {
+  flex: 1;
+}
+.vb-rail-sep {
+  width: 24px;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+.vb-rail .vb-out {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  color: var(--accent-2);
+}
 /* L'horloge de la barre du haut : la provenance des mesures, son menu au clic. */
 .vb-prov {
   display: contents;
@@ -268,6 +366,23 @@ body {
   background: var(--vb-raised);
   color: var(--vb-accent-2);
   border-top-color: var(--vb-accent);
+}
+/* Le type de la source (2110, SDI, NDI, SRT…), comme dans l'ancienne barre : neutre. */
+.vb-svcbar button small {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--vb-text-3);
+}
+.vb-svcbar button.drag {
+  opacity: 0.45;
+}
+.vb-svcbar button.over {
+  box-shadow: inset 2px 0 0 var(--vb-text-3);
+}
+.vb-svcbar .vb-logo {
+  width: 16px;
+  height: 16px;
 }
 .vb .dot {
   display: inline-block;

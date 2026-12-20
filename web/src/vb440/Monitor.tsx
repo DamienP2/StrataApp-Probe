@@ -149,7 +149,7 @@ const CC_LABEL: Record<Cc, string> = { off: 'Off', '608': 'CEA-608', '708': 'CEA
 
 /** `picture` : l'image d'une source réelle (LIVE) à la place de la scène DEMO, `noSignal` : elle
  *  n'arrive pas ; `zebraOff` : le zébra n'est pas disponible (la raison). */
-export function Monitor({ svc, path, view, setView, full, setFull, picture, noSignal, zebraOff }: { svc: Service; path: Path; view: View; setView: (v: View) => void; full: boolean; setFull: (v: boolean) => void; picture?: ReactNode; noSignal?: boolean; zebraOff?: string }) {
+export function Monitor({ svc, path, view, setView, full, setFull, picture, noSignal, noSignalText, zebraOff }: { svc: Service; path: Path; view: View; setView: (v: View) => void; full: boolean; setFull: (v: boolean) => void; picture?: ReactNode; noSignal?: boolean; noSignalText?: string; zebraOff?: string }) {
   const now = useNow(250);
   const v = svc.video;
   const transfer = view.transfer ?? v?.transfer ?? 'sdr';
@@ -235,14 +235,14 @@ export function Monitor({ svc, path, view, setView, full, setFull, picture, noSi
             <b>ANC.</b>
             <div className="val">
               <i className={`dot ${tone('anc')}`} />
-              <span>{svc.anc ? 'IP' : '–'}</span>
+              <span>{svc.anc ? (svc.ancLabel ?? 'IP') : '–'}</span>
             </div>
           </div>
         </header>
         <div className="vb-mon-body">
           <div className="vb-pic">
             {picture ?? <canvas ref={cv} className="vb-pic-c" />}
-            {v && cut && <div className="vb-nosig">No signal</div>}
+            {v && cut && <div className="vb-nosig">{noSignalText ?? 'No signal'}</div>}
             {v && !cut && <Captions svc={svc} mode={ccAvail(view.cc) ? view.cc : 'off'} debug={view.ccDebug} />}
             <div className="vb-tools">
               {v && hdr && (

@@ -9,14 +9,15 @@ import { Segmented, SubTabs, openContextMenu, t } from '@strata/ui';
 import { usePoll } from '../../poll';
 import { useLive } from '../../probe/live';
 import { useGrade } from '../../probe/grade';
-import { TransportTab } from '../../probe/health';
-import { enc, nameOf, usePlayedLevels, type History, type Source, type State } from '../../probe/parts';
+import { TransportTab, gravityOf, ranked, type Gravity } from '../../probe/health';
+import { badgeOf, enc, nameOf, usePlayedLevels, type History, type Source, type State } from '../../probe/parts';
 import { SUBS, TABS, type Sub, type Tab } from '../DemoInstrument';
 import { FlowsView } from '../Flows';
 import { EventsView } from '../Events';
 import { TimingView } from '../Timing';
 import { PacketFlowView } from '../PacketFlow';
 import { StatusView } from '../Status';
+import { HistoryView, Legacy, SignalSections } from '../Signal';
 import { VideoTab } from '../video/VideoTab';
 import { AudioTab } from '../audio/AudioTab';
 import { AncTab } from '../anc/AncTab';
@@ -45,6 +46,22 @@ const q = new URLSearchParams(location.search);
 const pickTab = (v: string | null): Tab => (TABS.some(([k]) => k === v) ? (v as Tab) : 'network');
 const pickSub = (v: string | null): Sub => (SUBS.some(([k]) => k === v) ? (v as Sub) : 'flows');
 
+/** Une source sans flux IP (SDI, NDI, AES67 reçu par le Core, flux réseau, mire, appli) : ses
+ *  vues réseau ST 2110 n'ont rien à mesurer. */
+const ipSource = (s: Source) => s.kind === '2110';
+const NOT_IP: Record<string, string> = { sdi: 'SDI input: no IP flow', ndi: 'NDI: no ST 2110 flow', stream: 'Network stream: see Network › Flows', pattern: 'Test pattern: no IP flow', mxl: 'App flow: no IP flow', audio: 'No ST 2110 flow' };
+
+/** Le voyant de chaque onglet (comme l'ancienne sonde) : les alarmes en cours qui le concernent. */
+const TAB_CODES: Partial<Record<Tab, string[]>> = {
+  network: ['legLoss', 'lost', 'tsErrors', 'ptpUnlocked', 'flowDown'],
+  video: ['frozen', 'black', 'noPicture', 'gamut'],
+  audio: ['silence', 'noSound', 'clip', 'loudness', 'lipsync'],
+};
+function tabTone(st: State | null, tab: Tab): Gravity {
+  const al = ranked(st?.alarms);
+  return gravityOf(tab === 'status' ? al : al.filter((a) => TAB_CODES[tab]?.includes(a.code)));
+}
+
 /** Aucune source sur le serveur : la vue garde sa disposition, sans valeur. */
 const NONE: Source = { key: '', label: '–', kind: '2110', way: 'in', audio: [] };
 
@@ -61,7 +78,7 @@ function LivePicture({ video, view, playing, has }: { video: React.RefObject<HTM
   );
 }
 
-export function LiveInstrument({ src: srcIn, sources, dimDb, onSelect, bar, now: serverNow }: { src: Source | null; sources: Source[]; dimDb: number; onSelect: (key: string) => void; bar?: ReactNode; now: () => number }) {
+export function LiveInstrument({ src: srcIn, sources, types, dimDb, onSelect, bar, now: serverNow }: { src: Source | null; sources: Source[]; types?: Record<string, string>; dimDb: number; onSelect: (key: string) => void; bar?: ReactNode; now: () => number }) {
   const src = srcIn ?? NONE;
   const modeAll = useMode();
   const mode = modeAll === 'replay' ? 'replay' : 'live';
@@ -136,8 +153,9 @@ export function LiveInstrument({ src: srcIn, sources, dimDb, onSelect, bar, now:
   const pk = live && packets.data?.source === src.key ? packets.data : null;
   const ess = live && essences.data?.source === src.key ? essences.data : null;
   const svc = useMemo(
-    () => liveService({ src, snap: ctx.snap, snaps: ctx.snaps, st, log, levels, now: ctx.end, pk, ess, widgets: widgetSvcs }),
-    [src, ctx.snap, ctx.snaps, st, log, levels, ctx.end, pk, ess, widgetSvcs],
+    () => liveService({ src, snap: ctx.snap, snaps: ctx.snaps, st, log, levels, now: ctx.end, pk, ess, widgets: widgetSvcs, type: srcIn ? badgeOf(src, types) : undefined }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [src, ctx.snap, ctx.snaps, st, log, levels, ctx.end, pk, ess, widgetSvcs, srcIn && badgeOf(src, types)],
   );
   useEffect(() => provideFrames(svc.id, (w) => grabVideo(video.current, w)), [svc.id]);
   const [paths, setPaths] = useState<Path>('Auto');
@@ -151,7 +169,7 @@ export function LiveInstrument({ src: srcIn, sources, dimDb, onSelect, bar, now:
   const open = openSet ?? (firstVideo.find((f) => f.role === 'Secondary') ?? firstVideo[0] ? [(firstVideo.find((f) => f.role === 'Secondary') ?? firstVideo[0]).id] : []);
   const srcMenu = (e: MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu({ clientX: r.left, clientY: r.bottom + 4, currentTarget: e.currentTarget }, sources.length ? sources.map((s) => ({ label: nameOf(s), side: s.key === src.key ? '✓' : undefined, onClick: () => onSelect(s.key) })) : [{ note: t('No source') }]);
+    openContextMenu({ clientX: r.left, clientY: r.bottom + 4, currentTarget: e.currentTarget }, sources.length ? sources.map((s) => ({ label: `${nameOf(s)} · ${badgeOf(s, types)}`, side: s.key === src.key ? '✓' : undefined, onClick: () => onSelect(s.key) })) : [{ note: t('No source') }]);
   };
   const scopes = capability('video.scopes', mode, runtime);
   const capCap = capability('network.capture', mode, runtime);
@@ -159,7 +177,7 @@ export function LiveInstrument({ src: srcIn, sources, dimDb, onSelect, bar, now:
     if (tab === 'status') {
       return (
         <div className="vb-scroll">
-          <StatusView svc={svc} onEvents={() => (setTab('network'), setSub('events'))} />
+          <StatusView svc={svc} onEvents={() => (setTab('network'), setSub('events'))} extra={srcIn ? <SignalSections svc={svc} /> : undefined} />
         </div>
       );
     }
@@ -170,15 +188,23 @@ export function LiveInstrument({ src: srcIn, sources, dimDb, onSelect, bar, now:
             <SubTabs<Sub> items={SUBS.map(([id, label]) => ({ id, label }))} value={sub} onChange={setSub} />
           </div>
           <div className="vb-scroll">
-            {sub === 'flows' && (src.kind === 'stream' && live ? <div className="pb-pane">{<TransportTab src={src} st={st} h5={h5} />}</div> : <FlowsView key={svc.id} svc={svc} open={open} setOpen={setOpen} />)}
+            {sub === 'flows' &&
+              (live && !ipSource(src) ? (
+                <Legacy>
+                  <TransportTab src={src} st={st} h5={h5} />
+                </Legacy>
+              ) : (
+                <FlowsView key={svc.id} svc={svc} open={open} setOpen={setOpen} />
+              ))}
             {sub === 'capture' && <LiveCapture svc={svc} cap={capCap} />}
             {sub === 'timing' && <TimingView key={svc.id} svc={svc} />}
             {sub === 'events' && <EventsView svc={svc} />}
+            {sub === 'history' && <HistoryView key={svc.id} svc={svc} />}
           </div>
         </>
       );
     }
-    if (tab === 'packet') return <PacketFlowView key={svc.id} svc={svc} />;
+    if (tab === 'packet') return <PacketFlowView key={svc.id} svc={svc} off={srcIn && !ipSource(src) ? (NOT_IP[src.kind] ?? 'No IP flow') : undefined} />;
     if (tab === 'video') return <VideoTab svc={svc} path={path} view={view} setView={setView} off={scopes.status === 'available' ? undefined : (scopes.reason ?? 'Unavailable')} />;
     if (tab === 'audio') return <AudioTab svc={svc} />;
     return <AncTab svc={svc} />;
@@ -203,6 +229,7 @@ export function LiveInstrument({ src: srcIn, sources, dimDb, onSelect, bar, now:
             {TABS.map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
                 {label}
+                {live && tabTone(st, id) !== 'ok' && <i className={`dot ${tabTone(st, id) === 'error' ? 'bad' : 'warn'}`} />}
               </button>
             ))}
           </nav>
@@ -217,7 +244,8 @@ export function LiveInstrument({ src: srcIn, sources, dimDb, onSelect, bar, now:
               full={full}
               setFull={setFull}
               picture={<LivePicture video={video} view={view} playing={playing} has={!!svc.video} />}
-              noSignal={!playing}
+              noSignal={!playing || !!st?.settling || !!st?.disconnected}
+              noSignalText={st?.disconnected ? 'Not connected' : st?.settling ? 'Receiving…' : undefined}
               zebraOff="Zebra: not on the LIVE preview"
             />
           </aside>

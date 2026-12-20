@@ -1,22 +1,25 @@
-// La coquille de Probe : celle de la maquette (barre du haut de Strata, la vue instrument, la barre
-// des sources suivies en bas). L'horloge porte la provenance et son menu : source des mesures,
-// enregistrement, profil, vues (instrument, mosaïque), réglages, compte.
+// La coquille de Probe : celle des autres applis Strata (barre du haut avec le titre au centre,
+// l'horloge du serveur, le thème, l'utilisateur ; rail des vues à gauche : sonde, mosaïque,
+// réglages dans le Core), la vue instrument validée dans le reste, et en bas la barre des sources
+// reliées à Probe (Core › Routage), chacune avec son type. L'horloge porte la provenance des
+// mesures et son menu : source des mesures, enregistrement, profil.
 import { getPref, setPref, setPrefUser } from './prefs';
 import { useEffect, useState } from 'react';
-import { Bell, BellOff, Trash2, Wrench } from 'lucide-react';
-import { openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
+import { AlertTriangle, Bell, BellOff, LayoutGrid, Monitor, Wrench } from 'lucide-react';
+import { UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
 import type { Me } from './ProbeView';
 import { DemoControls, DemoInstrument, initialSvc } from './vb440/DemoInstrument';
-import { InstrumentShell, ThemeButton } from './vb440/Shell';
+import { serviceOf } from './vb440/demo';
+import { InstrumentShell, Rail, ShellTitle, ThemeButton } from './vb440/Shell';
 import { LiveInstrument } from './vb440/live/LiveInstrument';
 import { LiveControls, ProvenanceClock } from './vb440/live/Provenance';
 import { usePlayer, useMode } from './vb440/live/feed';
 import { setLiveTimeZone } from './vb440/live/parts';
 import { useServerTime } from './clock';
 import { MosaicView, type Settings } from './Views';
-import { SrcLogo, enc, kindIcon, nameOf, sourceGroups, type Overview, type Source } from './probe/parts';
+import { badgeOf, enc, nameOf, senderOf, type Overview, type Source } from './probe/parts';
 import { gravityOf } from './probe/health';
 
 export type View = 'probe' | 'mosaic';
@@ -34,6 +37,16 @@ export function App() {
   return <Main me={me} />;
 }
 
+interface SourceList {
+  sources: Source[];
+  /** Le type des flux réseau (SRT, HLS, UDP, TS), par clé. */
+  types?: Record<string, string>;
+  mxl: boolean;
+  watched: string[];
+  pinned?: string[];
+  quiet?: string[];
+}
+
 function Main({ me }: { me: Me }) {
   useLang();
   const asked = useMode();
@@ -42,7 +55,7 @@ function Main({ me }: { me: Me }) {
   const player = usePlayer();
   const server = useServerTime();
   const [demoSvc, setDemoSvc] = useState(initialSvc);
-  const list = usePoll<{ sources: Source[]; mxl: boolean; watched: string[]; pinned?: string[]; quiet?: string[] }>('/api/sources', 5000);
+  const list = usePoll<SourceList>('/api/sources', 5000);
   const settings = usePoll<Settings>('/api/settings', 10000);
   const [view, setView] = useState<View>(() => {
     const h = location.hash.slice(1) || getPref('view') || '';
@@ -72,18 +85,20 @@ function Main({ me }: { me: Me }) {
     setPref('view', view);
   }, [view]);
   const sources = list?.sources ?? [];
-  // La barre du bas et la mosaïque : les sources suivies, sinon les huit premières. Un changement
-  // (ordre, retrait, ajout, alarme au Core) s'affiche aussitôt, puis se relit avec la liste.
+  const types = list?.types ?? {};
+  // La barre du bas et la mosaïque : toutes les sources reliées à Probe, dans l'ordre rangé à la
+  // main (les autres à la suite, dans l'ordre des entrées). Un changement (ordre, alarme au Core)
+  // s'affiche aussitôt, puis se relit avec la liste.
   const canEdit = !!me.canEdit;
   const [order, setOrder] = useState<string[] | null>(null);
   const [quietOver, setQuietOver] = useState<string[] | null>(null);
   useEffect(() => setOrder(null), [JSON.stringify(list?.pinned)]);
   useEffect(() => setQuietOver(null), [JSON.stringify(list?.quiet)]);
-  const followed = order ?? list?.pinned ?? [];
+  const ranked = order ?? list?.pinned ?? [];
   const quiet = quietOver ?? list?.quiet ?? [];
-  const keys = followed.length ? followed : sources.slice(0, 8).map((s) => s.key);
-  const pinned = keys.map((k) => sources.find((s) => s.key === k)).filter(Boolean) as Source[];
-  const savePins = (next: string[]) => {
+  const keys = [...ranked.filter((k) => sources.some((s) => s.key === k)), ...sources.map((s) => s.key).filter((k) => !ranked.includes(k))];
+  const linked = keys.map((k) => sources.find((s) => s.key === k)!);
+  const saveOrder = (next: string[]) => {
     setOrder(next);
     void api('PUT', '/api/pins', { pinned: next }).catch(() => setOrder(null));
   };
@@ -92,15 +107,10 @@ function Main({ me }: { me: Me }) {
     setQuietOver(next);
     void api('PUT', '/api/pins', { quiet: next }).catch(() => setQuietOver(null));
   };
-  // Le menu d'une source suivie : son alarme au Core, la retirer.
-  const pinMenu = (s: Source): MenuEntry[] => {
-    const entries: MenuEntry[] = [{ note: s.label }];
-    if (followed.includes(s.key)) {
-      const on = !quiet.includes(s.key);
-      entries.push({ label: t('Alarm to the Core'), icon: on ? <Bell size={14} /> : <BellOff size={14} />, side: on ? t('On') : t('Off'), disabled: settings?.coreAlerts === false, onClick: () => setAlarm(s.key, !on) });
-    }
-    entries.push('sep', { label: t('Remove from the watched sources'), icon: <Trash2 size={14} />, danger: true, onClick: () => unpin(s.key) });
-    return entries;
+  // Le menu d'une source : son type, son alarme au Core.
+  const srcMenu = (s: Source): MenuEntry[] => {
+    const on = !quiet.includes(s.key);
+    return [{ note: `${s.label} · ${badgeOf(s, types)}` }, { label: t('Alarm to the Core'), icon: on ? <Bell size={14} /> : <BellOff size={14} />, side: on ? t('On') : t('Off'), disabled: settings?.coreAlerts === false, onClick: () => setAlarm(s.key, !on) }];
   };
   const [dragged, setDragged] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -108,14 +118,14 @@ function Main({ me }: { me: Me }) {
     if (k === target) return;
     const next = keys.filter((x) => x !== k);
     next.splice(next.indexOf(target) + (keys.indexOf(k) < keys.indexOf(target) ? 1 : 0), 0, k);
-    savePins(next);
+    saveOrder(next);
   };
   // En REPLAY : la source de l'enregistrement (même si le serveur ne l'a plus).
   const recSrc: Source | undefined = mode === 'replay' && player ? (sources.find((s) => s.key === player.rec.source) ?? { key: player.rec.source, label: player.rec.label, kind: '2110', way: 'in', audio: [] }) : undefined;
-  const src = recSrc ?? sources.find((s) => s.key === key) ?? pinned[0] ?? sources[0];
+  const src = recSrc ?? sources.find((s) => s.key === key) ?? linked[0];
   const demo = view === 'probe' && mode === 'demo';
-  // Le voyant de chaque source suivie, dans la barre du bas.
-  const ov = usePoll<Overview>(view === 'probe' && pinned.length ? `/api/analyze/overview?keys=${enc(pinned.map((s) => s.key).join(','))}` : null, 2000);
+  // Le voyant de chaque source, dans la barre du bas.
+  const ov = usePoll<Overview>(view === 'probe' && linked.length ? `/api/analyze/overview?keys=${enc(keys.join(','))}` : null, 2000);
   const gravity = (k: string) => gravityOf(ov?.sources.find((x) => x.source.key === k)?.alarms);
   const open = (k: string) => {
     setKey(k);
@@ -126,91 +136,107 @@ function Main({ me }: { me: Me }) {
     }
     setView('probe');
   };
-  const pin = (k: string) => {
-    if (!keys.includes(k)) savePins([...keys, k]);
-    open(k);
-  };
-  const unpin = (k: string) => savePins(keys.filter((x) => x !== k));
-  // Le « + » : les sources du Core pas encore suivies, rangées par type.
-  const addMenu = (): MenuEntry[] => {
-    const entries: MenuEntry[] = [];
-    for (const [group, items] of sourceGroups(sources.filter((s) => !keys.includes(s.key)))) {
-      if (entries.length) entries.push('sep');
-      entries.push({ note: group });
-      for (const s of items) entries.push({ label: nameOf(s), icon: s.logo ? <SrcLogo s={s} size={14} /> : kindIcon(s), onClick: () => pin(s.key) });
-    }
-    return entries.length ? entries : [{ note: t('Every source is already watched') }];
-  };
   const toggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark';
     setTheme(next);
     setThemeState(next);
   };
-  // Ce que l'horloge de la barre du haut ajoute à son menu : les vues, les réglages, le compte.
-  const more = (): MenuEntry[] => [
-    { label: t('Probe'), side: view === 'probe' ? '✓' : undefined, onClick: () => setView('probe') },
-    { label: t('Mosaic'), side: view === 'mosaic' ? '✓' : undefined, onClick: () => setView('mosaic') },
-    ...(toCore ? [{ label: t('Settings (in Strata Core)'), icon: <Wrench size={14} />, onClick: toCore }] : []),
-    'sep',
-    { note: me.user.display || me.user.name },
-    { label: t('Sign out'), onClick: () => (location.href = '/') },
-  ];
-  // La barre des sources suivies, en bas (celle des services de la maquette) : un voyant si la
-  // source est en défaut ; glisser pour ranger, clic droit pour le menu, clic droit sur la barre
-  // pour en ajouter une.
+  // La barre des sources reliées, en bas (celle des services de la maquette) : le logo, le nom,
+  // le type, un voyant si la source est en défaut ; glisser pour ranger, clic droit pour le menu.
   const bar = (
-    <nav className="vb-svcbar" aria-label={t('Watched sources')} onContextMenu={canEdit ? (e) => e.target === e.currentTarget && openContextMenu(e, addMenu()) : undefined}>
-      {pinned.map((s) => (
-        <button
-          key={s.key}
-          type="button"
-          draggable={canEdit}
-          className={`${view === 'probe' && s.key === src?.key ? 'on' : ''}${dragged === s.key ? ' drag' : ''}${over === s.key && dragged && dragged !== s.key ? ' over' : ''}`}
-          aria-current={(view === 'probe' && s.key === src?.key) || undefined}
-          onClick={() => open(s.key)}
-          onContextMenu={canEdit ? (e) => (e.stopPropagation(), openContextMenu(e, pinMenu(s))) : undefined}
-          onDragStart={(e) => {
-            setDragged(s.key);
-            e.dataTransfer.effectAllowed = 'move';
-            e.dataTransfer.setData('text/plain', s.key);
-          }}
-          onDragOver={(e) => {
-            if (!dragged) return;
-            e.preventDefault();
-            setOver(s.key);
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            if (dragged) moveTo(dragged, s.key);
-            setDragged(null);
-            setOver(null);
-          }}
-          onDragEnd={() => {
-            setDragged(null);
-            setOver(null);
-          }}
-        >
-          {gravity(s.key) !== 'ok' && <i className={`dot ${gravity(s.key) === 'error' ? 'bad' : 'warn'}`} />}
-          {nameOf(s)}
-        </button>
-      ))}
+    <nav className="vb-svcbar" aria-label={t('Sources')}>
+      {linked.map((s) => {
+        const g = gravity(s.key);
+        const badge = <small>{badgeOf(s, types)}</small>;
+        return (
+          <button
+            key={s.key}
+            type="button"
+            draggable={canEdit}
+            data-source={s.key}
+            data-type={badgeOf(s, types)}
+            className={`${view === 'probe' && s.key === src?.key ? 'on' : ''}${dragged === s.key ? ' drag' : ''}${over === s.key && dragged && dragged !== s.key ? ' over' : ''}`}
+            aria-current={(view === 'probe' && s.key === src?.key) || undefined}
+            title={senderOf(s) ?? undefined}
+            onClick={() => open(s.key)}
+            onContextMenu={(e) => openContextMenu(e, srcMenu(s))}
+            onDragStart={(e) => {
+              setDragged(s.key);
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', s.key);
+            }}
+            onDragOver={(e) => {
+              if (!dragged) return;
+              e.preventDefault();
+              setOver(s.key);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragged) moveTo(dragged, s.key);
+              setDragged(null);
+              setOver(null);
+            }}
+            onDragEnd={() => {
+              setDragged(null);
+              setOver(null);
+            }}
+          >
+            {g !== 'ok' && <i className={`dot ${g === 'error' ? 'bad' : 'warn'}`} />}
+            {s.logo && <img className="vb-logo" src={s.logo} alt="" />}
+            {s.way === 'app' && badge}
+            {nameOf(s)}
+            {s.way !== 'app' && badge}
+          </button>
+        );
+      })}
     </nav>
   );
-  const clock = <ProvenanceClock mode={mode} source={src?.key} label={src?.label} now={server.now} tz={server.tz} more={more} />;
-  const controls = mode === 'demo' ? <DemoControls svcId={demoSvc} /> : <LiveControls mode={mode} />;
+  // Le titre au centre de la barre du haut : la source (logo, nom, type), ou la vue.
+  const title =
+    view === 'mosaic' ? (
+      <ShellTitle name={t('Mosaic')} />
+    ) : demo ? (
+      <ShellTitle name={serviceOf(demoSvc).name} badge="2110" />
+    ) : src ? (
+      <ShellTitle logo={src.logo} name={nameOf(src)} badge={badgeOf(src, types)} badgeFirst={src.way === 'app'} />
+    ) : null;
+  const rail = (
+    <Rail
+      items={[
+        { id: 'probe', label: t('Probe'), icon: Monitor, on: view === 'probe', onClick: () => setView('probe') },
+        { id: 'mosaic', label: t('Mosaic'), icon: LayoutGrid, on: view === 'mosaic', onClick: () => setView('mosaic') },
+      ]}
+      out={toCore ? { id: 'settings', label: t('Settings (in Strata Core)'), icon: Wrench, onClick: toCore } : null}
+    />
+  );
+  const clock = <ProvenanceClock mode={mode} server={me.server} source={src?.key} label={src?.label} now={server.now} tz={server.tz} />;
+  const controls =
+    mode === 'demo' ? (
+      <DemoControls svcId={demoSvc} />
+    ) : (
+      <>
+        {list && !list.mxl && (
+          <span className="vb-warn" title={t('MXL is not available: the probe needs it.')} aria-label={t('MXL is not available: the probe needs it.')}>
+            <AlertTriangle size={16} />
+          </span>
+        )}
+        <LiveControls mode={mode} />
+      </>
+    );
+  const user = <UserMenu name={me.user.display || me.user.name} role={me.user.admin ? t('Server administrator') : undefined} named onSignOut={() => (location.href = me.cockpit ? `${me.cockpit}?logout=1` : '/')} />;
   return (
-    <InstrumentShell controls={controls} theme={<ThemeButton light={theme === 'light'} onToggle={toggleTheme} title={t('Theme')} />} clock={clock}>
+    <InstrumentShell title={title} controls={controls} theme={<ThemeButton light={theme === 'light'} onToggle={toggleTheme} title={t('Theme')} />} clock={clock} user={user} rail={rail}>
       {view === 'probe' ? (
         demo ? (
           <DemoInstrument svcId={demoSvc} onSvc={setDemoSvc} />
         ) : (
-          <LiveInstrument key={mode} src={src ?? null} sources={sources} dimDb={settings?.dimDb ?? -20} onSelect={open} bar={bar} now={server.now} />
+          <LiveInstrument key={mode} src={src ?? null} sources={linked} types={types} dimDb={settings?.dimDb ?? -20} onSelect={open} bar={bar} now={server.now} />
         )
       ) : (
         <div className="vb vb-mosaic-view">
           <div className="vb-body">
             <MosaicView
-              keys={pinned.map((s) => s.key)}
+              keys={keys}
               current={src?.key ?? ''}
               onSelect={(k) => {
                 setKey(k);
@@ -222,7 +248,7 @@ function Main({ me }: { me: Me }) {
               }}
               onOpen={open}
               onMove={canEdit ? moveTo : undefined}
-              menu={canEdit ? pinMenu : undefined}
+              menu={srcMenu}
             />
           </div>
           {bar}
@@ -231,3 +257,4 @@ function Main({ me }: { me: Me }) {
     </InstrumentShell>
   );
 }
+

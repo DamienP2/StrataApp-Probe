@@ -1,9 +1,9 @@
-// La provenance des mesures, dans l'horloge de la barre du haut (comme la maquette) : son nom dit
-// LIVE, DEMO ou REPLAY, et « Stale » avec l'âge quand une mesure LIVE n'est plus actuelle. Un
-// clic : changer de source, enregistrer les mesures LIVE, ouvrir un enregistrement, le profil de
-// capacités, puis ce que l'appli ajoute (vues, réglages, compte).
+// La provenance des mesures, dans l'horloge de la barre du haut (celle des autres applis Strata) :
+// en direct, le nom du serveur ; sinon DEMO ou REPLAY ; « Stale » avec l'âge quand une mesure
+// LIVE n'est plus actuelle. Un clic : changer de source, enregistrer les mesures LIVE, ouvrir un
+// enregistrement, le profil de capacités.
 import { useRef, type MouseEvent } from 'react';
-import { Pause, Play, Zap } from 'lucide-react';
+import { Pause, Play } from 'lucide-react';
 import { openContextMenu, toast, type MenuEntry } from '@strata/ui';
 import { sim } from '../sim';
 import { ClockButton } from '../Shell';
@@ -12,7 +12,7 @@ import { hhmmssLocal } from './parts';
 import { activeProfile, saveProfile } from './capability';
 import { catalog, type CapabilityProfile } from '../../probe/caps';
 
-export function ProvenanceClock({ mode, source, label, now, tz, more }: { mode: Mode; source?: string; label?: string; now?: () => number; tz?: string; more?: () => MenuEntry[] }) {
+export function ProvenanceClock({ mode, server, source, label, now, tz, more }: { mode: Mode; server?: string; source?: string; label?: string; now?: () => number; tz?: string; more?: () => MenuEntry[] }) {
   const file = useRef<HTMLInputElement | null>(null);
   const s = useStaleness();
   const stale = mode === 'live' && s.stale;
@@ -31,7 +31,7 @@ export function ProvenanceClock({ mode, source, label, now, tz, more }: { mode: 
   const clock = mode === 'demo' ? { now: sim.now, tz: 'Europe/Paris', title: 'Heure simulée' } : mode === 'replay' ? { now: replayPos, tz, title: 'Recording' } : { now, tz, title: s.error ?? 'Server time' };
   return (
     <span className="vb-prov" data-mode={mode} data-stale={stale ? '1' : undefined}>
-      <ClockButton name={MODE_LABEL[mode]} now={clock.now} tz={clock.tz} title={clock.title} stale={stale ? staleText(s.age) : null} onMenu={menu} />
+      <ClockButton name={mode === 'live' ? server || MODE_LABEL.live : MODE_LABEL[mode]} now={clock.now} tz={clock.tz} title={clock.title} stale={stale ? staleText(s.age) : null} onMenu={menu} />
       <input
         ref={file}
         type="file"
@@ -54,19 +54,16 @@ export function ProvenanceClock({ mode, source, label, now, tz, more }: { mode: 
   );
 }
 
-/** Les deux commandes de la barre du haut hors DEMO, à la place des incidents et de la pause :
- *  en REPLAY, lecture / pause et la position ; en LIVE, désactivées (le motif au survol). */
+/** En REPLAY, dans la barre du haut : la position, lecture / pause. Rien en LIVE (la barre des
+ *  autres applis). */
 export function LiveControls({ mode }: { mode: Exclude<Mode, 'demo'> }) {
   const p = usePlayer();
-  const replay = mode === 'replay' && !!p;
+  if (mode !== 'replay' || !p) return null;
   return (
     <>
-      {replay && <ReplayBar />}
-      <button type="button" className="st-icon-btn ghost" disabled title="Not in LIVE" aria-label="Incidents">
-        <Zap size={16} />
-      </button>
-      <button type="button" className="st-icon-btn ghost" disabled={!replay} title={replay ? (p.playing ? 'Pause' : 'Play') : 'LIVE: always running'} aria-label={replay && p.playing ? 'Pause' : 'Play'} onClick={() => replay && replayPlay(!p.playing)}>
-        {replay && p.playing ? <Pause size={16} /> : <Play size={16} />}
+      <ReplayBar />
+      <button type="button" className="st-icon-btn ghost" title={p.playing ? 'Pause' : 'Play'} aria-label={p.playing ? 'Pause' : 'Play'} onClick={() => replayPlay(!p.playing)}>
+        {p.playing ? <Pause size={16} /> : <Play size={16} />}
       </button>
     </>
   );

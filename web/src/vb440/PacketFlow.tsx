@@ -147,7 +147,7 @@ function Split({ svc, e, now }: { svc: Service; e: Essence; now: number }) {
   );
 }
 
-function Center({ svc, e }: { svc: Service; e: Essence }) {
+function Center({ svc, e, off }: { svc: Service; e: Essence; off?: string }) {
   const now = useNow(250);
   const pr = protection(svc, e, now);
   const d = pathDiffUs(svc, e, now);
@@ -160,8 +160,8 @@ function Center({ svc, e }: { svc: Service; e: Essence }) {
       </div>
       <div className="vb-pf-k">
         <label>Protection status</label>
-        <Badge tone={pr.tone === 'none' ? undefined : pr.tone}>{pr.status}</Badge>
-        {pr.since !== null && <span className="since">since {dateTime(pr.since)}</span>}
+        {off ? <b>–</b> : <Badge tone={pr.tone === 'none' ? undefined : pr.tone}>{pr.status}</Badge>}
+        {!off && pr.since !== null && <span className="since">since {dateTime(pr.since)}</span>}
       </div>
       <div className="vb-pf-k">
         <label>Recoverable loss</label>
@@ -190,7 +190,8 @@ function Center({ svc, e }: { svc: Service; e: Essence }) {
   );
 }
 
-export function PacketFlowView({ svc }: { svc: Service }) {
+/** `off` : la source n'a pas de flux IP (SDI, NDI, flux réseau…) : « – » et le motif au survol. */
+export function PacketFlowView({ svc, off }: { svc: Service; off?: string }) {
   const ess = svc.flows.map((f) => f.essence).filter((x, i, a) => a.indexOf(x) === i);
   const [e0, setE] = useState<Essence>(chosen[svc.id] && ess.includes(chosen[svc.id]) ? chosen[svc.id] : ess[0]);
   // Les essences d'une source réelle arrivent avec la première mesure.
@@ -202,7 +203,7 @@ export function PacketFlowView({ svc }: { svc: Service }) {
   const now = useNow(250);
   const [p, s] = pair(svc, e);
   return (
-    <div className="vb-pf">
+    <div className="vb-pf" title={off}>
       <div className="vb-subhead">
         <SubTabs<Essence> items={ess.map((x) => ({ id: x, label: label(svc, x) }))} value={e} onChange={pick} />
       </div>
@@ -215,8 +216,8 @@ export function PacketFlowView({ svc }: { svc: Service }) {
         <span className="t">Secondary</span>
       </div>
       <div className="vb-pf-body">
-        <div className="vb-pf-col">{p && <Cloud key={p.id} svc={svc} f={p} side="right" />}</div>
-        <Center svc={svc} e={e} />
+        <div className="vb-pf-col">{p ? <Cloud key={p.id} svc={svc} f={p} side="right" /> : off ? <div className="vb-pf-none">–</div> : null}</div>
+        <Center svc={svc} e={e} off={off} />
         <div className="vb-pf-col">{s ? <Cloud key={s.id} svc={svc} f={s} side="left" /> : <div className="vb-pf-none">–</div>}</div>
       </div>
     </div>

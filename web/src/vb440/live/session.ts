@@ -2,6 +2,7 @@
 // une session de mesure qui ne calcule rien elle-même et rend ce que Probe mesure (niveaux par
 // canal, sonie momentanée, court terme et intégrée, LRA, crête vraie, phase). Ce que Probe ne
 // donne pas reste NaN ou null : les vues affichent « – ».
+import { api } from '../../api';
 import { Hist } from '../audio/bs1770';
 import { Session, blockAt } from '../audio/demo-audio';
 import type { Service } from '../demo';
@@ -45,6 +46,13 @@ export class LiveSession extends Session {
       L.hi = new Given(() => this.sound()?.integrated ?? null);
       L.hs = new Given(() => this.sound()?.lra ?? null);
     });
+  }
+
+  /** Reset : aussi la sonie intégrée et la LRA que Probe mesure (comme l'ancienne sonde). */
+  reset(gi: number, now: number) {
+    super.reset(gi, now);
+    const key = this.svc.id.replace(/^live:/, '');
+    if (key) void api('POST', `/api/analyze/reset?source=${encodeURIComponent(key)}`).catch(() => undefined);
   }
 
   /** Range la sonie de Probe dans les blocs écoulés (les courbes et le radar la relisent). */

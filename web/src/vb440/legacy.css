@@ -1,0 +1,76 @@
+/* Les panneaux repris de l'ancienne sonde (transport, historique, phase, spectre, données) dans
+   la vue instrument : ses couleurs prises dans les jetons de Strata (clair et sombre), bordures
+   neutres. */
+.pr.vb-legacy {
+  --pr-bg: var(--bg);
+  --pr-pn: var(--panel);
+  --pr-line: var(--line);
+  --pr-line2: var(--line-2, var(--line));
+  --pr-text: var(--text);
+  --pr-hi: var(--text);
+  --pr-dim: var(--text-2);
+  --pr-dim2: var(--text-3);
+  --pr-g: var(--ok);
+  --pr-a: var(--warn);
+  --pr-r: var(--err);
+  --pr-acc: var(--accent-2);
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font);
+  color-scheme: inherit;
+}
+.pr.vb-legacy .pr-pn {
+  border-radius: 8px;
+}
+
+/* Status › Signal, Input, EPG */
+.vb-st-meas {
+  margin: 0 12px;
+  background: var(--vb-row);
+  border: 1px solid var(--vb-line);
+  border-radius: 6px;
+}
+.vb-st-meas .v.warn {
+  color: var(--vb-warn);
+}
+.vb-st-meas .v.bad {
+  color: var(--vb-err-text);
+}
+.vb-st-epg td.nm {
+  width: 90px;
+  color: var(--vb-text-2);
+}
+.vb-epg {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.vb-epg-bar {
+  display: inline-block;
+  width: 120px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--vb-line-2);
+  overflow: hidden;
+}
+.vb-epg-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--vb-text-3);
+}
+.vb-epg-text {
+  white-space: normal !important;
+}
+
+/* Ancillary › Data */
+.vb-data {
+  display: flex;
+  flex-direction: column;
+  padding-top: 12px;
+}
+.vb-data-tbl tr.dim td {
+  color: var(--vb-text-3);
+}
