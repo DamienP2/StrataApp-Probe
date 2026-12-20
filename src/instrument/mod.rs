@@ -420,23 +420,40 @@ async fn flows(
     Ok(Json(v))
 }
 
+/// Ce que cette machine permet en LIVE : le Core répond, MXL est ouvert, la capture brute
+/// (CAP_NET_RAW) est possible. Bloquant (appel au Core).
+pub struct Machine {
+    pub core: bool,
+    pub mxl: bool,
+    pub raw: bool,
+}
+
+pub fn machine(s: &App) -> Machine {
+    let core = s.core.sources().is_ok();
+    let raw = unsafe {
+        let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW | libc::SOCK_CLOEXEC, 0);
+        if fd >= 0 {
+            libc::close(fd);
+        }
+        fd >= 0
+    };
+    Machine {
+        core,
+        mxl: s.mxl().is_some(),
+        raw,
+    }
+}
+
 /// Ce que cette machine permet en LIVE (au moment de la demande).
 async fn runtime(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
     let s2 = s.clone();
     let v = blocking(move || {
-        let core = s2.core.sources().is_ok();
-        let raw = unsafe {
-            let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW | libc::SOCK_CLOEXEC, 0);
-            if fd >= 0 {
-                libc::close(fd);
-            }
-            fd >= 0
-        };
+        let m = machine(&s2);
         json!({
             "now": now_ms(),
-            "core": core,
-            "mxl": s2.mxl().is_some(),
-            "capture": { "ok": raw, "reason": if raw { Value::Null } else { json!("Capture needs the CAP_NET_RAW capability (strata-probe)") } },
+            "core": m.core,
+            "mxl": m.mxl,
+            "capture": { "ok": m.raw, "reason": if m.raw { Value::Null } else { json!(CAPTURE_REASON) } },
             "captureStore": capture::STORE_BYTES,
             "captureUsed": s2.instruments.captures.used(),
         })
@@ -444,6 +461,8 @@ async fn runtime(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>>
     .await?;
     Ok(Json(v))
 }
+
+pub const CAPTURE_REASON: &str = "Capture needs the CAP_NET_RAW capability (strata-probe)";
 
 async fn list_captures(State(s): State<Arc<App>>, _me: User) -> Json<Value> {
     let c = &s.instruments.captures;

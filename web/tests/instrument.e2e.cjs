@@ -95,6 +95,16 @@ async function until(f, ms = 8000) {
       ok('New Capture disabled with its reason', (await go.isDisabled()) && (await page.textContent('.vb-cap-go')).includes('CAP_NET_RAW'));
     }
     await shot('live-capture');
+    // ---------- Profil de capacités (catalogue) ----------
+    const caps0 = await (await fetch(`${base}/api/caps`)).json();
+    ok('caps: datasheet profile by default', caps0.active.document === 'TECH_SPECS' && !caps0.active.options.includes('JPEGXS-OPT'));
+    ok('caps: runtime from the machine', caps0.runtime.features.includes('core') === rt.core && caps0.runtime.features.includes('capture') === rt.capture.ok);
+    await page.click('.vb-prov-btn');
+    await page.click('[role="menuitem"]:has-text("JPEGXS-OPT")');
+    ok('caps: option set from the menu', await until(async () => (await (await fetch(`${base}/api/caps`)).json()).active.options.includes('JPEGXS-OPT')));
+    await page.click('.vb-prov-btn');
+    await page.click('[role="menuitem"]:has-text("JPEGXS-OPT")');
+    ok('caps: option cleared', await until(async () => !(await (await fetch(`${base}/api/caps`)).json()).active.options.includes('JPEGXS-OPT')));
     // ---------- REPLAY : un enregistrement des mesures LIVE, relu ----------
     await page.click('.vb-prov-btn');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[role="menuitem"]:has-text("Save recording")')]);

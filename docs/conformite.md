@@ -42,7 +42,10 @@ Légende résultat : **OK** = test automatique passant (logique) ; **ouvert** = 
 | C30 | ST 337 : types listés, annexe A distinguée sur PCM (§6) | les deux | PDF p.12 | `st337DataTypes`, `st337a` | `anc.json` ST 337 ×6 | OK | — | — |
 | C31 | S-ADM ST 2116 / ST 2127-2/-10, association aux programmes (§6) | les deux | PDF p.12 | `sadm2116`, `sadm2127` | `anc.json` S-ADM ×5 | OK (structure) | — | E19 : édition à vérifier |
 | C32 | IPMX TR-10 : une ligne par partie, version, dépendances (§3) | les deux | fiche « Supported standards » | `ipmxParts` | schéma | partiel | banc IPMX | E24 |
-| C33 | API serveur `GET /api/caps`, `POST /api/caps/evaluate` (périmètre) | — | — | `src/caps/api.rs` | compilation, clippy ; tests de la logique appelée | OK | — | pas de test HTTP de bout en bout |
+| C33 | API serveur `GET /api/caps`, `POST /api/caps/evaluate` (périmètre) | — | — | `src/caps/api.rs`, monté à côté de `/api/instrument/*` | `tests/instrument.e2e.cjs` (profil par défaut, runtime de la machine, profil changé puis rétabli) | OK | — | — |
+| C37 | Vue instrument branchée sur le catalogue : chaque instrument → une opération, statut et motif (profil, option, matériel, implémentation) | les deux | — | `web/src/vb440/live/capability.ts` | `capability.test.ts` (11) ; e2e (IAT, ST 2110-21, MXL, CAP_NET_RAW, REPLAY) | OK | — | requêtes représentatives (1080p50 4:2:2 10 bits, PCM 24 bits 48 kHz stéréo) |
+| C38 | Runtime réel : Core, MXL, capture brute (CAP_NET_RAW) déclarés au catalogue ; heure d'arrivée par paquet absente → « matériel absent » | — | — | `src/instrument/mod.rs` `machine()`, `src/caps/api.rs` `server_runtime` | e2e « caps: runtime from the machine » | OK | — | — |
+| C39 | Choix du profil et des options (réglage persistant, administrateurs) | — | — | menu de provenance (`Provenance.tsx`), réglages du Core (`src/strata.rs`) | e2e « caps: option set from the menu » | OK | — | sessions IV-OPT : réglages du Core seulement |
 | C34 | ST 2022-7 A / B / reconstruit ; perte A récupérée, commune, PTP (§3, §7.7) | — | contrat | hors périmètre (backend de mesure) | — | ouvert | banc | autre agent |
 | C35 | PTP, NMOS IS-04/05/07/09, RP 2110-25, mesures par flux (§3) | — | fiche | hors périmètre (backend de mesure) | — | ouvert | banc | autre agent |
 | C36 | Fiche appliance (§2) | — | fiche | — | — | hors périmètre (livraison logicielle) | — | voir ecarts.md |
@@ -63,6 +66,7 @@ npm ci
 npm run typecheck
 npm run test                    # vitest : catalogue, evaluateCapability, budgets, réservations, générateur, mixage, cadences, ANC
 npm run build
+cargo build --release && npm run test:e2e   # vue instrument + /api/caps sur le binaire (Playwright, faux Core)
 
 # Régénérer les attendus d'evaluate.json après une évolution voulue du catalogue (à relire avant commit)
 CAPS_UPDATE_FIXTURES=1 npx vitest run
@@ -71,8 +75,8 @@ CAPS_UPDATE_FIXTURES=1 npx vitest run
 ## Bilan chiffré
 
 - Règles du catalogue : 67 règles d'opération (TS 35, FW 32), 10 entrées de mixage, 19 décodeurs ANC, 5 options, 2 profils, 16 transports, 8 parties TR-10.
-- Exigences ci-dessus : 36 ; couvertes par un test logique passant : 31 ; partielles : 1 (C32) ; ouvertes faute de banc ou hors périmètre : 4 (C34–C36, et la part physique de C11/C23/C26).
-- Tests : TypeScript 238 (vitest) ; Rust 10 tests de catalogue (dont 92 cas d'évaluation, 15 budgets, 9 séquences de réservation, 12 plans de générateur, 56 paquets ANC, 10 matrices, fixtures de cadences, 32 fils concurrents) — les deux sur les mêmes fixtures.
+- Exigences ci-dessus : 39 ; couvertes par un test passant : 34 ; partielles : 1 (C32) ; ouvertes faute de banc ou hors périmètre : 4 (C34–C36, et la part physique de C11/C23/C26).
+- Tests : TypeScript 249 (vitest, dont 11 sur la vue branchée) ; bout en bout 37 (`npm run test:e2e`, dont 4 sur les capacités) ; Rust 10 tests de catalogue (dont 92 cas d'évaluation, 15 budgets, 9 séquences de réservation, 12 plans de générateur, 56 paquets ANC, 10 matrices, fixtures de cadences, 32 fils concurrents) — les deux sur les mêmes fixtures.
 - Traitements vérifiés sur fichiers : aucun (pas de PCAP ni de médias de référence dans ce périmètre).
 - Essais matériels réussis : 0 (aucun banc disponible).
 - Points ouverts : E7, E11–E13, E19, E21, E22, E24 (documents), C11/C23/C26/C34/C35 (banc).

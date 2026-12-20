@@ -3,10 +3,12 @@
 // enregistrer les mesures LIVE, ouvrir un enregistrement.
 import { useRef, type MouseEvent } from 'react';
 import { ChevronDown, Pause, Play } from 'lucide-react';
-import { Badge, openContextMenu, toast } from '@strata/ui';
+import { Badge, openContextMenu, toast, type MenuEntry } from '@strata/ui';
 import { DemoControls } from '../DemoInstrument';
 import { MODE_LABEL, openReplay, parseRecording, recorded, replayEnd, replayPlay, replayPos, replaySeek, replayStart, saveRecording, setMode, usePlayer, type Mode } from './feed';
 import { hhmmssLocal } from './parts';
+import { activeProfile, saveProfile } from './capability';
+import { catalog, type CapabilityProfile } from '../../probe/caps';
 
 export function Provenance({ mode, stale, age, source, label, demoSvc, error }: { mode: Mode; stale?: boolean; age?: number | null; source?: string; label?: string; demoSvc?: string; error?: string | null }) {
   const file = useRef<HTMLInputElement | null>(null);
@@ -18,6 +20,7 @@ export function Provenance({ mode, stale, age, source, label, demoSvc, error }: 
       { label: 'REPLAY…', side: mode === 'replay' ? '✓' : undefined, onClick: () => file.current?.click() },
       'sep',
       { label: 'Save recording', disabled: mode !== 'live' || !source || !recorded(source), onClick: () => source && saveRecording(source, label ?? source) },
+      ...(mode === 'live' ? profileMenu() : []),
     ]);
   };
   const tone = mode === 'live' ? (stale ? 'warn' : undefined) : 'accent';
@@ -54,6 +57,21 @@ export function Provenance({ mode, stale, age, source, label, demoSvc, error }: 
       />
     </span>
   );
+}
+
+/** Le profil de capacités actif : le document de référence et les options (administrateurs). */
+function profileMenu(): MenuEntry[] {
+  const p = activeProfile();
+  const save = (n: CapabilityProfile) => void saveProfile(n).catch((e) => toast(e instanceof Error ? e.message : String(e), 'error'));
+  return [
+    'sep',
+    { note: 'Profile' },
+    ...catalog.profiles.map((d) => ({ label: d.document === 'TECH_SPECS' ? `Datasheet ${d.date}` : d.label, side: p.document === d.id ? '✓' : undefined, onClick: () => save({ ...p, document: d.id }) })),
+    'sep' as const,
+    ...catalog.options
+      .filter((o) => !o.base)
+      .map((o) => ({ label: o.id, side: p.options.includes(o.id) ? '✓' : undefined, onClick: () => save({ ...p, options: p.options.includes(o.id) ? p.options.filter((x) => x !== o.id) : [...p.options, o.id] }) })),
+  ];
 }
 
 function ReplayBar() {

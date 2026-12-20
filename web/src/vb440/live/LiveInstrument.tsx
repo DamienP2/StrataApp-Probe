@@ -12,7 +12,7 @@ import { useLive } from '../../probe/live';
 import { TransportTab } from '../../probe/health';
 import { enc, nameOf, usePlayedLevels, useSound, type History, type Source, type State } from '../../probe/parts';
 import { SUBS, TABS, type Sub, type Tab } from '../DemoInstrument';
-import { capability, type Runtime } from './capability';
+import { capability, useCapabilities, type Runtime } from './capability';
 import { LiveContext, type LiveCtx } from './context';
 import { STALE_MS, ageOf, record, recordedSnaps, replayPos, replaySnap, snapAge, useLivePoll, useMode, usePlayer, useTick, type Snap } from './feed';
 import { LiveCapture } from './LiveCapture';
@@ -43,6 +43,7 @@ export function LiveInstrument({ src, sources, dimDb, onSelect }: { src: Source;
   const state = useLivePoll<State>(live ? `/api/analyze/state?source=${enc(src.key)}&loud=${enc(loudRef.current)}` : null, 250);
   const h5 = usePoll<History>(live ? `/api/analyze/history?source=${enc(src.key)}&range=300` : null, 2000);
   const runtime = usePoll<Runtime>(live ? '/api/instrument/runtime' : null, 10000);
+  useCapabilities(live, runtime);
   useEffect(() => {
     if (flows.data) record(flows.data);
   }, [flows.data]);

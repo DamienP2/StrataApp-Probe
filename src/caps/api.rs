@@ -18,7 +18,8 @@ use super::generator::{validate_generator, GeneratorPlan};
 use super::mix::{mix_block, mix_matrix};
 use super::reserve::{capacities_of, Demand, SharedPool};
 use super::{catalog, CapabilityProfile, Implemented, Operation, Provenance, Runtime};
-use crate::{user::User, ApiResult, App};
+use crate::instrument::{machine, Machine};
+use crate::{blocking, user::User, ApiResult, App};
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -60,6 +61,11 @@ pub fn implemented() -> Vec<Implemented> {
             &["ST2110-20", "ST2110-30", "AES67", "ST2110-40"],
             None,
         ),
+        op(
+            Operation::Analysis,
+            &["ST2110-20", "ST2110-30", "AES67", "ST2110-40"],
+            None,
+        ),
         op(Operation::Preview, &["ST2110-20"], Some(&["uncompressed"])),
         op(Operation::Listen, &["ST2110-30", "AES67"], Some(&["PCM"])),
         op(
@@ -78,15 +84,24 @@ pub fn implemented() -> Vec<Implemented> {
 
 /// Ce que déclare ce serveur : LIVE, connecté (il répond), frais (maintenant), ses options
 /// (le profil configuré : les options sont des profils de capacité, sans serveur de licences),
-/// son matériel (`STRATA_PROBE_FEATURES`, liste séparée par des virgules) et ses opérations.
-pub fn server_runtime(profile: &CapabilityProfile) -> Runtime {
-    let features = std::env::var("STRATA_PROBE_FEATURES")
+/// son matériel (la machine : `core`, `mxl`, `capture` ; plus `STRATA_PROBE_FEATURES`, liste
+/// séparée par des virgules) et ses opérations.
+pub fn server_runtime(profile: &CapabilityProfile, m: Option<&Machine>) -> Runtime {
+    let mut features: Vec<String> = std::env::var("STRATA_PROBE_FEATURES")
         .unwrap_or_default()
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect();
+    // La machine (comme GET /api/instrument/runtime) : Core, MXL, capture brute.
+    if let Some(m) = m {
+        for (on, f) in [(m.core, "core"), (m.mxl, "mxl"), (m.raw, "capture")] {
+            if on {
+                features.push(f.into());
+            }
+        }
+    }
     Runtime {
         provenance: Provenance::Live,
         connected: true,
@@ -95,6 +110,13 @@ pub fn server_runtime(profile: &CapabilityProfile) -> Runtime {
         features: Some(features),
         implemented: Some(implemented()),
     }
+}
+
+/// Le runtime réel : la machine interrogée hors des fils d'axum.
+async fn live_runtime(s: &Arc<App>, active: &CapabilityProfile) -> ApiResult<Runtime> {
+    let s2 = s.clone();
+    let m = blocking(move || machine(&s2)).await?;
+    Ok(server_runtime(active, Some(&m)))
 }
 
 fn pool() -> &'static SharedPool {
@@ -132,19 +154,20 @@ fn sync_pool(active: &CapabilityProfile) {
     }
 }
 
-async fn snapshot(State(s): State<Arc<App>>, _me: User) -> Json<Value> {
+async fn snapshot(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
     let active = s.settings().caps;
     sync_pool(&active);
     let c = catalog();
-    Json(json!({
+    let runtime = live_runtime(&s, &active).await?;
+    Ok(Json(json!({
         "catalogVersion": c.catalog_version,
         "catalog": serde_json::from_str::<Value>(super::CATALOG_JSON).unwrap_or(Value::Null),
         "active": active,
         "limits": c.limits(&active, None),
-        "runtime": server_runtime(&active),
+        "runtime": runtime,
         "generatedAtMs": now_ms(),
         "reservations": pool().0.lock().unwrap().usage(),
-    }))
+    })))
 }
 
 #[derive(Deserialize)]
@@ -160,7 +183,8 @@ async fn evaluate(
 ) -> ApiResult<Json<Value>> {
     let active = s.settings().caps;
     let p = profile_of(&s, b.profile);
-    let r = evaluate_capability(&b.request, &p, &server_runtime(&active), catalog())
+    let rt = live_runtime(&s, &active).await?;
+    let r = evaluate_capability(&b.request, &p, &rt, catalog())
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(serde_json::to_value(r).unwrap_or_default()))
 }
@@ -196,7 +220,8 @@ async fn generator(
 ) -> ApiResult<Response> {
     let active = s.settings().caps;
     let p = profile_of(&s, b.profile);
-    let r = validate_generator(&b.plan, &p, &server_runtime(&active), catalog())
+    let rt = live_runtime(&s, &active).await?;
+    let r = validate_generator(&b.plan, &p, &rt, catalog())
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     let code = if r.params_ok && (!r.emit || r.emit_ok) {
         StatusCode::OK
