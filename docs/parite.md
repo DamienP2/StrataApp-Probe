@@ -4,16 +4,18 @@ Références : captures publiques du site du constructeur (liste et chemins dans
 
 Maquette : `docs/maquettes/vb440.html` (sources `web/maquettes/`, build `npm run maquette` dans `web/`). Source DEMO déterministe (horloge simulée partagée, hasard à graine).
 
+Design : disposition, densité et instruments des captures ; palette et composants Strata (`@strata/ui` : jetons, onglets à liseré d'accent, SubTabs, Segmented, Badge, menus), thèmes clair et sombre. Les couleurs du constructeur (anthracite, ocre) ne sont pas reprises.
+
 État : **maquette** = reproduit et interactif dans la maquette ; **partiel** = présent, à compléter ; **à faire** = pas encore maquetté. Aucune ligne n'est « parité vérifiée » : les mesures viennent de la DEMO, pas d'une sonde.
 
 | Réf. | Module | Instrument / élément | État | Notes |
 |---|---|---|---|---|
-| R01 | Network › Flows | Ligne de flux : nom, chemin (Primary / Secondary), OK / Errors, bande d'historique, instant, chevron | maquette | Écart de géométrie ≤ 1 px CSS sur lignes, badges, bandes. Badge Errors tant qu'une perte est dans la fenêtre. |
+| R01 | Network › Flows | Ligne de flux : nom, chemin (Primary / Secondary), OK / Errors, bande d'historique, instant, chevron | maquette | Géométrie ≤ 1 px CSS de R01 (avant le passage aux couleurs Strata). Badge Errors tant qu'une perte est dans la fenêtre. |
 | R01 | Network › Flows | Graphe IAT µs / Drops : 1 barre/s, pertes rouges sous la base, colonne de l'instant, axe droit 0–30, heures « :30 » et minute en gras | maquette | Avance à la seconde comme R01. Barre = plus long écart de la seconde (hypothèse, l'algorithme interne n'est pas documenté). |
 | R01 | Network › Flows | Graphe Packet IAT (µs) : bougies de 80 ms (min–max, cœur, médiane), axe 0–35, pas de 5 s | maquette | Même source que le graphe du dessus (max de la seconde = max des bougies). |
 | R01 | Network › Flows | Grille des 24 mesures (libellés ocre, valeurs dessous, « – » sans mesure) | maquette | Port en gris, état du lien après l'interface. FEC, en-têtes mal formés, débordements : « – ». |
 | R01 R05 | Network | Sous-onglets Flows / Capture / Timing / Events, groupe segmenté centré | maquette | Events vient de R05 (2023) ; R01 n'en a que trois. |
-| R02 R05 | Barre d'onglets | Status, Network, Packet Flow, Video, Audio, Ancillary ; trait ocre sous l'actif | maquette | Génération historique (Ancillary). R19/R22 montrent Metadata à la place : ne pas mélanger. |
+| R02 R05 | Barre d'onglets | Status, Network, Packet Flow, Video, Audio, Ancillary ; liseré sous l'actif | maquette | Génération historique (Ancillary). R19/R22 montrent Metadata à la place : ne pas mélanger. |
 | R02 | Packet Flow | Primary / Secondary en deux tracés verticaux de même échelle, essences en segmenté | à faire | Centre : Packets received first on, Current time, Protection status, Recoverable / Unrecoverable loss, Path differential. |
 | R03 | Network › Capture | Time / Video frame / Packet limit, PTP, alignement, Rolling (Requires Packet Limit), erreurs seules, table à sélection, New Capture | à faire | Case globale à trois états, « Select all on: Primary, Secondary ». Cases bleues. |
 | R04 | Network › Timing | Graphes empilés RTT, Transmit Rate, Transmit Queue Length, Retransmissions ; légende par essence | à faire | Ce sont les statistiques de la session navigateur (IP, Chrome, Windows, débit) et non le timing ST 2110 : intitulés à reprendre tels quels. |

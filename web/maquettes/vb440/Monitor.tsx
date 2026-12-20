@@ -4,7 +4,7 @@
 // Zebra en SDR, CC et son menu, plein écran) et le timecode. Tailles en cqw : le moniteur garde
 // ses proportions à toute largeur.
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { Maximize2, Minimize2 } from 'lucide-react';
+import { Check, Maximize2, Minimize2 } from 'lucide-react';
 import { openContextMenu } from '@strata/ui';
 import { GAMUT_LABEL, LUT_LABEL, TRANSFER_LABEL, essenceTone, meter, videoCut, videoTorn, type Gamut, type Path, type Service, type Transfer } from './demo';
 import { createScene, type Look } from './scene';
@@ -66,6 +66,9 @@ function Captions({ mode, debug, fps }: { mode: Cc; debug: boolean; fps: number 
   );
 }
 
+/** Les couleurs des vumètres Strata (toujours sombres, comme l'image). */
+const VU = { scale: '#8d93a5', tick: '#4a5063', track: '#161925', green: '#1fcf6e', amber: '#ffb020', red: '#ff4458', hold: '#f4f6fb', ref: 'rgba(159,176,255,0.55)' };
+
 function Meters({ svc }: { svc: Service }) {
   const ref = useCanvas((ctx, w, h, now) => {
     const u = w / 8.2;
@@ -75,45 +78,48 @@ function Meters({ svc }: { svc: Service }) {
     const barBot = y(60) + 0.15 * u;
     const bx = [4.08 * u, 5.6 * u];
     const bw = 1.3 * u;
-    ctx.font = `400 ${1.2 * u}px Inter, system-ui, sans-serif`;
-    ctx.fillStyle = '#5c5c5c';
-    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = VU.scale;
+    ctx.font = `600 ${1.15 * u}px Inter, system-ui, sans-serif`;
     ['L', 'R'].forEach((l, i) => ctx.fillText(l, bx[i] + bw / 2, 2.4 * u));
-    ctx.font = `400 ${1.95 * u}px Inter, system-ui, sans-serif`;
+    ctx.font = `400 ${1.75 * u}px Inter, system-ui, sans-serif`;
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#707171';
     for (const d of [0, 6, 12, 20, 30, 40, 50, 60]) {
+      ctx.fillStyle = VU.scale;
       ctx.fillText(String(d), 2.62 * u, y(d) + 0.1 * u);
+      ctx.fillStyle = VU.tick;
       ctx.fillRect(3.02 * u, y(d) - 0.08 * u, 0.55 * u, 0.16 * u);
     }
+    ctx.fillStyle = VU.tick;
     for (const d of [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 16, 25, 35, 45, 55]) ctx.fillRect(3.12 * u, y(d) - 0.07 * u, 0.36 * u, 0.14 * u);
-    const majors = [0, 6, 12, 20, 30, 40, 50, 60];
+    const seg = (x: number, a: number, b: number, c: string) => {
+      if (b <= a) return;
+      ctx.fillStyle = c;
+      ctx.fillRect(x, a, bw, b - a);
+    };
     for (let i = 0; i < 2; i++) {
       const x = bx[i];
-      const zone = (a: number, b: number, c: string) => {
-        ctx.fillStyle = c;
-        ctx.fillRect(x, a, bw, b - a);
-      };
-      zone(barTop, y(6), '#2f281f');
-      zone(y(6), y(20), '#38381e');
-      zone(y(20), barBot, '#222a16');
+      seg(x, barTop, barBot, VU.track);
       const m = meter(svc, i, now);
       if (Number.isFinite(m.level) && m.level > -60) {
         const top = y(Math.max(0, -m.level));
-        ctx.fillStyle = '#558d48';
-        ctx.fillRect(x, top, bw, barBot - top);
+        seg(x, Math.max(top, y(9)), barBot, VU.green);
+        seg(x, Math.max(top, y(1)), y(9), VU.amber);
+        seg(x, top, y(1), VU.red);
       }
-      ctx.fillStyle = 'rgba(255,255,255,0.09)';
-      for (const d of majors) ctx.fillRect(x, y(d) - 0.08 * u, bw, 0.16 * u);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      for (let d = 2; d < 60; d += 2) ctx.fillRect(x, y(d) - 0.06 * u, bw, 0.12 * u);
+      ctx.fillStyle = VU.ref;
+      ctx.fillRect(x, y(18) - 0.06 * u, bw, 0.12 * u);
       if (Number.isFinite(m.hold) && m.hold > -60) {
-        ctx.fillStyle = '#e9e9e9';
+        ctx.fillStyle = VU.hold;
         ctx.fillRect(x, y(-m.hold) - 0.1 * u, bw, 0.2 * u);
       }
     }
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#6a6b6b';
-    ctx.font = `400 ${1.85 * u}px Inter, system-ui, sans-serif`;
+    ctx.fillStyle = VU.scale;
+    ctx.font = `400 ${1.6 * u}px Inter, system-ui, sans-serif`;
     ctx.fillText(svc.audio?.layout ?? '–', (bx[0] + bx[1] + bw) / 2, 50.35 * u);
   });
   return <canvas ref={ref} className="vb-vu" role="img" aria-label="Audio levels" />;
@@ -256,10 +262,12 @@ export function Monitor({ svc, path, view, setView, full, setFull }: { svc: Serv
                     <b className="ccbox">CC</b>
                   </button>
                   {ccMenu && (
-                    <div className="vb-ccmenu" role="menu">
-                      <button type="button" role="menuitemcheckbox" aria-checked={view.ccDebug} className={view.ccDebug ? 'dbg on' : 'dbg'} onClick={() => set({ ccDebug: !view.ccDebug })}>
+                    <div className="st-menu vb-ccmenu" role="menu">
+                      <button type="button" role="menuitemcheckbox" aria-checked={view.ccDebug} className="st-menu-item" onClick={() => set({ ccDebug: !view.ccDebug })}>
                         Debug
+                        {view.ccDebug && <Check size={14} className="st-menu-side" />}
                       </button>
+                      <div className="st-menu-sep" />
                       {(['708', '608', 'op47', 'off'] as Cc[]).map((c) => (
                         <button
                           key={c}
@@ -267,13 +275,14 @@ export function Monitor({ svc, path, view, setView, full, setFull }: { svc: Serv
                           role="menuitemradio"
                           aria-checked={view.cc === c}
                           disabled={!ccAvail(c)}
-                          className={view.cc === c ? 'on' : ''}
+                          className="st-menu-item"
                           onClick={() => {
                             set({ cc: c });
                             setCcMenu(false);
                           }}
                         >
                           {CC_LABEL[c]}
+                          {view.cc === c && <Check size={14} className="st-menu-side" />}
                         </button>
                       ))}
                     </div>

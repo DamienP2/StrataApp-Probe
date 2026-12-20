@@ -31,7 +31,54 @@ export interface Geo {
   col: Record<string, string>;
 }
 
-const COLORS = ['well', 'page', 'bar', 'bar-edge', 'base', 'drop', 'grid', 'grid-v', 'axis', 'axis-title', 'time', 'time-strong', 'candle-out', 'candle', 'candle-in', 'median'];
+/** Une couleur CSS (#rgb, #rrggbb, #rrggbbaa, rgb[a]()) en [r, g, b]. */
+function rgb(c: string): [number, number, number] {
+  c = c.trim();
+  if (c.startsWith('#')) {
+    const h = c.length <= 5 ? c.slice(1, 4).split('').map((x) => x + x).join('') : c.slice(1, 7);
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+  const m = c.match(/[\d.]+/g);
+  return m ? [Number(m[0]), Number(m[1]), Number(m[2])] : [128, 128, 128];
+}
+/** `a` posé sur `b` à `t` (0 à 1). */
+function mix(a: string, b: string, t: number): string {
+  const x = rgb(a);
+  const y = rgb(b);
+  return `rgb(${x.map((v, i) => Math.round(v * t + y[i] * (1 - t))).join(',')})`;
+}
+
+/** La palette des tracés, tirée des jetons Strata (thème clair ou sombre) : vert ok, rouge erreur,
+ *  textes et traits neutres, posés sur le fond du graphe. */
+function palette(cs: CSSStyleDeclaration): Record<string, string> {
+  const v = (n: string, d: string) => cs.getPropertyValue(n).trim() || d;
+  const well = v('--vb-well', '#0b0c12');
+  const ok = v('--vb-ok', '#22c55e');
+  const err = v('--vb-err', '#ff3b5c');
+  const t1 = v('--vb-text', '#e6e8f2');
+  const t2 = v('--vb-text-2', '#a3a8bf');
+  const t3 = v('--vb-text-3', '#8a90ad');
+  const line = v('--vb-line', '#262a3a');
+  // Sur fond clair, le vert doit être plus dense pour rester lisible.
+  const k = rgb(well).reduce((a, b) => a + b, 0) > 384 ? 1.35 : 1;
+  return {
+    well,
+    bar: mix(ok, well, 0.42 * k),
+    'bar-edge': mix(ok, well, 0.3 * k),
+    base: mix(ok, well, 0.18 * k),
+    drop: mix(err, well, 0.7),
+    grid: mix(line, well, 0.75),
+    'grid-v': mix(line, well, 0.85),
+    axis: t3,
+    'axis-title': t2,
+    time: t3,
+    'time-strong': t1,
+    'candle-out': mix(t3, well, 0.28),
+    candle: mix(t3, well, 0.52),
+    'candle-in': mix(t2, well, 0.6),
+    median: t1,
+  };
+}
 
 export function readGeo(el: Element): Geo {
   const cs = getComputedStyle(el);
@@ -39,8 +86,7 @@ export function readGeo(el: Element): Geo {
     const v = parseFloat(cs.getPropertyValue(n));
     return Number.isFinite(v) ? v : d;
   };
-  const col: Record<string, string> = {};
-  for (const c of COLORS) col[c] = cs.getPropertyValue(`--vb-c-${c}`).trim() || '#888';
+  const col = palette(cs);
   return {
     gutter: px('--vb-gutter', 12),
     axisW: px('--vb-axis-w', 90.5),

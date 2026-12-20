@@ -3,15 +3,17 @@
 // mesures. Un tiret « – » quand une mesure n'existe pas, jamais 0 à sa place.
 import { useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { Badge } from '@strata/ui';
 import { flowHasErrors, measures, type Flow, type Service } from './demo';
 import { drawIatDrops, drawPacketIat, drawSpark, readGeo, type Geo } from './charts';
 import { useCanvas, useNow } from './sim';
 
 /** La géométrie relue au redimensionnement (pas à chaque image). */
 function useGeo() {
-  const geo = useRef<{ g: Geo; w: number } | null>(null);
+  const geo = useRef<{ g: Geo; w: number; theme: string } | null>(null);
   return (el: HTMLCanvasElement, w: number): Geo => {
-    if (!geo.current || geo.current.w !== w) geo.current = { g: readGeo(el), w };
+    const theme = document.documentElement.dataset.theme ?? '';
+    if (!geo.current || geo.current.w !== w || geo.current.theme !== theme) geo.current = { g: readGeo(el), w, theme };
     return geo.current.g;
   };
 }
@@ -68,7 +70,9 @@ function Row({ f, open, onToggle, paneW }: { f: Flow; open: boolean; onToggle: (
           {f.name}
           <span className="role">{f.role}</span>
         </span>
-        <span className={`vb-badge ${errors ? 'err' : 'ok'}`}>{errors ? 'Errors' : 'OK'}</span>
+        <span className="vb-badge">
+          <Badge tone={errors ? 'bad' : 'ok'}>{errors ? 'Errors' : 'OK'}</Badge>
+        </span>
         <Spark f={f} paneW={paneW} />
         {open ? <ChevronDown className="chev" size={18} strokeWidth={2.2} /> : <ChevronRight className="chev" size={18} strokeWidth={2.2} />}
       </button>

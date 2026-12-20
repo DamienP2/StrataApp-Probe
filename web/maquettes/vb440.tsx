@@ -2,13 +2,13 @@
 // socle (service, onglets Status / Network / Packet Flow / Video / Audio / Ancillary, sous-onglets
 // Network), Network › Flows (R01), le moniteur (R07) et Events (R05), sur la source DEMO.
 // Construite par docs/maquettes/build-vb440.mjs en un seul fichier : docs/maquettes/vb440.html.
-// Adresse : ?svc=mcr|xs|gen|st4 &tab=… &sub=… &open=<id,id|none> &full &at=<s> &paused &seed=<n>
+// Adresse : ?svc=mcr|xs|gen|st4 &tab=… &sub=… &open=<id,id|none> &full &theme=light &at=<s> &paused &seed=<n>
 import { StrictMode, useEffect, useState, type MouseEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChevronDown, Hourglass, Pause, Play, Zap } from 'lucide-react';
+import { ChevronDown, Hourglass, Moon, Pause, Play, Sun, Zap } from 'lucide-react';
 import '@strata/ui/styles.css';
 import './vb440.css';
-import { ContextMenuHost, Empty, Segmented, ServerClock, TopBar, installTooltips, openContextMenu, setTheme } from '@strata/ui';
+import { ContextMenuHost, Empty, Segmented, ServerClock, SubTabs, TopBar, installTooltips, openContextMenu, setTheme } from '@strata/ui';
 import * as demo from './vb440/demo';
 import { SERVICES, essenceTone, serviceOf, trigger, type Path, type Tone } from './vb440/demo';
 import { FlowsView } from './vb440/Flows';
@@ -51,6 +51,8 @@ function App() {
   });
   const [full, setFull] = useState(q.has('full'));
   const [paused, setPaused] = useState(sim.paused);
+  const [light, setLight] = useState(q.get('theme') === 'light');
+  useEffect(() => setTheme(light ? 'light' : 'dark'), [light]);
   useEffect(() => sim.onChange(() => setPaused(sim.paused)), []);
   const now = useNow(500);
   const path = svc.redundant ? (paths[svc.id] ?? 'Auto') : 'Primary';
@@ -79,6 +81,9 @@ function App() {
             </button>
             <button type="button" className="st-icon-btn ghost" title={paused ? 'Reprendre' : 'Pause'} aria-label={paused ? 'Reprendre' : 'Pause'} onClick={() => (paused ? sim.play() : sim.pause())}>
               {paused ? <Play size={16} /> : <Pause size={16} />}
+            </button>
+            <button type="button" className="st-icon-btn ghost" title={light ? 'Thème sombre' : 'Thème clair'} aria-label={light ? 'Thème sombre' : 'Thème clair'} onClick={() => setLight(!light)}>
+              {light ? <Moon size={16} /> : <Sun size={16} />}
             </button>
             <ServerClock name="DEMO" now={sim.now} tz="Europe/Paris" title="Heure simulée" />
           </>
@@ -114,7 +119,7 @@ function App() {
             {tab === 'network' ? (
               <>
                 <div className="vb-subhead">
-                  <Segmented<Sub> className="vb-seg" value={sub} onChange={setSub} options={SUBS.map(([value, label]) => ({ value, label }))} />
+                  <SubTabs<Sub> items={SUBS.map(([id, label]) => ({ id, label }))} value={sub} onChange={setSub} />
                 </div>
                 <div className="vb-scroll">
                   {sub === 'flows' && <FlowsView key={svc.id} svc={svc} open={open[svc.id] ?? []} setOpen={(o) => setOpen({ ...open, [svc.id]: o })} />}
@@ -146,7 +151,7 @@ function App() {
 }
 
 if (q.has('debug')) Object.assign(window, { vbDemo: { ...demo, sim } });
-setTheme('dark');
+setTheme(q.get('theme') === 'light' ? 'light' : 'dark');
 installTooltips();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
