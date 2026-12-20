@@ -17,10 +17,10 @@ export interface Look {
   tearY: number;
 }
 
-const VERT = `attribute vec2 p; varying vec2 uv;
+export const VERT = `attribute vec2 p; varying vec2 uv;
 void main() { uv = vec2((p.x + 1.0) * 0.5, (1.0 - p.y) * 0.5); gl_Position = vec4(p, 0.0, 1.0); }`;
 
-const FRAG = `precision highp float;
+export const FRAG = `precision highp float;
 varying vec2 uv;
 uniform vec2 res;
 uniform float t;
@@ -33,6 +33,7 @@ uniform int fcolor;
 uniform int zebra;
 uniform float tear;
 uniform float tearY;
+uniform int raw;
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
@@ -209,6 +210,7 @@ void main() {
   vec3 sig;
   if (scene == 3) sig = bars(st, t);
   else sig = pqEnc(scene == 1 ? forest(st, t) : aurora(st, t));
+  if (raw == 1) { gl_FragColor = vec4(sig, 1.0); return; }
   vec3 c = sig;
   vec3 nits = decode(sig);
   if (transfer != 0 && lut == 1) {

@@ -13,6 +13,7 @@ import * as demo from './vb440/demo';
 import { SERVICES, essenceTone, serviceOf, trigger, type Path, type Tone } from './vb440/demo';
 import { FlowsView } from './vb440/Flows';
 import { EventsView } from './vb440/Events';
+import { VideoTab } from './vb440/video/VideoTab';
 import { Monitor, defaultView, type View } from './vb440/Monitor';
 import { sim, useNow } from './vb440/sim';
 
@@ -127,6 +128,8 @@ function App() {
                   {(sub === 'capture' || sub === 'timing') && <Empty icon={Hourglass} text="Non maquetté" />}
                 </div>
               </>
+            ) : tab === 'video' ? (
+              <VideoTab svc={svc} path={path} view={view} setView={(v) => setViews({ ...views, [svc.id]: v })} />
             ) : (
               <div className="vb-scroll">
                 <Empty icon={Hourglass} text="Non maquetté" />

@@ -8,6 +8,7 @@ import { Check, Maximize2, Minimize2 } from 'lucide-react';
 import { openContextMenu } from '@strata/ui';
 import { GAMUT_LABEL, LUT_LABEL, TRANSFER_LABEL, essenceTone, meter, videoCut, videoTorn, type Gamut, type Path, type Service, type Transfer } from './demo';
 import { createScene, type Look } from './scene';
+import { ccDebugLines } from './video/demo-video';
 import { T0, h32, onFrame, tcOf, useCanvas, useNow } from './sim';
 
 export type Cc = 'off' | '608' | '708' | 'op47';
@@ -24,7 +25,7 @@ export interface View {
 }
 export const defaultView = (): View => ({ transfer: null, gamut: null, lut: true, tmap: true, fcolor: false, zebra: false, cc: '608', ccDebug: false });
 
-const CAPTIONS = [
+export const CAPTIONS = [
   ['GOOD EVENING, AND WELCOME', 'TO THE LATE BULLETIN.'],
   ['OUR TOP STORY TONIGHT:', 'THE STORM REACHES THE COAST.'],
   ['CREWS HAVE BEEN WORKING', 'THROUGH THE NIGHT.'],
@@ -33,13 +34,12 @@ const CAPTIONS = [
   ['[ MUSIC ]'],
 ];
 
-function Captions({ mode, debug, fps }: { mode: Cc; debug: boolean; fps: number }) {
+function Captions({ svc, mode, debug }: { svc: Service; mode: Cc; debug: boolean }) {
   const now = useNow(200);
   if (mode === 'off' && !debug) return null;
   const k = Math.floor((now - T0) / 3500);
   const lines = CAPTIONS[k % CAPTIONS.length];
   const shown = mode === '708' ? lines.map((l) => l.charAt(0) + l.slice(1).toLowerCase()) : lines;
-  const codes = [0x14, 0x2c, 0x14, 0x20, 0x14, 0x70 + (k % 8), 0x13, 0x2f];
   return (
     <>
       {mode !== 'off' && (
@@ -52,14 +52,7 @@ function Captions({ mode, debug, fps }: { mode: Cc; debug: boolean; fps: number 
       {debug && (
         <div className="vb-cc-debug" aria-hidden>
           <i className="grid" />
-          <pre>
-            {[0, 1, 2, 3].map((i) => {
-              const f = Math.floor((now - T0) / (1000 / fps)) - i;
-              const a = codes[(f * 2) % 8];
-              const b = codes[(f * 2 + 1) % 8];
-              return `${tcOf(now - (i * 1000) / fps, fps)}  CC1  ${a.toString(16).padStart(2, '0')} ${b.toString(16).padStart(2, '0')}${i === 0 ? '  RCL' : ''}\n`;
-            })}
-          </pre>
+          <pre>{ccDebugLines(svc, now).join('\n')}</pre>
         </div>
       )}
     </>
@@ -246,7 +239,7 @@ export function Monitor({ svc, path, view, setView, full, setFull }: { svc: Serv
           <div className="vb-pic">
             <canvas ref={cv} className="vb-pic-c" />
             {v && cut && <div className="vb-nosig">No signal</div>}
-            {v && !cut && <Captions mode={view.cc} debug={view.ccDebug} fps={v.fps} />}
+            {v && !cut && <Captions svc={svc} mode={ccAvail(view.cc) ? view.cc : 'off'} debug={view.ccDebug} />}
             <div className="vb-tools">
               {v && hdr && (
                 <>
