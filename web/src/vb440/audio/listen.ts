@@ -120,7 +120,7 @@ const engine = {
   feed() {
     const ctx = this.ctx;
     const svc = this.svc;
-    if (!ctx || !svc || !svc.audio || sim.paused) {
+    if (!ctx || !svc || !svc.audio || svc.live || sim.paused) {
       if (sim.paused) this.restart();
       return;
     }

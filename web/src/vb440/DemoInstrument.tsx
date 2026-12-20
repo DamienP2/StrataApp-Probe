@@ -1,8 +1,8 @@
 // La vue instrument sur la source DEMO (la maquette validée) : service, chemin, onglets Status /
 // Network / Packet Flow / Video / Audio / Ancillary, moniteur, barre des services. Toutes les
 // mesures viennent de la DEMO déterministe (demo.ts, horloge simulée) : jamais montrée sans
-// l'étiquette DEMO dans Probe. `extra` : ce qui se place au bout des onglets (provenance).
-import { useState, type MouseEvent, type ReactNode } from 'react';
+// l'étiquette DEMO (l'horloge de la barre du haut) dans Probe.
+import { useState, type MouseEvent } from 'react';
 import { ChevronDown, Hourglass, Pause, Play, Zap } from 'lucide-react';
 import { Empty, Segmented, SubTabs, openContextMenu } from '@strata/ui';
 import { SERVICES, essenceTone, serviceOf, trigger, type Path, type Tone } from './demo';
@@ -38,6 +38,8 @@ export const SUBS: [Sub, string][] = [
 
 const q = new URLSearchParams(location.search);
 export const pick = <T extends string>(v: string | null, all: T[], d: T): T => (v && (all as string[]).includes(v) ? (v as T) : d);
+/** Le service DEMO de départ (?svc=). */
+export const initialSvc = () => pick(q.get('svc'), SERVICES.map((s) => s.id), 'mcr');
 const worst = (ts: Tone[]): Tone => (ts.includes('bad') ? 'bad' : ts.includes('warn') ? 'warn' : 'ok');
 
 /** Les commandes de la DEMO : incidents (un incident change toutes les vues), pause. */
@@ -75,8 +77,8 @@ export function DemoControls({ svcId }: { svcId: string }) {
   );
 }
 
-export function DemoInstrument({ extra, svcId: svcIdIn, onSvc }: { extra?: (svcId: string) => ReactNode; svcId?: string; onSvc?: (id: string) => void }) {
-  const [svcIdOwn, setSvcIdOwn] = useState(pick(q.get('svc'), SERVICES.map((s) => s.id), 'mcr'));
+export function DemoInstrument({ svcId: svcIdIn, onSvc }: { svcId?: string; onSvc?: (id: string) => void }) {
+  const [svcIdOwn, setSvcIdOwn] = useState(initialSvc);
   const svcId = svcIdIn ?? svcIdOwn;
   const setSvcId = (id: string) => (onSvc ? onSvc(id) : setSvcIdOwn(id));
   const svc = serviceOf(svcId);
@@ -118,7 +120,6 @@ export function DemoInstrument({ extra, svcId: svcIdIn, onSvc }: { extra?: (svcI
             </button>
           ))}
         </nav>
-        {extra && <div className="vb-extra">{extra(svc.id)}</div>}
       </div>
       <div className="vb-body">
         <aside className="vb-left">

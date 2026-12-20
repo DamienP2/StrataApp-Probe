@@ -24,7 +24,7 @@ function Cloud({ svc, f, side }: { svc: Service; f: Flow; side: 'left' | 'right'
     last.current = k;
     draw(ctx, w, h, now, svc, f, side, pal(el), cssPx(el, '--pf-pitch', 4));
   });
-  return <canvas ref={ref} className="vb-pf-cloud" role="img" aria-label={`${f.role} packet flow`} />;
+  return <canvas ref={ref} className="vb-pf-cloud" role="img" aria-label={`${f.role} packet flow`} title={f.live ? 'Per-packet arrival: not reported by the Core' : undefined} />;
 }
 
 const TIME_W = 34;
@@ -192,7 +192,9 @@ function Center({ svc, e }: { svc: Service; e: Essence }) {
 
 export function PacketFlowView({ svc }: { svc: Service }) {
   const ess = svc.flows.map((f) => f.essence).filter((x, i, a) => a.indexOf(x) === i);
-  const [e, setE] = useState<Essence>(chosen[svc.id] && ess.includes(chosen[svc.id]) ? chosen[svc.id] : ess[0]);
+  const [e0, setE] = useState<Essence>(chosen[svc.id] && ess.includes(chosen[svc.id]) ? chosen[svc.id] : ess[0]);
+  // Les essences d'une source réelle arrivent avec la première mesure.
+  const e = ess.includes(e0) ? e0 : ess[0];
   const pick = (x: Essence) => {
     chosen[svc.id] = x;
     setE(x);

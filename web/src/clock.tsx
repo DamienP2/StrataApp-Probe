@@ -1,11 +1,10 @@
-// L'heure du serveur dans la barre du haut : son nom et son heure à l'image près, dans son fuseau.
-// L'écart avec l'horloge du navigateur est mesuré au serveur (aller-retour compté pour moitié) ;
-// le dessin est celui de la bibliothèque commune.
-import { useEffect, useRef, useState } from 'react';
-import { ServerClock as Clock, t } from '@strata/ui';
+// L'heure du serveur : l'écart avec l'horloge du navigateur, mesuré au serveur (aller-retour
+// compté pour moitié), et son fuseau. L'horloge de la barre du haut l'affiche (le dessin est celui
+// de la bibliothèque commune).
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 
-export function ServerClock({ name }: { name: string }) {
+export function useServerTime(): { now: () => number; tz: string | undefined } {
   const offset = useRef(0);
   const [tz, setTz] = useState<string | undefined>(undefined);
   // L'écart avec le serveur et son fuseau : au départ, puis chaque minute.
@@ -30,5 +29,6 @@ export function ServerClock({ name }: { name: string }) {
       clearInterval(id);
     };
   }, []);
-  return <Clock name={name} now={() => Date.now() + offset.current} tz={tz} title={t('Server time')} />;
+  const now = useCallback(() => Date.now() + offset.current, []);
+  return { now, tz };
 }

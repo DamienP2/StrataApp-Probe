@@ -89,7 +89,8 @@ const GAIN = 1.28;
  */
 export function synth(svc: Service, ch: number, n0: number, n: number, out = new Float32Array(n)): Float32Array {
   const a = svc.audio;
-  if (!a) return out.fill(0);
+  // Une source réelle : pas de son synthétisé (ses mesures viennent de Probe).
+  if (!a || svc.live) return out.fill(0);
   const names = chanNames(svc);
   const role = roleOf(names[ch] ?? 'L');
   const chord = CHORDS[Math.abs(svc.key) % CHORDS.length];
@@ -358,12 +359,15 @@ const sessions = new Map<string, Session>();
 let pumping = false;
 /** La session de mesure d'un service : créée au premier regard, elle mesure depuis une minute
  *  avant, puis suit l'horloge (un retour en arrière ou un saut la recrée). */
+const makeSession = (svc: Service, now: number) => (svc.live ? svc.live.session(now) : new Session(svc, now));
+const chans = (svc: Service) => groupsOf(svc).reduce((n, g) => n + g.names.length, 0);
 export function sessionOf(svc: Service): Session {
   const now = sim.now();
   let s = sessions.get(svc.id);
   const b = blockAt(now);
-  if (!s || b < s.next - 20 || b > s.next + 3000) {
-    s = new Session(svc, now);
+  // Une source réelle dont le nombre de canaux change : une nouvelle session.
+  if (!s || b < s.next - 20 || b > s.next + 3000 || (svc.live && s.nch !== chans(svc))) {
+    s = makeSession(svc, now);
     sessions.set(svc.id, s);
   }
   if (!pumping) {
@@ -371,7 +375,7 @@ export function sessionOf(svc: Service): Session {
     onFrame((t) => {
       for (const x of sessions.values()) {
         const bb = blockAt(t);
-        if (bb < x.next - 20 || bb > x.next + 3000) sessions.set(x.svc.id, new Session(x.svc, t));
+        if (bb < x.next - 20 || bb > x.next + 3000) sessions.set(x.svc.id, makeSession(x.svc, t));
       }
       // En retard (à l'ouverture), on rattrape vite ; ensuite, quelques ms par image.
       for (const x of sessions.values()) x.pump(t, (blockAt(t) - x.next > 20 ? 40 : 8) / Math.max(1, sessions.size));

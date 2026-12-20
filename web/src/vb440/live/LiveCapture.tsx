@@ -6,9 +6,12 @@ import { ChevronDown, ChevronRight, Download, HardDriveDownload, Square, Trash2 
 import { Badge } from '@strata/ui';
 import { api } from '../../api';
 import { usePoll } from '../../poll';
-import { capability } from './capability';
+import { flowBps, flowPps, fmtBps, fmtPps, type Service } from '../demo';
+import { dateTime } from '../demo-net';
+import { useNow } from '../sim';
+import type { Cap } from './capability';
 import { useLiveCtx } from './context';
-import { DASH, fmtCount, fmtMbps, fmtPpsV, fmtUs, hhmmssLocal } from './parts';
+import { DASH, fmtCount, fmtUs } from './parts';
 import '../net.css';
 
 interface Form {
@@ -67,6 +70,7 @@ interface Jobs {
   now: number;
 }
 
+const fmtOr = (v: number | null, f: (x: number) => string) => (v === null ? DASH : f(v));
 const num = (s: string) => (/^\s*\d+\s*$/.test(s) ? Number(s) : NaN);
 const TYPE = { video: 'Video', audio: 'Audio', anc: 'Ancillary' } as const;
 const STATE: Record<JobState, string> = { armed: 'Armed', capturing: 'Capturing', writing: 'Writing', done: 'Done', stopped: 'Stopped', failed: 'Failed' };
@@ -97,16 +101,24 @@ function validate(o: { timeMs: number; frames: number; packets: number; rolling:
   return null;
 }
 
-export function LiveCapture() {
-  const { snap, src, mode, runtime } = useLiveCtx();
-  const cap = capability('network.capture', mode, runtime);
+/** La capture du serveur, avec le formulaire et la liste de la maquette (CaptureView) : mêmes
+ *  cases ; la sélection de départ est celle de la maquette (Primary, sans l'ANC). */
+export function LiveCapture({ svc, cap }: { svc: Service; cap: Cap }) {
+  const { src } = useLiveCtx();
+  const now = useNow(1000);
   const jobs = usePoll<Jobs>('/api/instrument/captures', 1000);
   const [f, setF] = useState(form);
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const rows = (snap?.flows ?? []).flatMap((x) => x.paths.map((p) => ({ id: `${x.id}/${p.role}`, flow: x, p })));
+  const rows = svc.flows.map((x) => ({ id: x.id, flow: x, p: { role: x.role } }));
   const [sel, setSel] = useState<string[]>(() => picks[src.key] ?? []);
+  const seeded = useRef(!!picks[src.key]);
+  useEffect(() => {
+    if (seeded.current || !rows.length) return;
+    seeded.current = true;
+    setSel(rows.filter((x) => x.flow.role === 'Primary' && x.flow.essence !== 'anc').map((x) => x.id));
+  }, [rows.length]);
   useEffect(() => {
     form = f;
   }, [f]);
@@ -117,7 +129,8 @@ export function LiveCapture() {
   const opts = { timeMs: num(f.timeMs), frames: num(f.frames), packets: num(f.packets), ptp: f.ptp, align: f.align, rolling: f.rolling && num(f.packets) > 0, errorsOnly: f.errored };
   const chosen = rows.filter((r) => sel.includes(r.id));
   const running = jobs?.jobs.some((j) => j.state === 'armed' || j.state === 'capturing' || j.state === 'writing');
-  const err = cap.status !== 'available' ? (cap.reason ?? 'Unavailable') : running ? 'A capture is already running' : validate(opts, chosen.map((r) => ({ video: r.flow.essence === 'video' })));
+  const off = cap.status !== 'available' ? (cap.reason ?? 'Unavailable') : null;
+  const err = running ? 'A capture is already running' : validate(opts, chosen.map((r) => ({ video: r.flow.essence === 'video' })));
   const all = rows.length > 0 && chosen.length === rows.length;
   const some = chosen.length > 0 && !all;
   const toggle = (id: string, on: boolean) => setSel(on ? [...sel.filter((x) => x !== id), id] : sel.filter((x) => x !== id));
@@ -127,7 +140,7 @@ export function LiveCapture() {
     setBusy(true);
     setError(null);
     try {
-      await api('POST', '/api/instrument/captures', { source: src.key, flows: chosen.map((r) => [r.flow.id, r.p.role]), ...opts });
+      await api('POST', '/api/instrument/captures', { source: src.key, flows: chosen.map((r) => [r.id.slice(0, r.id.lastIndexOf('/')), r.p.role]), ...opts });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -205,13 +218,6 @@ export function LiveCapture() {
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="dim">
-                    {DASH}
-                  </td>
-                </tr>
-              )}
               {rows.map((x) => {
                 const on = sel.includes(x.id);
                 return (
@@ -226,8 +232,8 @@ export function LiveCapture() {
                         </span>
                       </span>
                     </td>
-                    <td>{fmtMbps(x.p.mbps.last)}</td>
-                    <td>{fmtPpsV(x.p.pps.last)}</td>
+                    <td>{fmtOr(flowBps(x.flow, now), fmtBps)}</td>
+                    <td>{fmtOr(flowPps(x.flow, now), fmtPps)}</td>
                     <td>{TYPE[x.flow.essence]}</td>
                     <td>{x.p.role}</td>
                   </tr>
@@ -236,10 +242,10 @@ export function LiveCapture() {
             </tbody>
           </table>
           <div className="vb-cap-go">
-            <button type="button" className="st-btn primary" disabled={!!err || busy} onClick={() => void start()}>
+            <button type="button" className="st-btn primary" disabled={!!off || !!err || busy} title={off ?? undefined} onClick={() => void start()}>
               New Capture
             </button>
-            {(error ?? err) && <span className="vb-cap-err">{error ?? err}</span>}
+            {(error ?? (off ? null : err)) && <span className="vb-cap-err">{error ?? err}</span>}
           </div>
         </div>
       )}
@@ -289,7 +295,7 @@ function JobList({ jobs }: { jobs: Jobs | null }) {
                       {j.name}
                     </td>
                     <td className="dim">{j.targets.length ? j.targets.length + (j.opts.ptp ? ' + PTP' : '') : DASH}</td>
-                    <td className="dim">{hhmmssLocal(j.started)}</td>
+                    <td className="dim">{dateTime(j.started)}</td>
                     <td className="r">{dur === null ? DASH : `${(dur / 1000).toFixed(dur < 10_000 ? 3 : 1)} s`}</td>
                     <td className="r">{j.targets.length || j.packets ? fmtCount(j.packets) : DASH}</td>
                     <td className="r">{fmtBytes(j.bytes)}</td>

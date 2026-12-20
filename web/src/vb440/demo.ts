@@ -2,6 +2,7 @@
 // Tout se déduit de l'horloge simulée et de la liste des incidents : un incident unique change le
 // badge de la ligne, la barre rouge des graphes, les compteurs, le moniteur et le journal.
 import { EPOCH, T0, h32, hhmmss, keyOf, vnoise } from './sim';
+import type { Session } from './audio/demo-audio';
 
 export type Role = 'Primary' | 'Secondary';
 export type Path = 'Auto' | Role;
@@ -41,6 +42,56 @@ export interface Flow {
   maxIatUs: number;
   minBps: number;
   delayMs: [number, number, number];
+  /** Un flux mesuré (LIVE, REPLAY) : ses mesures à la place des formules DEMO. */
+  live?: FlowLive;
+}
+
+/** Les mesures d'un flux réel, lues par les mêmes vues que la DEMO. Une mesure absente : null
+ *  (les vues affichent « – » à sa place). */
+export interface FlowLive {
+  /** Paquets perdus dont l'instant est dans [t0, t1). */
+  lostIn(t0: number, t1: number): number;
+  /** Aucun paquet reçu à l'instant t. */
+  cutAt(t: number): boolean;
+  /** Paquets reçus dans [t0, t1) (null : pas de mesure). */
+  packetsIn(t0: number, t1: number): number | null;
+  measures(t: number): Measure[];
+  signalSince(t: number): number | null;
+  /** Le débit (bit/s) et les paquets par seconde à l'instant t, null sans mesure. */
+  bps(t: number): number | null;
+  pps(t: number): number | null;
+  /** Le délai RTP (ms) de la seconde, null sans mesure (ou sans PTP verrouillé). */
+  latencyMs(t: number): number | null;
+  /** Les pertes comptées par le Core sur ce chemin (total), null sans mesure. */
+  lostTotal(t: number): number | null;
+}
+
+/** Ce qu'une source réelle donne en plus de ses flux (son, journal, alarmes, image). */
+export interface SvcLive {
+  meter(ch: number, t: number): { level: number; hold: number };
+  events(t: number): LogEvent[];
+  /** La sortie reconstruite d'une essence a perdu des paquets dans [t0, t1). */
+  unrecoveredIn(e: Essence, t0: number, t1: number): number;
+  /** Les pertes non rattrapées d'une essence (total), null sans mesure. */
+  unrecoveredTotal(e: Essence, t: number): number | null;
+  /** Les lignes de sous-titres affichées (null : aucune). */
+  captions(t: number): string[] | null;
+  /** Le timecode lu dans la source (null : aucun). */
+  timecode(t: number): string | null;
+  alarms(t: number): { at: number; tone: 'warn' | 'bad'; source: string; msg: string }[];
+  /** La session de mesure du son (les instruments Audio) : ce que Probe mesure. */
+  session(now: number): Session;
+  /** Le décalage image / son mesuré sur les marqueurs (ms), null sans mesure. */
+  lipsync(): number | null;
+  /** Les données lues dans la source (ST 291 : timecode, sous-titres, AFD, SCTE-104), null sans. */
+  data(): LiveData | null;
+}
+export interface LiveData {
+  timecode?: string | null;
+  captions: boolean;
+  ccText?: string[];
+  afd?: number | null;
+  scte104?: string | null;
 }
 
 export interface Service {
@@ -48,10 +99,13 @@ export interface Service {
   key: number;
   name: string;
   redundant: boolean;
-  video?: { codec?: string; w: number; h: number; scan: 'p' | 'i'; fps: number; transfer: Transfer; gamut: Gamut; scene: 1 | 2 | 3; cc: ('608' | '708' | 'op47')[] };
-  audio?: { ch: number; rate: number; layout: string; level: number };
+  /** `label` : ce que le moniteur écrit (LIVE : ce que la mesure dit du format). */
+  video?: { codec?: string; w: number; h: number; scan: 'p' | 'i'; fps: number; transfer: Transfer; gamut: Gamut; scene: 0 | 1 | 2 | 3; cc: ('608' | '708' | 'op47')[]; label?: string };
+  audio?: { ch: number; rate: number; layout: string; level: number; label?: string };
   anc?: boolean;
   flows: Flow[];
+  /** Une source réelle (LIVE, REPLAY). */
+  live?: SvcLive;
 }
 
 const DAY = 86400_000;
@@ -196,6 +250,7 @@ export function incidentsIn(f: Flow, t0: number, t1: number): Incident[] {
   return out;
 }
 export function lostIn(f: Flow, t0: number, t1: number): number {
+  if (f.live) return f.live.lostIn(t0, t1);
   let n = 0;
   for (const i of incidents) {
     if (i.at >= t1) break;
@@ -204,6 +259,7 @@ export function lostIn(f: Flow, t0: number, t1: number): number {
   return n;
 }
 export function cutAt(f: Flow, t: number): boolean {
+  if (f.live) return f.live.cutAt(t);
   for (const i of incidents) {
     if (i.at > t) break;
     if (i.kind === 'cut' && t < i.at + i.dur && hits(i, f)) return true;
@@ -237,6 +293,7 @@ function cached<T extends Candle | null | number>(k: string, f: () => T): T {
 
 /** La distribution des écarts entre paquets sur une case de 80 ms (index depuis T0). */
 export function candle(f: Flow, bin: number): Candle | null {
+  if (f.live) return null;
   return cached(`c${f.key}:${bin}`, () => {
     const t = T0 + bin * BIN_MS;
     if (cutAt(f, t) || cutAt(f, t + BIN_MS - 1) || t < f.since) return null;
@@ -259,6 +316,7 @@ export function candle(f: Flow, bin: number): Candle | null {
 
 /** L'écart le plus long d'une seconde (index depuis T0), jusqu'à `until` pour la seconde en cours. */
 export function secPeak(f: Flow, sec: number, until = Infinity): number | null {
+  if (f.live) return null;
   const t0 = T0 + sec * 1000;
   const full = until >= t0 + 1000;
   const run = () => {
@@ -281,6 +339,8 @@ export interface Measure {
   label: string;
   value: string | null;
   dim?: string;
+  /** Au survol (LIVE : la fenêtre de la mesure, ou pourquoi elle manque). */
+  title?: string;
 }
 
 const fix = (v: number, d: number) => v.toFixed(d);
@@ -308,6 +368,7 @@ export function fmtDur(ms: number): string {
 
 /** Depuis quand le flux est reçu sans coupure. */
 export function signalSince(f: Flow, t: number): number | null {
+  if (f.live) return f.live.signalSince(t);
   if (cutAt(f, t)) return null;
   let since = f.since;
   for (const i of incidents) {
@@ -318,6 +379,7 @@ export function signalSince(f: Flow, t: number): number | null {
 }
 
 export function measures(f: Flow, t: number): Measure[] {
+  if (f.live) return f.live.measures(t);
   const n = iatUs(f);
   const cut = cutAt(f, t);
   const lost = f.baseLost + lostIn(f, -Infinity, t);
@@ -354,6 +416,10 @@ export function measures(f: Flow, t: number): Measure[] {
   ];
 }
 
+/** Le débit d'un flux (bit/s) et ses paquets par seconde ; null sans mesure. */
+export const flowBps = (f: Flow, t: number): number | null => (f.live ? f.live.bps(t) : cutAt(f, t) ? null : f.pps * f.bytes * 8);
+export const flowPps = (f: Flow, t: number): number | null => (f.live ? f.live.pps(t) : f.pps);
+
 /** OK ou Errors : une perte dans la fenêtre de l'historique de la ligne. */
 export function flowHasErrors(f: Flow, t: number, windowMs: number): boolean {
   return lostIn(f, t - windowMs, t) > 0 || cutAt(f, t);
@@ -371,7 +437,7 @@ export function essenceTone(svc: Service, e: Essence, path: Path, t: number): To
   if (cut.every(Boolean)) return 'bad';
   const lost = pick.map((f) => lostIn(f, t - RECENT, t) > 0);
   if (path === 'Auto') {
-    if (pick.length > 1 && commonLoss(pick, t - RECENT, t)) return 'bad';
+    if (pick.length > 1 && (svc.live ? svc.live.unrecoveredIn(e, t - RECENT, t) > 0 : commonLoss(pick, t - RECENT, t))) return 'bad';
     if (pick.length === 1 && lost[0]) return 'bad';
     return lost.some(Boolean) || cut.some(Boolean) ? 'warn' : 'ok';
   }
@@ -383,6 +449,7 @@ function commonLoss(fl: Flow[], t0: number, t1: number): boolean {
 }
 /** La vidéo montrée est abîmée maintenant (perte non rattrapée) : l'image se déchire un instant. */
 export function videoTorn(svc: Service, path: Path, t: number): number {
+  if (svc.live) return 0;
   const fl = svc.flows.filter((f) => f.essence === 'video' && (path === 'Auto' || f.role === path));
   if (!fl.length) return 0;
   for (const i of incidents) {
@@ -400,6 +467,7 @@ export const videoCut = (svc: Service, path: Path, t: number) => {
 
 /** La crête d'un canal à l'instant t (dBFS), −∞ en coupure. */
 export function chanPeak(svc: Service, ch: number, t: number): number {
+  if (svc.live) return svc.live.meter(ch, t).level;
   const a = svc.audio;
   if (!a) return -Infinity;
   const f = svc.flows.find((x) => x.essence === 'audio');
@@ -413,6 +481,7 @@ export function chanPeak(svc: Service, ch: number, t: number): number {
 }
 /** Le niveau affiché (montée immédiate, retombée de 20 dB/s) et la crête tenue 2 s. */
 export function meter(svc: Service, ch: number, t: number): { level: number; hold: number } {
+  if (svc.live) return svc.live.meter(ch, t);
   const g = Math.floor(t / 20) * 20;
   let level = -Infinity;
   let hold = -Infinity;
@@ -436,6 +505,7 @@ export interface LogEvent {
 
 /** Le journal d'un service jusqu'à t : arrivée des flux, formats, pertes, coupures, reprises. */
 export function eventsOf(svc: Service, t: number): LogEvent[] {
+  if (svc.live) return svc.live.events(t);
   const out: LogEvent[] = [];
   const tag = (f: Flow) => `${f.name}@${f.role}`;
   for (const f of svc.flows) {

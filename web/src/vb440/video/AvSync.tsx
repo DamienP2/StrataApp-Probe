@@ -229,7 +229,8 @@ export function AvSyncView({ svc, path }: { svc: Service; path: Path }) {
   });
   const svcRef = useRef(svc);
   svcRef.current = svc;
-  const list = SERVICES.filter((s) => s.video && s.audio);
+  // Une source réelle : elle seule (jamais les services DEMO).
+  const list = svc.live ? [svc] : SERVICES.filter((s) => s.video && s.audio);
   return (
     <div className="vbv-av">
       <div className="vbv-av-mire">
@@ -262,7 +263,7 @@ export function AvSyncView({ svc, path }: { svc: Service; path: Path }) {
                         {r.name}
                       </td>
                       <td>{fmtMs(r.marker)}</td>
-                      <td>{fmtFr(r.marker, s.video!.fps)}</td>
+                      <td>{fmtFr(r.marker, s.video?.fps ?? 25)}</td>
                       <td>{fmtMs(r.rtp)}</td>
                     </tr>
                   );

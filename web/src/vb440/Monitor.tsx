@@ -3,7 +3,7 @@
 // (0 en haut, 60 en bas, crête tenue), les commandes posées sur l'image (T.Map, F.Color, LUT ou
 // Zebra en SDR, CC et son menu, plein écran) et le timecode. Tailles en cqw : le moniteur garde
 // ses proportions à toute largeur.
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Check, Maximize2, Minimize2 } from 'lucide-react';
 import { openContextMenu } from '@strata/ui';
 import { GAMUT_LABEL, LUT_LABEL, TRANSFER_LABEL, essenceTone, meter, videoCut, videoTorn, type Gamut, type Path, type Service, type Transfer } from './demo';
@@ -39,7 +39,7 @@ function Captions({ svc, mode, debug }: { svc: Service; mode: Cc; debug: boolean
   const now = useNow(200);
   if (mode === 'off' && !debug) return null;
   const k = Math.floor((now - T0) / 3500);
-  const lines = CAPTIONS[k % CAPTIONS.length];
+  const lines = svc.live ? (svc.live.captions(now) ?? []) : CAPTIONS[k % CAPTIONS.length];
   const shown = mode === '708' ? lines.map((l) => l.charAt(0) + l.slice(1).toLowerCase()) : lines;
   return (
     <>
@@ -50,7 +50,7 @@ function Captions({ svc, mode, debug }: { svc: Service; mode: Cc; debug: boolean
           ))}
         </div>
       )}
-      {debug && (
+      {debug && !svc.live && (
         <div className="vb-cc-debug" aria-hidden>
           <i className="grid" />
           <pre>{ccDebugLines(svc, now).join('\n')}</pre>
@@ -136,7 +136,8 @@ function Tc({ svc, path, fps }: { svc: Service; path: Path; fps: number }) {
   useEffect(
     () =>
       onFrame((t) => {
-        const s = videoCut(p.current.svc, p.current.path, t) ? '--:--:--:--' : tcOf(t, fps);
+        const sv = p.current.svc;
+        const s = videoCut(sv, p.current.path, t) ? '--:--:--:--' : sv.live ? (sv.live.timecode(t) ?? '--:--:--:--') : tcOf(t, fps);
         if (ref.current && ref.current.textContent !== s) ref.current.textContent = s;
       }),
     [fps],
@@ -146,7 +147,9 @@ function Tc({ svc, path, fps }: { svc: Service; path: Path; fps: number }) {
 
 const CC_LABEL: Record<Cc, string> = { off: 'Off', '608': 'CEA-608', '708': 'CEA-708', op47: 'Teletext' };
 
-export function Monitor({ svc, path, view, setView, full, setFull }: { svc: Service; path: Path; view: View; setView: (v: View) => void; full: boolean; setFull: (v: boolean) => void }) {
+/** `picture` : l'image d'une source réelle (LIVE) à la place de la scène DEMO, `noSignal` : elle
+ *  n'arrive pas ; `zebraOff` : le zébra n'est pas disponible (la raison). */
+export function Monitor({ svc, path, view, setView, full, setFull, picture, noSignal, zebraOff }: { svc: Service; path: Path; view: View; setView: (v: View) => void; full: boolean; setFull: (v: boolean) => void; picture?: ReactNode; noSignal?: boolean; zebraOff?: string }) {
   const now = useNow(250);
   const v = svc.video;
   const transfer = view.transfer ?? v?.transfer ?? 'sdr';
@@ -161,7 +164,7 @@ export function Monitor({ svc, path, view, setView, full, setFull }: { svc: Serv
   pathRef.current = path;
   useEffect(() => {
     const el = cv.current;
-    if (!el) return;
+    if (!el || picture) return;
     let sc: ReturnType<typeof createScene> = null;
     try {
       sc = createScene(el);
@@ -197,9 +200,9 @@ export function Monitor({ svc, path, view, setView, full, setFull }: { svc: Serv
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     openContextMenu({ clientX: r.left, clientY: r.bottom + 4, currentTarget: e.currentTarget, preventDefault: () => e.preventDefault(), stopPropagation: () => e.stopPropagation() }, items.map((i) => ({ label: i.label, side: i.on ? '✓' : undefined, onClick: i.pick })));
   };
-  const fmt = v ? `IP ${v.codec ? `${v.codec} ` : ''}${v.w === 3840 ? '2160' : v.h}${v.scan}${v.fps}` : '–';
+  const fmt = v ? v.label ?? `IP ${v.codec ? `${v.codec} ` : ''}${v.w === 3840 ? '2160' : v.h}${v.scan}${v.fps}` : '–';
   const ccAvail = (c: Cc) => c === 'off' || !!v?.cc.includes(c);
-  const cut = v ? videoCut(svc, path, now) : false;
+  const cut = v ? videoCut(svc, path, now) || !!noSignal : false;
   return (
     <section className={`vb-mon${full ? ' full' : ''}`} aria-label="Monitor">
       <div className="vb-mon-in">
@@ -225,7 +228,7 @@ export function Monitor({ svc, path, view, setView, full, setFull }: { svc: Serv
             <b>AUDIO</b>
             <div className="val">
               <i className={`dot ${tone('audio')}`} />
-              <span>{svc.audio ? `IP ${svc.audio.ch}ch ${svc.audio.rate / 1000}kHz` : '–'}</span>
+              <span>{svc.audio ? (svc.audio.label ?? `IP ${svc.audio.ch}ch ${svc.audio.rate / 1000}kHz`) : '–'}</span>
             </div>
           </div>
           <div className="g">
@@ -238,7 +241,7 @@ export function Monitor({ svc, path, view, setView, full, setFull }: { svc: Serv
         </header>
         <div className="vb-mon-body">
           <div className="vb-pic">
-            <canvas ref={cv} className="vb-pic-c" />
+            {picture ?? <canvas ref={cv} className="vb-pic-c" />}
             {v && cut && <div className="vb-nosig">No signal</div>}
             {v && !cut && <Captions svc={svc} mode={ccAvail(view.cc) ? view.cc : 'off'} debug={view.ccDebug} />}
             <div className="vb-tools">
@@ -249,7 +252,7 @@ export function Monitor({ svc, path, view, setView, full, setFull }: { svc: Serv
                   <Tool name="LUT" state={view.lut ? LUT_LABEL[transfer] : 'OFF'} on={view.lut} title="Lookup table" onClick={() => set({ lut: !view.lut })} />
                 </>
               )}
-              {v && !hdr && <Tool name="Zebra" state={view.zebra ? 'ON' : 'OFF'} on={view.zebra} title="Zebra" onClick={() => set({ zebra: !view.zebra })} />}
+              {v && !hdr && <Tool name="Zebra" state={view.zebra && !zebraOff ? 'ON' : 'OFF'} on={view.zebra && !zebraOff} disabled={!!zebraOff} title={zebraOff ?? 'Zebra'} onClick={() => set({ zebra: !view.zebra })} />}
               {v && (
                 <div className="vb-ccwrap">
                   <button type="button" className={`vb-tool cc${view.cc !== 'off' ? ' on' : ''}`} aria-pressed={view.cc !== 'off'} aria-haspopup="menu" aria-expanded={ccMenu} aria-label="Closed Captioning" title="Closed Captioning" onClick={() => setCcMenu(!ccMenu)}>

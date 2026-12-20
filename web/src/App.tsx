@@ -1,32 +1,25 @@
-// La coquille de Probe : barre du haut (Strata Probe, la source, l'heure), rail des vues (sonde,
-// mosaïque, générateur, réglages) et barre des sources suivies.
+// La coquille de Probe : celle de la maquette (barre du haut de Strata, la vue instrument, la barre
+// des sources suivies en bas). L'horloge porte la provenance et son menu : source des mesures,
+// enregistrement, profil, vues (instrument, mosaïque), réglages, compte.
 import { getPref, setPref, setPrefUser } from './prefs';
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, Bell, BellOff, LayoutGrid, Monitor, Moon, Plus, Sun, Trash2, Wrench } from 'lucide-react';
-import { TopBar, UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
+import { Bell, BellOff, Trash2, Wrench } from 'lucide-react';
+import { openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
 import type { Me } from './ProbeView';
-import { DemoInstrument } from './vb440/DemoInstrument';
-import { LiveInstrument, NoSource } from './vb440/live/LiveInstrument';
-import { Provenance } from './vb440/live/Provenance';
+import { DemoControls, DemoInstrument, initialSvc } from './vb440/DemoInstrument';
+import { InstrumentShell, ThemeButton } from './vb440/Shell';
+import { LiveInstrument } from './vb440/live/LiveInstrument';
+import { LiveControls, ProvenanceClock } from './vb440/live/Provenance';
 import { usePlayer, useMode } from './vb440/live/feed';
 import { setLiveTimeZone } from './vb440/live/parts';
-import { ServerClock } from './clock';
+import { useServerTime } from './clock';
 import { MosaicView, type Settings } from './Views';
-import { SrcLogo, enc, kindIcon, nameOf, senderOf, sourceGroups, typeOf, type Overview, type Source } from './probe/parts';
+import { SrcLogo, enc, kindIcon, nameOf, sourceGroups, type Overview, type Source } from './probe/parts';
 import { gravityOf } from './probe/health';
 
 export type View = 'probe' | 'mosaic';
-
-const RAIL: [View, typeof Monitor, string][] = [
-  ['probe', Monitor, 'Probe'],
-  ['mosaic', LayoutGrid, 'Mosaic'],
-];
-
-/** Ce qu'on montre à côté du nom d'une source : l'appli qui l'écrit (avant le nom du flux),
- *  l'émetteur ST 2110, son type. */
-const badgeOf = (s: Source) => (s.way === 'app' ? typeOf(s) : (senderOf(s) ?? (s.kind === '2110' ? '2110' : s.kind === 'pattern' ? t('Test pattern') : s.kind.toUpperCase())));
 
 function themeNow(): 'light' | 'dark' {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
@@ -45,6 +38,8 @@ function Main({ me }: { me: Me }) {
   useLang();
   const mode = useMode();
   const player = usePlayer();
+  const server = useServerTime();
+  const [demoSvc, setDemoSvc] = useState(initialSvc);
   const list = usePoll<{ sources: Source[]; mxl: boolean; watched: string[]; pinned?: string[]; quiet?: string[] }>('/api/sources', 5000);
   const settings = usePoll<Settings>('/api/settings', 10000);
   const [view, setView] = useState<View>(() => {
@@ -149,62 +144,69 @@ function Main({ me }: { me: Me }) {
     setTheme(next);
     setThemeState(next);
   };
-  const title =
-    demo ? (
-      'DEMO'
-    ) : view === 'probe' && src ? (
-      <>
-        <SrcLogo s={src} size={20} />
-        {src.way === 'app' && <span className="st-badge">{badgeOf(src)}</span>}
-        {nameOf(src)}
-        {src.way !== 'app' && <span className="st-badge">{badgeOf(src)}</span>}
-      </>
-    ) : (
-      t(RAIL.find(([v]) => v === view)?.[2] ?? 'Settings')
-    );
+  // Ce que l'horloge de la barre du haut ajoute à son menu : les vues, les réglages, le compte.
+  const more = (): MenuEntry[] => [
+    { label: t('Probe'), side: view === 'probe' ? '✓' : undefined, onClick: () => setView('probe') },
+    { label: t('Mosaic'), side: view === 'mosaic' ? '✓' : undefined, onClick: () => setView('mosaic') },
+    ...(toCore ? [{ label: t('Settings (in Strata Core)'), icon: <Wrench size={14} />, onClick: toCore }] : []),
+    'sep',
+    { note: me.user.display || me.user.name },
+    { label: t('Sign out'), onClick: () => (location.href = '/') },
+  ];
+  // La barre des sources suivies, en bas (celle des services de la maquette) : un voyant si la
+  // source est en défaut ; glisser pour ranger, clic droit pour le menu, clic droit sur la barre
+  // pour en ajouter une.
+  const bar = (
+    <nav className="vb-svcbar" aria-label={t('Watched sources')} onContextMenu={canEdit ? (e) => e.target === e.currentTarget && openContextMenu(e, addMenu()) : undefined}>
+      {pinned.map((s) => (
+        <button
+          key={s.key}
+          type="button"
+          draggable={canEdit}
+          className={`${view === 'probe' && s.key === src?.key ? 'on' : ''}${dragged === s.key ? ' drag' : ''}${over === s.key && dragged && dragged !== s.key ? ' over' : ''}`}
+          aria-current={(view === 'probe' && s.key === src?.key) || undefined}
+          onClick={() => open(s.key)}
+          onContextMenu={canEdit ? (e) => (e.stopPropagation(), openContextMenu(e, pinMenu(s))) : undefined}
+          onDragStart={(e) => {
+            setDragged(s.key);
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', s.key);
+          }}
+          onDragOver={(e) => {
+            if (!dragged) return;
+            e.preventDefault();
+            setOver(s.key);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (dragged) moveTo(dragged, s.key);
+            setDragged(null);
+            setOver(null);
+          }}
+          onDragEnd={() => {
+            setDragged(null);
+            setOver(null);
+          }}
+        >
+          {gravity(s.key) !== 'ok' && <i className={`dot ${gravity(s.key) === 'error' ? 'bad' : 'warn'}`} />}
+          {nameOf(s)}
+        </button>
+      ))}
+    </nav>
+  );
+  const clock = <ProvenanceClock mode={mode} source={src?.key} label={src?.label} now={server.now} tz={server.tz} more={more} />;
+  const controls = mode === 'demo' ? <DemoControls svcId={demoSvc} /> : <LiveControls mode={mode} />;
   return (
-    <div className="pb-app">
-      <TopBar
-        module="Probe"
-        end={
-          <>
-            <ServerClock name={me?.server ?? ''} />
-            <button type="button" className="st-icon-btn ghost" title={t('Theme')} onClick={toggleTheme}>
-              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
-            {me && <UserMenu name={me.user.display || me.user.name} role={me.user.admin ? t('Server administrator') : undefined} named onSignOut={() => (location.href = '/')} />}
-          </>
-        }
-      >
-        <div className="pb-title">{title}</div>
-      </TopBar>
-      <div className="pb-body">
-        <aside className="pb-rail" aria-label={t('Views')}>
-          {RAIL.map(([v, Icon, label]) => (
-            <button key={v} type="button" className={view === v ? 'on' : ''} title={t(label)} aria-label={t(label)} onClick={() => setView(v)}>
-              <Icon size={19} />
-            </button>
-          ))}
-          <span className="st-spacer" />
-          <span className="pb-rail-sep" />
-          {toCore && (
-            <button type="button" className="pb-rail-out" title={t('Settings (in Strata Core)')} aria-label={t('Settings (in Strata Core)')} onClick={toCore}>
-              <Wrench size={18} />
-              <ArrowUpRight size={10} className="pb-out" />
-            </button>
-          )}
-        </aside>
-        <main className="pb-main">
-          {list && !list.mxl && <p className="core-warn pb-warn">{t('MXL is not available: the probe needs it.')}</p>}
-          {view === 'probe' &&
-            (demo ? (
-              <DemoInstrument extra={(id) => <Provenance mode="demo" demoSvc={id} />} />
-            ) : src ? (
-              <LiveInstrument key={mode} src={src} sources={sources} dimDb={settings?.dimDb ?? -20} onSelect={open} />
-            ) : (
-              <NoSource />
-            ))}
-          {view === 'mosaic' && (
+    <InstrumentShell controls={controls} theme={<ThemeButton light={theme === 'light'} onToggle={toggleTheme} title={t('Theme')} />} clock={clock}>
+      {view === 'probe' ? (
+        demo ? (
+          <DemoInstrument svcId={demoSvc} onSvc={setDemoSvc} />
+        ) : (
+          <LiveInstrument key={mode} src={src ?? null} sources={sources} dimDb={settings?.dimDb ?? -20} onSelect={open} bar={bar} now={server.now} />
+        )
+      ) : (
+        <div className="vb vb-mosaic-view">
+          <div className="vb-body">
             <MosaicView
               keys={pinned.map((s) => s.key)}
               current={src?.key ?? ''}
@@ -220,55 +222,10 @@ function Main({ me }: { me: Me }) {
               onMove={canEdit ? moveTo : undefined}
               menu={canEdit ? pinMenu : undefined}
             />
-          )}
-          {(view === 'probe' || view === 'mosaic') && !demo && (
-            <nav className="pb-srcbar" aria-label={t('Watched sources')}>
-              {pinned.map((s) => (
-                <button
-                  key={s.key}
-                  type="button"
-                  draggable={canEdit}
-                  className={`s ${view === 'probe' && s.key === src?.key ? 'on' : ''}${dragged === s.key ? ' drag' : ''}${over === s.key && dragged && dragged !== s.key ? ' over' : ''}`}
-                  onClick={() => open(s.key)}
-                  onContextMenu={canEdit ? (e) => openContextMenu(e, pinMenu(s)) : undefined}
-                  onDragStart={(e) => {
-                    setDragged(s.key);
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', s.key);
-                  }}
-                  onDragOver={(e) => {
-                    if (!dragged) return;
-                    e.preventDefault();
-                    setOver(s.key);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (dragged) moveTo(dragged, s.key);
-                    setDragged(null);
-                    setOver(null);
-                  }}
-                  onDragEnd={() => {
-                    setDragged(null);
-                    setOver(null);
-                  }}
-                  title={canEdit ? t('Drag to reorder · right click: menu') : undefined}
-                >
-                  {gravity(s.key) !== 'ok' && <i className={`pb-gdot ${gravity(s.key)}`} />}
-                  <SrcLogo s={s} size={16} />
-                  {s.way === 'app' && <small>{badgeOf(s)}</small>}
-                  {nameOf(s)}
-                  {s.way !== 'app' && <small>{badgeOf(s)}</small>}
-                </button>
-              ))}
-              {canEdit && (
-                <button type="button" className="add" title={t('Add a source of the Core')} aria-label={t('Add a source of the Core')} onClick={(e) => openContextMenu(e, addMenu())}>
-                  <Plus size={17} />
-                </button>
-              )}
-            </nav>
-          )}
-        </main>
-      </div>
-    </div>
+          </div>
+          {bar}
+        </div>
+      )}
+    </InstrumentShell>
   );
 }

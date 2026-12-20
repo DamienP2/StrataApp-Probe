@@ -44,7 +44,7 @@ function Measures({ f }: { f: Flow }) {
   return (
     <div className="vb-meas">
       {measures(f, now).map((m) => (
-        <div key={m.label}>
+        <div key={m.label} title={m.title}>
           <label>{m.label}</label>
           <div className="v">
             {m.value ?? '–'}
@@ -64,7 +64,7 @@ function Row({ f, open, onToggle, paneW }: { f: Flow; open: boolean; onToggle: (
   const secs = g.current ? historySeconds(paneW(), g.current) : 86;
   const errors = flowHasErrors(f, now, secs * 1000);
   return (
-    <div className={`vb-flow${open ? ' open' : ''}`} ref={el}>
+    <div className={`vb-flow${open ? ' open' : ''}`} ref={el} data-flow={f.id}>
       <button type="button" className="vb-flow-row" aria-expanded={open} onClick={onToggle}>
         <span className="nm">
           {f.name}

@@ -1,9 +1,10 @@
 // Parcours de la vue instrument dans le vrai plugin : strata-probe (binaire release, interface
 // embarquée) branché sur un faux Core (fake-core.cjs), piloté par Playwright (Chromium).
 //   node tests/instrument.e2e.cjs [chemin du binaire]
-// Vérifie : LIVE avec mesures (pas de chiffres DEMO), perte sur Secondary, LIVE sans données,
-// DEMO étiqueté, capture et téléchargement du pcap, Core puis backend coupés → mesures périmées
-// (§7 scénario 8).
+// Vérifie : Probe en DEMO identique à la maquette (docs/maquettes/vb440.html, au pixel, chaque
+// écran), LIVE à la même géométrie que la DEMO, LIVE avec mesures (pas de chiffres DEMO), perte
+// sur Secondary, LIVE sans données, DEMO étiqueté, capture et téléchargement du pcap, Core puis
+// backend coupés → mesures périmées (§7 scénario 8).
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -12,6 +13,21 @@ const { chromium } = require('playwright');
 const { fakeCore } = require('./fake-core.cjs');
 
 const BIN = process.argv[2] ?? path.resolve(__dirname, '../../../../../target/release/strata-probe');
+const MAQUETTE = path.resolve(__dirname, '../../docs/maquettes/vb440.html');
+/** Les écrans comparés à la maquette : [onglet, sous-onglet]. */
+const SCREENS = [
+  ['status', ''],
+  ['network', 'flows'],
+  ['network', 'capture'],
+  ['network', 'timing'],
+  ['network', 'events'],
+  ['packet', ''],
+  ['video', ''],
+  ['audio', ''],
+  ['anc', ''],
+];
+/** Les cases qui doivent tomber au même pixel en DEMO et en LIVE. */
+const FRAME = ['.vb-top', '.vb-tabs', '.vb-left', '.vb-right', '.vb-svcbar', '.vb-subhead', '.vb-pic', '.vb-vu'];
 const CORE = 18090;
 const PROBE = 18131;
 const SHOTS = process.env.SHOTS;
@@ -49,6 +65,58 @@ async function until(f, ms = 8000) {
   page.on('pageerror', (e) => errors.push(String(e)));
   const shot = async (n) => SHOTS && page.screenshot({ path: path.join(SHOTS, `${n}.png`) });
   try {
+    // ---------- La maquette est Probe en DEMO ----------
+    // Horloge DEMO figée (?paused) : le vrai plugin en DEMO et la maquette, comparés au pixel.
+    const cmp = await browser.newPage();
+    const pct = (a, b) =>
+      cmp.evaluate(
+        async ([x, y]) => {
+          const load = (s) => new Promise((r) => Object.assign(new Image(), { onload: (e) => r(e.target), src: `data:image/png;base64,${s}` }));
+          const [ia, ib] = await Promise.all([load(x), load(y)]);
+          if (ia.width !== ib.width || ia.height !== ib.height) return 100;
+          const px = (im) => {
+            const c = Object.assign(document.createElement('canvas'), { width: im.width, height: im.height }).getContext('2d');
+            c.drawImage(im, 0, 0);
+            return c.getImageData(0, 0, im.width, im.height).data;
+          };
+          const [da, db] = [px(ia), px(ib)];
+          let n = 0;
+          for (let i = 0; i < da.length; i += 4) if (Math.max(Math.abs(da[i] - db[i]), Math.abs(da[i + 1] - db[i + 1]), Math.abs(da[i + 2] - db[i + 2])) > 16) n++;
+          return (n / (da.length / 4)) * 100;
+        },
+        [a.toString('base64'), b.toString('base64')],
+      );
+    const view = async (url) => {
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const p = await ctx.newPage();
+      p.on('pageerror', (e) => errors.push(String(e)));
+      await p.goto(url);
+      await p.waitForSelector('.vb');
+      await p.evaluate(() => document.fonts.ready);
+      return p;
+    };
+    const rects = (p) => p.evaluate((sel) => sel.map((s) => document.querySelector(s)?.getBoundingClientRect().toJSON() ?? null), FRAME);
+    for (const [tab, sub] of SCREENS) {
+      const qs = `tab=${tab}${sub ? `&sub=${sub}` : ''}&paused`;
+      const name = `${tab}${sub ? `-${sub}` : ''}`;
+      const [m, d] = await Promise.all([view(`file://${MAQUETTE}?${qs}`), view(`${base}/?mode=demo&${qs}#probe`)]);
+      await sleep(1200);
+      const [sm, sd] = await Promise.all([m.screenshot(), d.screenshot()]);
+      const p = await pct(sm, sd);
+      ok(`DEMO = maquette: ${name}`, p < 1, `${p.toFixed(2)} % of pixels differ`);
+      if (SHOTS) {
+        fs.writeFileSync(path.join(SHOTS, `maquette-${name}.png`), sm);
+        fs.writeFileSync(path.join(SHOTS, `demo-${name}.png`), sd);
+      }
+      // LIVE : les mêmes cases, au même endroit.
+      const l = await view(`${base}/?mode=live&${qs}#probe`);
+      await sleep(1500);
+      const [rd, rl] = await Promise.all([rects(d), rects(l)]);
+      const off = FRAME.filter((_, i) => (rd[i] === null) !== (rl[i] === null) || (rd[i] && ['x', 'y', 'width', 'height'].some((k) => Math.abs(rd[i][k] - rl[i][k]) > 1)));
+      ok(`LIVE geometry = DEMO: ${name}`, off.length === 0, off.join(' '));
+      for (const x of [m, d, l]) await x.context().close();
+    }
+    await cmp.close();
     const t0 = Date.now();
     await page.goto(`${base}/#probe`);
     // ---------- LIVE, avec mesures ----------
@@ -69,21 +137,21 @@ async function until(f, ms = 8000) {
     ok('Secondary shows Errors', await until(async () => (await page.textContent('.vb-flow[data-flow="cam1/Secondary"] .vb-badge')).includes('Errors')));
     ok('Primary stays OK', (await page.textContent('.vb-flow[data-flow="cam1/Primary"] .vb-badge')).includes('OK'));
     await page.click('.vb-tabs button:has-text("Status")');
+    core.loss(3);
     ok('Status: output recovered', await until(async () => (await page.textContent('.vb-st-ess tr[data-essence="video"]')).includes('Recovered')));
     await shot('live-status');
     await page.click('.vb-tabs button:has-text("Video")');
-    ok('Video without MXL: disabled with its reason', (await page.textContent('.vb-right')).includes('MXL is not available'));
+    ok('Video without MXL: same instrument, reason on hover', ((await page.getAttribute('.vbv', 'title')) ?? '').includes('MXL is not available'));
     await page.click('.vb-tabs button:has-text("Network")');
     await page.click('.vb-subhead button:has-text("Timing")');
-    ok('Timing: PTP locked from the Core', await until(async () => (await page.textContent('.vb-live-timing')).includes('Locked')));
-    ok('Timing: ST 2110-21 not measured', (await page.$$eval('.vb-live-timing td[title*="per-packet"]', (l) => l.length)) >= 3);
+    ok('Timing: PTP locked from the Core', await until(async () => /Follow[\s\S]*00:90:f9:ff:fe:34:8f:7d/.test(await page.textContent('.vb-timing'))));
+    ok('Timing: ST 2110-21 not measured', (await page.$$eval('.vb-t21 tbody tr', (l) => l.map((r) => r.children[2]?.textContent))).every((v) => v === '–'));
     await shot('live-timing');
     // ---------- Capture et pcap ----------
     await page.click('.vb-subhead button:has-text("Capture")');
     const rt = await (await fetch(`${base}/api/instrument/runtime`)).json();
     await page.fill('.vb-cap-limits label:has-text("Time Limit") input', '1000');
     await page.fill('.vb-cap-limits label:has-text("Packet Limit") input', '0');
-    await page.click('.vb-cap-table tbody tr:first-child');
     const go = page.locator('button:has-text("New Capture")');
     if (rt.capture.ok) {
       await go.click();
@@ -92,7 +160,7 @@ async function until(f, ms = 8000) {
       const buf = Buffer.from(await (await fetch(base + href)).arrayBuffer());
       ok('pcap downloaded (nanosecond magic)', buf.readUInt32LE(0) === 0xa1b23c4d, `${buf.length} bytes`);
     } else {
-      ok('New Capture disabled with its reason', (await go.isDisabled()) && (await page.textContent('.vb-cap-go')).includes('CAP_NET_RAW'));
+      ok('New Capture disabled with its reason', (await go.isDisabled()) && ((await go.getAttribute('title')) ?? '').includes('CAP_NET_RAW'));
     }
     await shot('live-capture');
     // ---------- Profil de capacités (catalogue) ----------
@@ -118,18 +186,19 @@ async function until(f, ms = 8000) {
     await page.click('.vb-subhead button:has-text("Flows")');
     ok('REPLAY rows from the recording', await until(async () => (await page.$$('.vb-flow')).length === 4));
     await page.click('.vb-subhead button:has-text("Capture")');
-    ok('REPLAY: capture unavailable', (await page.textContent('.vb-right')).includes('Not in the recording'));
+    const goR = page.locator('button:has-text("New Capture")');
+    ok('REPLAY: capture unavailable', (await goR.isDisabled()) && ((await goR.getAttribute('title')) ?? '').includes('Not in the recording'));
     await shot('replay');
     await page.click('.vb-prov-btn');
     await page.click('[role="menuitem"]:has-text("LIVE")');
     await page.waitForSelector('.vb[data-provenance="LIVE"]');
     // ---------- LIVE sans données ----------
-    await page.click('.pb-srcbar button:has-text("SDI 1")');
+    await page.click('.vb-svcbar button:has-text("SDI 1")');
     await page.click('.vb-subhead button:has-text("Flows")');
-    ok('no IP flow: empty, no figures', await until(async () => (await page.textContent('.vb-right')).includes('No IP flow')));
-    ok('no rows', (await page.$$('.vb-flow')).length === 0);
+    ok('no IP flow: no rows', await until(async () => (await page.$$('.vb-flow')).length === 0));
+    ok('no figures', !/[GM]bps/.test(await page.textContent('.vb-right')));
     await page.click('.vb-tabs button:has-text("Packet Flow")');
-    ok('Packet Flow empty', (await page.textContent('.vb-right')).includes('No IP flow'));
+    ok('Packet Flow empty', (await page.$$('.vb-pf-cloud')).length === 0);
     await shot('live-empty');
     // ---------- DEMO, étiqueté ----------
     await page.click('.vb-prov-btn');
@@ -137,12 +206,12 @@ async function until(f, ms = 8000) {
     await page.waitForSelector('.vb[data-provenance="DEMO"]');
     ok('DEMO labelled', (await page.textContent('.vb-prov-btn')).includes('DEMO'));
     ok('DEMO services', (await page.content()).includes('MCR PGM'));
-    ok('no Core source bar in DEMO', (await page.$$('.pb-srcbar')).length === 0);
+    ok('no Core source in DEMO', !(await page.textContent('.vb-svcbar')).includes('CAM 1'));
     await shot('demo');
     await page.click('.vb-prov-btn');
     await page.click('.st-menu button:has-text("LIVE"), [role="menuitem"]:has-text("LIVE")');
     await page.waitForSelector('.vb[data-provenance="LIVE"]');
-    await page.click('.pb-srcbar button:has-text("CAM 1")');
+    await page.click('.vb-svcbar button:has-text("CAM 1")');
     await page.click('.vb-tabs button:has-text("Network")');
     await page.click('.vb-subhead button:has-text("Flows")');
     ok('back to LIVE, fresh', await until(async () => (await page.$$('.vb.is-stale')).length === 0 && (await page.$$('.vb-flow')).length === 4));
@@ -154,9 +223,10 @@ async function until(f, ms = 8000) {
     probe.kill('SIGTERM');
     await sleep(2500);
     ok('backend down → still stale', (await page.$$('.vb.is-stale')).length === 1);
-    const a1 = await page.textContent('.vb-prov-age');
+    const age = async () => /Stale \d+ s/.exec(await page.textContent('.vb-prov'))?.[0];
+    const a1 = await age();
     await sleep(2000);
-    const a2 = await page.textContent('.vb-prov-age');
+    const a2 = await age();
     ok('age keeps growing', a1 !== a2, `${a1} → ${a2}`);
     await shot('stale-backend');
     ok('no page error', errors.length === 0, errors.join(' | '));

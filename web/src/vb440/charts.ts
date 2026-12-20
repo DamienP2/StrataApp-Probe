@@ -210,7 +210,8 @@ export function drawIatDrops(ctx: CanvasRenderingContext2D, w: number, h: number
       ctx.fillRect(bx0, y(v), g.c1PxPerS, g.c1Base - y(v) - 0.5);
       ctx.fillStyle = g.col['bar-edge'];
       ctx.fillRect(bx0, y(v), 0.5, g.c1Base - y(v) - 0.5);
-    } else {
+    } else if (!f.live || !((f.live.packetsIn(tEnd - 1000, tEnd) ?? 0) > 0)) {
+      // Pas de paquet (ou, en LIVE, pas de mesure) : la seconde reste vide.
       ctx.fillStyle = g.col.well;
       ctx.fillRect(bx0, 0, g.c1PxPerS, g.c1Base + g.c1Band);
     }
@@ -332,7 +333,8 @@ export function drawSpark(ctx: CanvasRenderingContext2D, w: number, h: number, n
       ctx.fillRect(x, y(v), 0.5, yb - y(v));
     }
     const t1 = T0 + (s + 1) * 1000;
-    if (lostIn(f, t1 - 1000, t1) || v === null) {
+    // Une perte, ou aucun paquet (en LIVE : une seconde mesurée sans paquet).
+    if (lostIn(f, t1 - 1000, t1) || (v === null && (!f.live || f.live.packetsIn(t1 - 1000, t1) === 0))) {
       ctx.fillStyle = g.col.drop;
       ctx.fillRect(x, bandY, bw, g.sparkBand);
     }

@@ -18,6 +18,28 @@ body {
   flex-direction: column;
   height: 100%;
 }
+/* L'horloge de la barre du haut : la provenance des mesures, son menu au clic. */
+.vb-prov {
+  display: contents;
+}
+.vb-prov-btn {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+.vb-prov-btn[aria-haspopup] {
+  cursor: pointer;
+}
+.vb-prov-btn[aria-haspopup]:hover .st-clock {
+  border-color: var(--line-2, var(--line));
+}
+.vb-prov-btn[data-stale] .st-clock {
+  color: var(--warn);
+}
 
 .vb {
   /* Jetons Strata (noms de @strata/ui 0.5, puis ceux du Core en repli) */

@@ -23,10 +23,10 @@ let nextId = 1;
 const mk = (svc: string): W => ({ id: nextId++, svc, video: true, timecode: true, safe: 'title', audio: true, scope: true });
 
 const HOST = location.host || 'probe.local';
-export function snippet(ws: W[]): string {
+export function snippet(ws: W[], svcOf: (id: string) => Service = serviceOf): string {
   const els: string[] = [];
   const blocks = ws.map((w) => {
-    const s = serviceOf(w.svc);
+    const s = svcOf(w.svc);
     const n = w.id;
     const parts: string[] = [`      serviceName: '${s.name}',`];
     const v = !!s.video;
@@ -173,6 +173,9 @@ function AudioMeter({ svc }: { svc: Service }) {
 }
 
 export function WidgetsView({ svc }: { svc: Service }) {
+  // Une source réelle : elle seule (jamais les services DEMO).
+  const list = svc.live ? [svc] : SERVICES;
+  const svcOf = (id: string) => list.find((s) => s.id === id) ?? (svc.live ? svc : serviceOf(id));
   const [ws, setWs] = useState<W[]>(() => [mk(svc.id)]);
   const [copied, setCopied] = useState<'ok' | 'err' | null>(null);
   useEffect(() => {
@@ -180,11 +183,11 @@ export function WidgetsView({ svc }: { svc: Service }) {
     const id = setTimeout(() => setCopied(null), 1500);
     return () => clearTimeout(id);
   }, [copied]);
-  const code = snippet(ws);
+  const code = snippet(ws, svcOf);
   const set = (id: number, p: Partial<W>) => setWs(ws.map((w) => (w.id === id ? { ...w, ...p } : w)));
   const pickSvc = (e: MouseEvent, w: W) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu({ clientX: r.left, clientY: r.bottom + 4, currentTarget: e.currentTarget }, SERVICES.map((s) => ({ label: s.name, side: s.id === w.svc ? '✓' : undefined, onClick: () => set(w.id, { svc: s.id }) })));
+    openContextMenu({ clientX: r.left, clientY: r.bottom + 4, currentTarget: e.currentTarget }, list.map((s) => ({ label: s.name, side: s.id === w.svc ? '✓' : undefined, onClick: () => set(w.id, { svc: s.id }) })));
   };
   const safeMenu = (e: MouseEvent, w: W) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -194,7 +197,7 @@ export function WidgetsView({ svc }: { svc: Service }) {
     <div className="wg">
       <div className="wg-cfg">
         {ws.map((w) => {
-          const s = serviceOf(w.svc);
+          const s = svcOf(w.svc);
           return (
             <div key={w.id} className="wg-row">
               <button type="button" className="st-btn small" aria-haspopup="menu" onClick={(e) => pickSvc(e, w)}>
@@ -214,17 +217,17 @@ export function WidgetsView({ svc }: { svc: Service }) {
             </div>
           );
         })}
-        <button type="button" className="st-btn small ghost wg-add" disabled={ws.length >= 4} onClick={() => setWs([...ws, mk(SERVICES.find((s) => s.video && !ws.some((w) => w.svc === s.id))?.id ?? svc.id)])}>
+        <button type="button" className="st-btn small ghost wg-add" disabled={ws.length >= 4} onClick={() => setWs([...ws, mk(list.find((s) => s.video && !ws.some((w) => w.svc === s.id))?.id ?? svc.id)])}>
           <Plus size={14} />
           Widget
         </button>
       </div>
       <div className="wg-main">
         <div className="wg-page" aria-label="Preview">
-          <div className="wg-audios">{ws.map((w) => (w.audio && serviceOf(w.svc).audio ? <AudioMeter key={w.id} svc={serviceOf(w.svc)} /> : null))}</div>
+          <div className="wg-audios">{ws.map((w) => (w.audio && svcOf(w.svc).audio ? <AudioMeter key={w.id} svc={svcOf(w.svc)} /> : null))}</div>
           <div className="wg-tiles">
             {ws.map((w) => {
-              const s = serviceOf(w.svc);
+              const s = svcOf(w.svc);
               return s.video && (w.video || w.scope) ? (
                 <div key={`${w.id}/${s.id}`} className="wg-tile">
                   <VideoAndScope svc={s} w={w} />

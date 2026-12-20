@@ -11,14 +11,34 @@ export interface AncType {
   sdid: number;
   name: string;
   std: string;
-  line: number;
-  /** Canal de luminance (Y) ou de chrominance (C). */
-  c: 'Y' | 'C';
+  /** La ligne (null : inconnue, LIVE). */
+  line: number | null;
+  /** Canal de luminance (Y) ou de chrominance (C) ; « – » : inconnu (LIVE). */
+  c: 'Y' | 'C' | '–';
   /** Paquets par image ; 0 : par événement. */
   perFrame: number;
 }
 
+/** Les paquets que Probe lit dans une source réelle : toujours les mêmes lignes, « – » sans donnée. */
+const LIVE_TYPES: AncType[] = [
+  { id: 'atc', did: 0x60, sdid: 0x60, name: 'Timecode (ATC_LTC)', std: 'ST 12-2', line: null, c: '–', perFrame: 1 },
+  { id: 'cdp', did: 0x61, sdid: 0x01, name: 'CEA-708 (CDP)', std: 'ST 334-2', line: null, c: '–', perFrame: 1 },
+  { id: 'afd', did: 0x41, sdid: 0x05, name: 'AFD and Bar Data', std: 'ST 2016-3', line: null, c: '–', perFrame: 1 },
+  { id: 'scte', did: 0x41, sdid: 0x07, name: 'SCTE-104', std: 'ST 2010', line: null, c: '–', perFrame: 0 },
+];
+/** Ce que Probe a lu pour un paquet (LIVE), null : rien. */
+function liveValue(svc: Service, id: string): [string, string][] | null {
+  const d = svc.live?.data();
+  if (!d) return null;
+  if (id === 'atc') return d.timecode ? [['Timecode', d.timecode]] : null;
+  if (id === 'cdp') return d.captions ? [['cc_data', (d.ccText ?? []).slice(-1)[0] ?? '…']] : null;
+  if (id === 'afd') return d.afd != null ? [['AFD', d.afd.toString(2).padStart(4, '0')]] : null;
+  if (id === 'scte') return d.scte104 ? [['Message', d.scte104]] : null;
+  return null;
+}
+
 export function ancTypes(svc: Service): AncType[] {
+  if (svc.live) return svc.video || svc.anc ? LIVE_TYPES : [];
   const v = svc.video;
   if (!svc.anc || !v) return [];
   const out: AncType[] = [
@@ -49,15 +69,19 @@ function scteEvents(t: number): { at: number; start: boolean; id: number }[] {
 }
 
 export interface AncStat {
-  /** Paquets par seconde (null : flux coupé). */
+  /** Paquets par seconde (null : flux coupé, ou pas de mesure). */
   rate: number | null;
-  count: number;
-  missing: number;
-  checksum: number;
+  /** null : pas de mesure (LIVE). */
+  count: number | null;
+  missing: number | null;
+  checksum: number | null;
   last: number | null;
+  /** L'état du paquet, quand la mesure ne donne pas la cadence (LIVE). */
+  tone?: 'ok' | 'none';
 }
 
 export function ancStat(svc: Service, a: AncType, t: number): AncStat {
+  if (svc.live) return { rate: null, count: null, missing: null, checksum: null, last: null, tone: liveValue(svc, a.id) ? 'ok' : 'none' };
   const f = svc.flows.find((x) => x.essence === 'anc')!;
   const fps = svc.video!.fps;
   const cut = svc.flows.filter((x) => x.essence === 'anc').every((x) => cutAt(x, t));
@@ -89,6 +113,15 @@ export function checksum(did: number, sdid: number, udw: number[]): number {
 }
 
 export function decode(svc: Service, a: AncType, t: number): Decoded {
+  if (svc.live) {
+    // Les mêmes lignes que la DEMO ; seules les valeurs lues par Probe sont remplies.
+    const known = new Map(liveValue(svc, a.id) ?? []);
+    const rows = svc.video ? decodeDemo(svc, a, t).rows : [];
+    return { rows: (rows.length ? rows : [...known]).map(([k]) => [k, known.get(k) ?? '–'] as [string, string]), udw: [] };
+  }
+  return decodeDemo(svc, a, t);
+}
+function decodeDemo(svc: Service, a: AncType, t: number): Decoded {
   const v = svc.video!;
   const fps = v.fps;
   const frame = Math.floor((t - T0) / (1000 / fps));

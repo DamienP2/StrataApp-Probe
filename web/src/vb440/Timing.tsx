@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Star } from 'lucide-react';
 import { Badge, Segmented } from '@strata/ui';
 import type { Flow, Service } from './demo';
-import { GMS, IFACES, PTP_DOMAIN, cmaxPeak, dateTime, fmtNs, latencyMs, onPtp, ptpAt, ptpDelayNs, ptpOffsetNs, rtpOffsetUs, timing21, triggerPtp, troMs, vrxPeak } from './demo-net';
+import { cmaxPeak, gms, ifaces, ptpDomain, ptpIsLive, dateTime, fmtNs, latencyMs, onPtp, ptpAt, ptpDelayNs, ptpOffsetNs, rtpOffsetUs, timing21, triggerPtp, troMs, vrxPeak } from './demo-net';
 import { drawPanel, drawTimeAxis, usePal, type StackPanel } from './netcharts';
 import { T0, sim, useCanvas, useNow } from './sim';
 import './net.css';
@@ -52,19 +52,25 @@ function Axis({ windowMs }: { windowMs: number }) {
   return <canvas ref={ref} className="vb-taxis" aria-hidden />;
 }
 
-const Cls = () => (
-  <>
-    <span className="vb-dotx ok" />
-    Synchronized (6)
-  </>
-);
+const Cls = () =>
+  ptpIsLive() ? (
+    '–'
+  ) : (
+    <>
+      <span className="vb-dotx ok" />
+      Synchronized (6)
+    </>
+  );
+/** Une valeur que seule la DEMO connaît : « – » sur une mesure réelle. */
+const demoOnly = <T,>(v: T): T | null => (ptpIsLive() ? null : v);
 
 function PtpStatusTable() {
   const now = useNow(250);
   const [details, setDetails] = useState(false);
   const s = ptpAt(now);
-  const gm = s.gm ?? GMS[0];
+  const gm = s.gm ?? gms()[0];
   const fo = s.follow;
+  const live = ptpIsLive();
   return (
     <table className="vb-tbl vb-ptp">
       <thead>
@@ -84,7 +90,7 @@ function PtpStatusTable() {
             <Badge tone={s.tone}>{s.state}</Badge>
           </td>
           <td className="ifs">
-            {IFACES.map((i, k) => (
+            {ifaces().map((i, k) => (
               <span key={i.role} className={s.available[i.role] ? '' : 'off'}>
                 {i.role} ({i.name}){fo === i.role && <Star size={11} className="star" fill="currentColor" aria-label="followed" />}
                 {k === 0 && ','}
@@ -94,7 +100,9 @@ function PtpStatusTable() {
           <td className="mono">{s.gm ? gm.id : '–'}</td>
           <td>{s.gm ? gm.vendor : '–'}</td>
           <td>
-            {s.gm ? (
+            {live ? (
+              '–'
+            ) : s.gm ? (
               <>
                 <span className="vb-dotx ok" />
                 Yes
@@ -118,21 +126,21 @@ function PtpStatusTable() {
             <td colSpan={7}>
               <div className="vb-meas">
                 {[
-                  ['Profile', 'SMPTE ST 2059-2'],
-                  ['Domain', String(PTP_DOMAIN)],
-                  ['Port state', fo ? `SLAVE (${fo})` : 'LISTENING'],
-                  ['Delay mechanism', 'E2E'],
+                  ['Profile', demoOnly('SMPTE ST 2059-2')],
+                  ['Domain', ptpDomain() === null ? null : String(ptpDomain())],
+                  ['Port state', live ? (s.portState ?? null) : fo ? `SLAVE (${fo})` : 'LISTENING'],
+                  ['Delay mechanism', demoOnly('E2E')],
                   ['Offset from master', fo ? fmtNs(ptpOffsetNs(fo, now)) : null],
                   ['Mean path delay', fo ? fmtNs(ptpDelayNs(fo, now)) : null],
-                  ['Steps removed', fo ? '2' : null],
-                  ['GM clock class', s.gm ? '6' : null],
-                  ['GM accuracy', s.gm ? gm.accuracy : null],
-                  ['GM priority1', s.gm ? String(gm.p1) : null],
-                  ['GM priority2', s.gm ? '128' : null],
-                  ['GM time source', s.gm ? 'GPS (32)' : null],
-                  ['UTC offset', '37 s'],
-                  ['Announce interval', `0.25${NB}s (−2)`],
-                  ['Sync interval', `0.125${NB}s (−3)`],
+                  ['Steps removed', fo ? demoOnly('2') : null],
+                  ['GM clock class', s.gm ? demoOnly('6') : null],
+                  ['GM accuracy', s.gm && gm.accuracy !== '–' ? gm.accuracy : null],
+                  ['GM priority1', s.gm && gm.p1 ? String(gm.p1) : null],
+                  ['GM priority2', s.gm ? demoOnly('128') : null],
+                  ['GM time source', s.gm ? demoOnly('GPS (32)') : null],
+                  ['UTC offset', demoOnly('37 s')],
+                  ['Announce interval', demoOnly(`0.25${NB}s (−2)`)],
+                  ['Sync interval', demoOnly(`0.125${NB}s (−3)`)],
                   ['State since', dateTime(s.since)],
                 ].map(([l, v]) => (
                   <div key={l}>
@@ -172,14 +180,15 @@ function Neighbors() {
         </tr>
       </thead>
       <tbody>
-        {IFACES.map((i, k) => {
+        {ifaces().map((i, k) => {
           const up = s.available[i.role];
-          const gm = ptpAt(now).gm ?? GMS[0];
+          const live = ptpIsLive();
+          const gm = ptpAt(now).gm ?? gms()[0];
           const off = ptpOffsetNs(i.role, now);
           const delta = !up || ref === null || off === null ? null : s.follow === i.role ? 0 : off - ref;
           return (
             <tr key={i.role} className={up ? '' : 'off'}>
-              <td>{PTP_DOMAIN}</td>
+              <td>{ptpDomain() ?? '–'}</td>
               <td>
                 {k + 1}
                 {k === 0 && <Star size={11} className="star" fill="currentColor" aria-label="preferred" />}
@@ -187,12 +196,14 @@ function Neighbors() {
               <td className="mono">{up ? gm.id : '–'}</td>
               <td className="mono">{i.bc}</td>
               <td className="ell">{i.bcVendor}</td>
-              <td className="num">{delta === null ? '–' : delta === 0 ? '0' : fmtNs(delta)}</td>
-              <td>{up ? 'GPS (32)' : '–'}</td>
-              <td>{up ? gm.p1 : '–'}</td>
+              <td className="num">{delta === null || live ? '–' : delta === 0 ? '0' : fmtNs(delta)}</td>
+              <td>{up && !live ? 'GPS (32)' : '–'}</td>
+              <td>{up && gm.p1 ? gm.p1 : '–'}</td>
               <td>
                 {up ? (
                   <Cls />
+                ) : live ? (
+                  '–'
                 ) : (
                   <>
                     <span className="vb-dotx bad" />
@@ -201,7 +212,7 @@ function Neighbors() {
                 )}
               </td>
               <td>{up ? gm.accuracy : '–'}</td>
-              <td>{up ? 128 : '–'}</td>
+              <td>{up && !live ? 128 : '–'}</td>
               <td>{i.role}</td>
             </tr>
           );
@@ -260,8 +271,8 @@ export function TimingView({ svc }: { svc: Service }) {
   const t21 = vid[0] ? timing21(svc, vid[0]) : null;
   const ptpStep = w === '60' ? 250 : 1000;
   const ptpPanels: StackPanel[] = [
-    { title: 'Offset (ns)', zero: true, series: IFACES.map((i, k) => ({ color: k, at: (t: number) => ptpOffsetNs(i.role, t) })) },
-    { title: 'Path delay (ns)', series: IFACES.map((i, k) => ({ color: k, at: (t: number) => ptpDelayNs(i.role, t) })) },
+    { title: 'Offset (ns)', zero: true, series: ifaces().map((i, k) => ({ color: k, at: (t: number) => ptpOffsetNs(i.role, t) })) },
+    { title: 'Path delay (ns)', series: ifaces().map((i, k) => ({ color: k, at: (t: number) => ptpDelayNs(i.role, t) })) },
   ];
   const panels: StackPanel[] = [
     { title: 'VRX (packets)', min: 0, limit: vid.length && t21?.type !== 'W' ? t21?.vrxFull : null, series: vid.map((f) => ({ color: color(f), at: (t: number) => vrxPeak(svc, f, secOf(t)) })) },
@@ -296,7 +307,7 @@ export function TimingView({ svc }: { svc: Service }) {
         </div>
         <div className="vb-plot">
           <Stack panels={ptpPanels} windowMs={windowMs} step={ptpStep} tag={`ptp|${rev}`} />
-          <Legend items={IFACES.map((i, k) => ({ id: i.role, label: `${i.role} (${i.name})`, color: k, off: false }))} />
+          <Legend items={ifaces().map((i, k) => ({ id: i.role, label: `${i.role} (${i.name})`, color: k, off: false }))} />
         </div>
       </section>
       <section>

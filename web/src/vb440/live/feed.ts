@@ -287,3 +287,27 @@ export function replaySnap(p: Player, at: number): Snap | null {
   }
   return p.rec.snaps[lo];
 }
+
+// ---------- La fraîcheur, vue de la barre du haut ----------
+
+/** L'état de la mesure LIVE affichée (l'horloge de la barre du haut le montre). */
+export interface Staleness {
+  stale: boolean;
+  age: number | null;
+  error: string | null;
+}
+let staleness: Staleness = { stale: false, age: null, error: null };
+const sListeners = new Set<() => void>();
+export function setStaleness(s: Staleness) {
+  if (s.stale === staleness.stale && s.age === staleness.age && s.error === staleness.error) return;
+  staleness = s;
+  sListeners.forEach((f) => f());
+}
+export function useStaleness(): Staleness {
+  return useSyncExternalStore(
+    (f) => (sListeners.add(f), () => void sListeners.delete(f)),
+    () => staleness,
+  );
+}
+/** « Stale 5 s », « Stale 2 min », ou « Stale » sans âge connu. */
+export const staleText = (age: number | null) => `Stale${age == null ? '' : age >= 60_000 ? ` ${Math.floor(age / 60_000)} min` : ` ${Math.floor(age / 1000)} s`}`;

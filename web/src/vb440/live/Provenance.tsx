@@ -1,19 +1,24 @@
-// La provenance des mesures, toujours visible au bout des onglets : LIVE, DEMO ou REPLAY, et
-// « Stale » avec l'âge quand une mesure LIVE n'est plus actuelle. Un clic : changer de source,
-// enregistrer les mesures LIVE, ouvrir un enregistrement.
+// La provenance des mesures, dans l'horloge de la barre du haut (comme la maquette) : son nom dit
+// LIVE, DEMO ou REPLAY, et « Stale » avec l'âge quand une mesure LIVE n'est plus actuelle. Un
+// clic : changer de source, enregistrer les mesures LIVE, ouvrir un enregistrement, le profil de
+// capacités, puis ce que l'appli ajoute (vues, réglages, compte).
 import { useRef, type MouseEvent } from 'react';
-import { ChevronDown, Pause, Play } from 'lucide-react';
-import { Badge, openContextMenu, toast, type MenuEntry } from '@strata/ui';
-import { DemoControls } from '../DemoInstrument';
-import { MODE_LABEL, openReplay, parseRecording, recorded, replayEnd, replayPlay, replayPos, replaySeek, replayStart, saveRecording, setMode, usePlayer, type Mode } from './feed';
+import { Pause, Play, Zap } from 'lucide-react';
+import { openContextMenu, toast, type MenuEntry } from '@strata/ui';
+import { sim } from '../sim';
+import { ClockButton } from '../Shell';
+import { MODE_LABEL, openReplay, parseRecording, recorded, replayEnd, replayPlay, replayPos, replaySeek, replayStart, saveRecording, setMode, staleText, usePlayer, useStaleness, type Mode } from './feed';
 import { hhmmssLocal } from './parts';
 import { activeProfile, saveProfile } from './capability';
 import { catalog, type CapabilityProfile } from '../../probe/caps';
 
-export function Provenance({ mode, stale, age, source, label, demoSvc, error }: { mode: Mode; stale?: boolean; age?: number | null; source?: string; label?: string; demoSvc?: string; error?: string | null }) {
+export function ProvenanceClock({ mode, source, label, now, tz, more }: { mode: Mode; source?: string; label?: string; now?: () => number; tz?: string; more?: () => MenuEntry[] }) {
   const file = useRef<HTMLInputElement | null>(null);
-  const menu = (e: MouseEvent) => {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const s = useStaleness();
+  const stale = mode === 'live' && s.stale;
+  const menu = (e: MouseEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const extra = more?.() ?? [];
     openContextMenu({ clientX: r.left, clientY: r.bottom + 4, currentTarget: e.currentTarget }, [
       { label: 'LIVE', side: mode === 'live' ? '✓' : undefined, onClick: () => setMode('live') },
       { label: 'DEMO', side: mode === 'demo' ? '✓' : undefined, onClick: () => setMode('demo') },
@@ -21,22 +26,13 @@ export function Provenance({ mode, stale, age, source, label, demoSvc, error }: 
       'sep',
       { label: 'Save recording', disabled: mode !== 'live' || !source || !recorded(source), onClick: () => source && saveRecording(source, label ?? source) },
       ...(mode === 'live' ? profileMenu() : []),
+      ...(extra.length ? ['sep' as const, ...extra] : []),
     ]);
   };
-  const tone = mode === 'live' ? (stale ? 'warn' : undefined) : 'accent';
+  const clock = mode === 'demo' ? { now: sim.now, tz: 'Europe/Paris', title: 'Heure simulée' } : mode === 'replay' ? { now: replayPos, tz, title: 'Recording' } : { now, tz, title: s.error ?? 'Server time' };
   return (
     <span className="vb-prov" data-mode={mode} data-stale={stale ? '1' : undefined}>
-      {mode === 'demo' && demoSvc && <DemoControls svcId={demoSvc} />}
-      {mode === 'replay' && <ReplayBar />}
-      {stale && (
-        <span className="vb-prov-age" title={error ?? undefined}>
-          Stale {age == null ? '' : age >= 60_000 ? `${Math.floor(age / 60_000)} min` : `${Math.floor(age / 1000)} s`}
-        </span>
-      )}
-      <button type="button" className="vb-prov-btn" aria-haspopup="menu" aria-label="Source" onClick={menu}>
-        <Badge tone={tone}>{MODE_LABEL[mode]}</Badge>
-        <ChevronDown size={13} />
-      </button>
+      <ClockButton name={MODE_LABEL[mode]} now={clock.now} tz={clock.tz} title={clock.title} stale={stale ? staleText(s.age) : null} onMenu={menu} />
       <input
         ref={file}
         type="file"
@@ -56,6 +52,24 @@ export function Provenance({ mode, stale, age, source, label, demoSvc, error }: 
         }}
       />
     </span>
+  );
+}
+
+/** Les deux commandes de la barre du haut hors DEMO, à la place des incidents et de la pause :
+ *  en REPLAY, lecture / pause et la position ; en LIVE, désactivées (le motif au survol). */
+export function LiveControls({ mode }: { mode: Exclude<Mode, 'demo'> }) {
+  const p = usePlayer();
+  const replay = mode === 'replay' && !!p;
+  return (
+    <>
+      {replay && <ReplayBar />}
+      <button type="button" className="st-icon-btn ghost" disabled title="Incidents: DEMO only" aria-label="Incidents">
+        <Zap size={16} />
+      </button>
+      <button type="button" className="st-icon-btn ghost" disabled={!replay} title={replay ? (p.playing ? 'Pause' : 'Play') : 'LIVE: always running'} aria-label={replay && p.playing ? 'Pause' : 'Play'} onClick={() => replay && replayPlay(!p.playing)}>
+        {replay && p.playing ? <Pause size={16} /> : <Play size={16} />}
+      </button>
+    </>
   );
 }
 
@@ -80,9 +94,6 @@ function ReplayBar() {
   const pos = replayPos();
   return (
     <span className="vb-replay">
-      <button type="button" className="st-icon-btn ghost" aria-label={p.playing ? 'Pause' : 'Play'} title={p.playing ? 'Pause' : 'Play'} onClick={() => replayPlay(!p.playing)}>
-        {p.playing ? <Pause size={15} /> : <Play size={15} />}
-      </button>
       <input type="range" aria-label="Position" min={replayStart()} max={replayEnd()} step={1000} value={pos} onChange={(e) => replaySeek(Number(e.target.value))} />
       <span className="num">{hhmmssLocal(pos)}</span>
     </span>

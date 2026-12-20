@@ -8,6 +8,9 @@ import type { Service } from '../demo';
 import { useNow } from '../sim';
 import { ancStat, ancTypes, checksum, decode, hx } from './demo-anc';
 
+/** La somme d'une colonne ; « – » quand aucune case n'est mesurée. */
+const sum = (v: (number | null)[]) => (v.every((x) => x === null) ? '–' : v.reduce<number>((n, x) => n + (x ?? 0), 0));
+
 export function PacketsView({ svc }: { svc: Service }) {
   const now = useNow(250);
   const types = ancTypes(svc);
@@ -31,15 +34,15 @@ export function PacketsView({ svc }: { svc: Service }) {
         </span>
         <span>
           <label>Total</label>
-          <b>{stats.reduce((n, s) => n + s.count, 0)}</b>
+          <b>{sum(stats.map((s) => s.count))}</b>
         </span>
         <span>
           <label>Missing</label>
-          <b className={stats.some((s) => s.missing) ? 'bad' : ''}>{stats.reduce((n, s) => n + s.missing, 0)}</b>
+          <b className={stats.some((s) => s.missing) ? 'bad' : ''}>{sum(stats.map((s) => s.missing))}</b>
         </span>
         <span>
           <label>Checksum errors</label>
-          <b>{stats.reduce((n, s) => n + s.checksum, 0)}</b>
+          <b>{sum(stats.map((s) => s.checksum))}</b>
         </span>
       </div>
       <div className="an-table" role="listbox" aria-label="Ancillary packets" onKeyDown={(e) => (e.key === 'ArrowDown' ? (e.preventDefault(), move(1)) : e.key === 'ArrowUp' ? (e.preventDefault(), move(-1)) : undefined)}>
@@ -57,7 +60,7 @@ export function PacketsView({ svc }: { svc: Service }) {
         </div>
         {types.map((t, i) => {
           const s = stats[i];
-          const tone = s.rate === null ? 'bad' : s.missing ? 'warn' : 'ok';
+          const tone = s.tone ?? (s.rate === null ? 'bad' : s.missing ? 'warn' : 'ok');
           return (
             <button key={t.id} id={`anc-${t.id}`} type="button" role="option" aria-selected={sel === t.id} className={`an-r${sel === t.id ? ' on' : ''}`} onClick={() => setSel(t.id)}>
               <span>
@@ -67,11 +70,11 @@ export function PacketsView({ svc }: { svc: Service }) {
               <span className="mono">{hx(t.sdid)}h</span>
               <span className="nm">{t.name}</span>
               <span className="dim">{t.std}</span>
-              <span>{t.line}</span>
+              <span>{t.line ?? '–'}</span>
               <span>{t.c}</span>
               <span>{s.rate === null ? '–' : t.perFrame ? `${s.rate}/s` : 'event'}</span>
-              <span className="num">{s.count}</span>
-              <span className={`num${s.missing ? ' bad' : ''}`}>{s.missing}</span>
+              <span className="num">{s.count ?? '–'}</span>
+              <span className={`num${s.missing ? ' bad' : ''}`}>{s.missing ?? '–'}</span>
             </button>
           );
         })}
@@ -87,14 +90,14 @@ function Detail({ svc, id, now }: { svc: Service; id: string; now: number }) {
   const d = decode(svc, t, now);
   const cs = checksum(t.did, t.sdid, d.udw);
   const head: [string, string][] = [
-    ['C', t.c === 'C' ? '1' : '0'],
-    ['Line_Number', String(t.line)],
-    ['Horizontal_Offset', '0'],
-    ['StreamNum', '0'],
+    ['C', t.c === '–' ? '–' : t.c === 'C' ? '1' : '0'],
+    ['Line_Number', t.line === null ? '–' : String(t.line)],
+    ['Horizontal_Offset', svc.live ? '–' : '0'],
+    ['StreamNum', svc.live ? '–' : '0'],
     ['DID', `${hx(t.did)}h`],
     ['SDID', `${hx(t.sdid)}h`],
-    ['Data_Count', String(d.udw.length)],
-    ['Checksum_Word', `${hx(cs, 3)}h`],
+    ['Data_Count', svc.live ? '–' : String(d.udw.length)],
+    ['Checksum_Word', svc.live ? '–' : `${hx(cs, 3)}h`],
   ];
   return (
     <div className="an-detail">
@@ -104,7 +107,7 @@ function Detail({ svc, id, now }: { svc: Service; id: string; now: number }) {
           <span>{t.std}</span>
         </h4>
         <dl>
-          {(s.rate === null ? d.rows.map(([k]) => [k, '–'] as [string, string]) : d.rows).map(([k, v]) => (
+          {(s.rate === null && !svc.live ? d.rows.map(([k]) => [k, '–'] as [string, string]) : d.rows).map(([k, v]) => (
             <div key={k}>
               <dt>{k}</dt>
               <dd>{v}</dd>

@@ -6,17 +6,19 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Segmented } from '@strata/ui';
 import { SERVICES, type Service } from '../demo';
-import { xsSources } from './demo-video';
+import { xsSources, type XsSource } from './demo-video';
 import { Bar } from './controls';
 
-const SOURCES = xsSources(SERVICES);
+const DEMO_SOURCES = xsSources(SERVICES);
 
 export function JpegXsView({ svc }: { svc: Service }) {
+  // Une source réelle : elle seule, sans ce que Probe ne décode pas (« – »), jamais les sources DEMO.
+  const SOURCES: XsSource[] = svc.live ? [{ id: svc.id, name: svc.name, transport: 'TR-08', head: '–', nodes: [], foot: [] }] : DEMO_SOURCES;
   const [pick, setPick] = useState<string | null>(null);
   const id = pick ?? (SOURCES.some((s) => s.id === svc.id) ? svc.id : SOURCES[SOURCES.length - 1].id);
   const src = SOURCES.find((s) => s.id === id) ?? SOURCES[0];
   const [open, setOpen] = useState<Record<string, string[]>>({});
-  const opened = open[src.id] ?? [src.nodes[0].id, ...(src.transport === 'TR-08' ? ['cs'] : [])];
+  const opened = open[src.id] ?? (src.nodes[0] ? [src.nodes[0].id, ...(src.transport === 'TR-08' ? ['cs'] : [])] : []);
   const toggle = (n: string) => setOpen({ ...open, [src.id]: opened.includes(n) ? opened.filter((x) => x !== n) : [...opened, n] });
   return (
     <>
@@ -64,7 +66,7 @@ export function JpegXsView({ svc }: { svc: Service }) {
         </div>
       </div>
       <Bar>
-        <Segmented<string> className="vbv-seg" value={src.id} onChange={setPick} options={SOURCES.map((s) => ({ value: s.id, label: `${s.name} · ${s.transport}` }))} />
+        <Segmented<string> className="vbv-seg" value={src.id} onChange={setPick} options={SOURCES.map((s) => ({ value: s.id, label: svc.live ? s.name : `${s.name} · ${s.transport}` }))} />
       </Bar>
     </>
   );

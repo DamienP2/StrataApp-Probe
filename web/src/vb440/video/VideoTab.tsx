@@ -38,7 +38,8 @@ const q = new URLSearchParams(location.search);
 if (q.has('debug')) Object.assign(window, { vbVideo: { grab } });
 const first = (SUBS.map((s) => s[0]) as string[]).includes(q.get('sub') ?? '') ? (q.get('sub') as VSub) : 'waveform';
 
-export function VideoTab({ svc, path, view, setView, override, bar }: { svc: Service; path: Path; view: View; setView: (v: View) => void; override?: Partial<Record<VSub, ReactNode>>; bar?: ReactNode }) {
+/** `off` : les instruments ne reçoivent pas d'image (LIVE sans aperçu) : la raison au survol. */
+export function VideoTab({ svc, path, view, setView, override, bar, off }: { svc: Service; path: Path; view: View; setView: (v: View) => void; override?: Partial<Record<VSub, ReactNode>>; bar?: ReactNode; off?: string }) {
   const [sub, setSub] = useState<VSub>(first);
   const [wf, setWf] = useState({ scale: 'ire' as WfScale, mode: 'y' as WfMode, gain: 1, lineOn: false, line: 540 });
   const [vec, setVec] = useState({ graticule: true, zoom: 1 as 1 | 2 | 5, cx: 0, cy: 0, gain: 1 });
@@ -156,14 +157,16 @@ export function VideoTab({ svc, path, view, setView, override, bar }: { svc: Ser
   else if (sub === 'cc') body = <CcView svc={svc} view={view} setView={setView} />;
   else if (sub === 'jxs') body = <JpegXsView svc={svc} />;
   else if (sub === 'avsync') body = <AvSyncView svc={svc} path={path} />;
-  else body = <CanvasView svc={svc} services={SERVICES} />;
+  else body = <CanvasView svc={svc} services={svc.live ? [svc] : SERVICES} />;
   return (
     <>
       <div className="vb-subhead vbv-subhead">
         <SubTabs<VSub> items={SUBS.map(([id, label]) => ({ id, label }))} value={sub} onChange={setSub} />
         {bar}
       </div>
-      <div className={`vbv vbv-s-${sub}`}>{body}</div>
+      <div className={`vbv vbv-s-${sub}`} title={off} data-off={off ? '1' : undefined}>
+        {body}
+      </div>
     </>
   );
 }

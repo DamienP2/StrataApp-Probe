@@ -34,6 +34,25 @@ export const GMS: Gm[] = [
 ];
 export const PTP_DOMAIN = 127;
 
+/** Le PTP d'une source réelle (LIVE, REPLAY), lu par les mêmes vues que la DEMO. */
+export interface PtpFeed {
+  status(t: number): PtpStatus;
+  offsetNs(role: Role, t: number): number | null;
+  delayNs(role: Role, t: number): number | null;
+  events(t: number): PtpEvent[];
+  ifaces: PtpIface[];
+  gms: Gm[];
+  domain: number | null;
+}
+let ptpFeed: PtpFeed | null = null;
+/** LIVE, REPLAY : le PTP mesuré à la place du scénario DEMO (null : la DEMO). */
+export const setPtpFeed = (f: PtpFeed | null) => void (ptpFeed = f);
+export const ifaces = () => ptpFeed?.ifaces ?? IFACES;
+export const gms = () => ptpFeed?.gms ?? GMS;
+export const ptpDomain = () => (ptpFeed ? ptpFeed.domain : PTP_DOMAIN);
+/** Le PTP affiché est mesuré (LIVE, REPLAY) : ce que la mesure ne donne pas reste « – ». */
+export const ptpIsLive = () => ptpFeed !== null;
+
 export interface PtpIncident {
   id: number;
   at: number;
@@ -89,8 +108,9 @@ function lastRelock(role: Role, t: number): number {
 
 export type PtpState = 'Follow' | 'Locking' | 'Holdover' | 'Free run';
 export interface PtpStatus {
-  state: PtpState;
-  tone: 'ok' | 'warn' | 'bad';
+  /** « – » : aucune mesure PTP (LIVE). */
+  state: PtpState | '–';
+  tone: 'ok' | 'warn' | 'bad' | undefined;
   /** L'interface suivie (null : aucune). */
   follow: Role | null;
   gm: Gm | null;
@@ -99,12 +119,15 @@ export interface PtpStatus {
   since: number;
   /** Changement de maître ou d'interface dans la dernière minute. */
   lastChange: number;
+  /** L'état du port PTP tel que la mesure le donne (LIVE). */
+  portState?: string | null;
 }
 const ptpCache = new Map<number, PtpStatus>();
 const LOCKING_MS = 4000;
 const HOLDOVER_MS = 60_000;
 
 export function ptpAt(t: number): PtpStatus {
+  if (ptpFeed) return ptpFeed.status(t);
   const key = Math.floor(t / 50);
   const c = ptpCache.get(key);
   if (c) return c;
@@ -142,6 +165,7 @@ export function ptpAt(t: number): PtpStatus {
 const ifKey = (r: Role) => keyOf(`ptp/${r}`) ^ SEED;
 /** L'écart au maître mesuré sur une interface (ns) ; null sans maître. */
 export function ptpOffsetNs(role: Role, t: number): number | null {
+  if (ptpFeed) return ptpFeed.offsetNs(role, t);
   if (ifaceLost(role, t)) return null;
   const k = ifKey(role);
   let v = (vnoise(k, t / 900, 1) - 0.5) * 46 + (h32(k, Math.floor(t / 125), 2) - 0.5) * 14;
@@ -152,6 +176,7 @@ export function ptpOffsetNs(role: Role, t: number): number | null {
 }
 /** Le délai moyen du chemin vers le maître (ns) ; null sans maître. */
 export function ptpDelayNs(role: Role, t: number): number | null {
+  if (ptpFeed) return ptpFeed.delayNs(role, t);
   if (ifaceLost(role, t)) return null;
   const k = ifKey(role);
   const i = IFACES.find((x) => x.role === role)!;
@@ -163,6 +188,7 @@ export const fmtNs = (ns: number | null) => (ns === null ? '–' : Math.abs(ns) 
 export interface PtpEvent extends LogEvent {}
 /** Le journal PTP jusqu'à t (perte d'Announce, maître de secours, retour au verrouillage). */
 export function ptpEvents(t: number): PtpEvent[] {
+  if (ptpFeed) return ptpFeed.events(t);
   const out: PtpEvent[] = [];
   for (const i of ptpInc) {
     if (i.at > t) break;
@@ -195,7 +221,7 @@ export interface Timing21 {
   troDefault: number | null;
 }
 export function timing21(svc: Service, f: Flow): Timing21 {
-  if (f.essence !== 'video' || !svc.video) return { type: null, cmax: null, vrxFull: null, troDefault: null };
+  if (f.essence !== 'video' || !svc.video || f.live) return { type: null, cmax: null, vrxFull: null, troDefault: null };
   const v = svc.video;
   const tFrame = 1 / v.fps;
   const nPackets = f.pps / v.fps;
@@ -235,6 +261,7 @@ const RTP_BASE: Record<string, number> = { mcr: 2.3, xs: -14.2, gen: 0.8, st4: 2
 /** L'écart RTP (µs) : horodatage RTP du premier paquet moins l'instant d'alignement de l'image (ou
  *  du bloc audio). Mesure absolue : null sans verrouillage PTP. */
 export function rtpOffsetUs(svc: Service, f: Flow, sec: number): number | null {
+  if (f.live) return null;
   if (!flowLive(f, sec) || ptpAt(secT(sec) + 999).follow === null) return null;
   const base = (RTP_BASE[svc.id] ?? 0) + (f.essence === 'audio' ? 18.5 : f.essence === 'anc' ? -3.1 : 0);
   return base + (vnoise(f.key, sec / 5, 26) - 0.5) * 0.6 + (h32(f.key, sec, 27) - 0.5) * 0.25;
@@ -242,6 +269,7 @@ export function rtpOffsetUs(svc: Service, f: Flow, sec: number): number | null {
 /** La latence (ms) : arrivée du premier paquet moins son horodatage RTP. La même mesure que
  *  « Avg delay » de Network › Flows. Absolue : null sans verrouillage PTP. */
 export function latencyMs(f: Flow, sec: number): number | null {
+  if (f.live) return f.live.latencyMs(secT(sec));
   if (!flowLive(f, sec) || ptpAt(secT(sec) + 999).follow === null) return null;
   const t = secT(sec) + 500;
   return f.delayMs[0] + 0.02 * (vnoise(f.key, t / 4000, 1) - 0.5) + (h32(f.key, sec, 28) - 0.5) * 0.004;
@@ -260,7 +288,14 @@ export interface PfRow {
 }
 const rowCache = new Map<string, PfRow>();
 const MAX_SAMPLES = 40;
+const NO_SAMPLES = new Float32Array(0);
 export function pfRow(svc: Service, f: Flow, row: number): PfRow {
+  if (f.live) {
+    // Le Core ne donne pas l'arrivée de chaque paquet : les pertes et les coupures seulement.
+    const t0 = T0 + row * ROW_MS;
+    const cut = f.live.cutAt(t0);
+    return { samples: NO_SAMPLES, modes: [], lost: cut ? 0 : lostIn(f, t0, t0 + ROW_MS), cut };
+  }
   const id = `${f.key}:${row}`;
   const c = rowCache.get(id);
   if (c) return c;
@@ -306,7 +341,7 @@ const DIFF_BASE: Record<string, number> = { mcr: 1.562, xs: -0.841, gen: 0.118 }
  *  seconde. Positif : Secondary arrive en premier. null sans les deux chemins. */
 export function pathDiffUs(svc: Service, e: Essence, t: number): number | null {
   const [p, s] = pair(svc, e);
-  if (!p || !s || cutAt(p, t) || cutAt(s, t)) return null;
+  if (!p || !s || p.live || cutAt(p, t) || cutAt(s, t)) return null;
   const k = keyOf(`${svc.id}/${e}/diff`);
   return (DIFF_BASE[svc.id] ?? 0) + (e === 'audio' ? -0.08 : e === 'anc' ? 0.05 : 0) + (vnoise(k, t / 3000, 1) - 0.5) * 0.06;
 }
@@ -316,7 +351,7 @@ export function pair(svc: Service, e: Essence): [Flow | undefined, Flow | undefi
 /** Les paquets reçus en premier sur chaque chemin, sur la dernière seconde. */
 export function firstOn(svc: Service, e: Essence, t: number): { Primary: number; Secondary: number } | null {
   const [p, s] = pair(svc, e);
-  if (!p) return null;
+  if (!p || p.live) return null;
   const pc = cutAt(p, t);
   const sc = !s || cutAt(s, t);
   if (pc && sc) return null;
@@ -352,7 +387,7 @@ export function protection(svc: Service, e: Essence, t: number): ProtectionStatu
   if (!p) return { status: 'No signal', tone: 'bad', since: null, recoverable: { Primary: null, Secondary: null }, unrecoverable: null };
   if (!s) {
     const since = signalSince(p, t);
-    return { status: 'Single path', tone: 'none', since, recoverable: { Primary: null, Secondary: null }, unrecoverable: since === null ? null : lostIn(p, since, t) };
+    return { status: 'Single path', tone: 'none', since, recoverable: { Primary: null, Secondary: null }, unrecoverable: since === null ? null : svc.live ? svc.live.unrecoveredTotal(e, t) : lostIn(p, since, t) };
   }
   const ps = signalSince(p, t);
   const ss = signalSince(s, t);
@@ -370,6 +405,16 @@ export function protection(svc: Service, e: Essence, t: number): ProtectionStatu
     since = Math.max(ps, ss);
   }
   const from = since ?? t;
+  if (svc.live) {
+    const tot = (f: Flow) => f.live?.lostTotal(t) ?? null;
+    return {
+      status,
+      tone: status === 'Protected' ? 'ok' : status === 'Unprotected' ? 'warn' : 'bad',
+      since,
+      recoverable: { Primary: ps === null ? null : tot(p), Secondary: ss === null ? null : tot(s) },
+      unrecoverable: svc.live.unrecoveredTotal(e, t),
+    };
+  }
   const rec: Record<Role, number> = { Primary: 0, Secondary: 0 };
   let unrec = 0;
   for (const i of incidentsUntil(t)) {
@@ -413,6 +458,7 @@ export interface Alarm {
 }
 /** Les alarmes actives d'un service à l'instant t. */
 export function alarmsOf(svc: Service, t: number): Alarm[] {
+  if (svc.live) return svc.live.alarms(t);
   const out: Alarm[] = [];
   const ess = svc.flows.map((f) => f.essence).filter((e, i, a) => a.indexOf(e) === i);
   for (const e of ess) {
@@ -712,4 +758,4 @@ export function buildPcap(j: CaptureJob, t: number, max = PCAP_MAX): { data: Uin
 }
 export const fmtBytes = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(2)}${NB}GB` : b >= 1e6 ? `${(b / 1e6).toFixed(1)}${NB}MB` : b >= 1e3 ? `${(b / 1e3).toFixed(1)}${NB}kB` : `${Math.round(b)}${NB}B`);
 export const fmtCount = (n: number) => n.toLocaleString('en-US').replace(/,/g, NB);
-export const dateTime = (t: number) => `${clock(t).date} ${hhmmss(t)}`;
+export const dateTime = (t: number) => (Number.isFinite(t) ? `${clock(t).date} ${hhmmss(t)}` : '–');

@@ -183,6 +183,8 @@ const AV_SET: Record<string, Record<string, number>> = {
 };
 export const hasMarkers = (svc: Service) => svc.id === 'gen';
 export function avRows(svc: Service, t: number, cut: boolean): AvRow[] {
+  // Une source réelle : le calage mesuré par Probe sur le programme (marqueurs), sans RTP.
+  if (svc.live) return [{ name: 'Programme', marker: cut ? null : svc.live.lipsync(), rtp: null }];
   const set = AV_SET[svc.id];
   if (!set) return [];
   return Object.entries(set).map(([name, ms], i) => {

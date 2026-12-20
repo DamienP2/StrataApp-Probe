@@ -18,11 +18,18 @@ export const SEED = Number(q.get('seed') ?? 440) | 0;
 let base = EPOCH + Number(q.get('at') ?? 0) * 1000;
 let wall = performance.now();
 let paused = q.has('paused');
+/** LIVE, REPLAY : l'heure des mesures (le serveur, la position de lecture) remplace l'horloge simulée. */
+let follow: (() => number) | null = null;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((f) => f());
 
 export const sim = {
-  now: () => (paused ? base : base + (performance.now() - wall)),
+  now: () => (follow ? follow() : paused ? base : base + (performance.now() - wall)),
+  /** Les vues suivent l'heure des mesures réelles (null : l'horloge simulée de la DEMO). */
+  follow(f: (() => number) | null) {
+    follow = f;
+    notify();
+  },
   get paused() {
     return paused;
   },
@@ -82,8 +89,19 @@ export function vnoise(key: number, x: number, ch = 0): number {
 // ---------- L'heure affichée ----------
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0');
-/** Les heures, minutes, secondes à Paris d'un instant simulé. */
-export function clock(ms: number) {
+export interface Clock {
+  h: number;
+  m: number;
+  s: number;
+  ms: number;
+  date: string;
+}
+/** LIVE, REPLAY : l'heure dans le fuseau du serveur (null : Paris, l'heure de la DEMO). */
+let zone: ((ms: number) => Clock) | null = null;
+export const setZone = (z: ((ms: number) => Clock) | null) => void (zone = z);
+/** Les heures, minutes, secondes à Paris d'un instant simulé (ou dans le fuseau du serveur). */
+export function clock(ms: number): Clock {
+  if (zone) return zone(ms);
   const d = new Date(ms + TZ_MS);
   return { h: d.getUTCHours(), m: d.getUTCMinutes(), s: d.getUTCSeconds(), ms: d.getUTCMilliseconds(), date: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}` };
 }

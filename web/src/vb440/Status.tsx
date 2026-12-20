@@ -3,8 +3,8 @@
 // DEMO que les autres vues (une perte ou une coupure y apparaît au même instant).
 import { ChevronRight } from 'lucide-react';
 import { Badge } from '@strata/ui';
-import { GAMUT_LABEL, TRANSFER_LABEL, essenceTone, fmtBps, type Essence, type Flow, type Service } from './demo';
-import { GMS, IFACES, alarmsOf, dateTime, fmtNs, journalOf, pair, pathState, protection, ptpAt, ptpDelayNs, ptpOffsetNs } from './demo-net';
+import { GAMUT_LABEL, TRANSFER_LABEL, essenceTone, flowBps, fmtBps, type Essence, type Flow, type Service } from './demo';
+import { alarmsOf, gms, ifaces, dateTime, fmtNs, journalOf, pair, pathState, protection, ptpAt, ptpDelayNs, ptpOffsetNs } from './demo-net';
 import { hhmmss, useNow } from './sim';
 import './net.css';
 
@@ -13,20 +13,21 @@ const NAME = { video: 'Video', audio: 'Audio', anc: 'Ancillary' } as const;
 function format(svc: Service, e: Essence, f: Flow): string[] {
   if (e === 'video' && svc.video) {
     const v = svc.video;
-    return [`${v.h}${v.scan}${v.fps}`, v.codec ? 'JPEG XS' : '4:2:2 10b', TRANSFER_LABEL[v.transfer], GAMUT_LABEL[v.gamut], f.transport.replace(/ Video$/, '')];
+    return [`${v.h}${v.scan}${v.fps}`, f.live ? '–' : v.codec ? 'JPEG XS' : '4:2:2 10b', TRANSFER_LABEL[v.transfer], GAMUT_LABEL[v.gamut], f.transport.replace(/ Video$/, '')];
   }
-  if (e === 'audio' && svc.audio) return [`${svc.audio.ch}ch`, `${svc.audio.rate / 1000}kHz`, svc.audio.layout, f.transport.replace(/ Audio$/, '')];
-  return ['ST 291', 'CEA-708', f.transport.replace(/ Ancillary$/, '')];
+  if (e === 'audio' && svc.audio) return [svc.audio.ch ? `${svc.audio.ch}ch` : '–', `${svc.audio.rate / 1000}kHz`, svc.audio.layout, f.transport.replace(/ Audio$/, '')];
+  return f.live ? ['ST 291', '–', f.transport.replace(/ Ancillary$/, '')] : ['ST 291', 'CEA-708', f.transport.replace(/ Ancillary$/, '')];
 }
 
 function PathCell({ f, now }: { f: Flow | undefined; now: number }) {
   if (!f) return <td className="dim">–</td>;
   const st = pathState(f, now);
+  const bps = st === 'No signal' ? null : flowBps(f, now);
   return (
     <td title={`${f.ip}:${f.port}`}>
       <span className="vb-st-path">
         <Badge tone={st === 'OK' ? 'ok' : st === 'Errors' ? 'warn' : 'bad'}>{st}</Badge>
-        <span className="num">{st === 'No signal' ? '–' : fmtBps(f.pps * f.bytes * 8)}</span>
+        <span className="num">{bps === null ? '–' : fmtBps(bps)}</span>
       </span>
     </td>
   );
@@ -108,9 +109,9 @@ export function StatusView({ svc, onEvents }: { svc: Service; onEvents?: () => v
               <td>
                 <span className="mono">{ptp.gm ? ptp.gm.id : '–'}</span>
                 {ptp.gm && <span className="dim"> {ptp.gm.vendor}</span>}
-                {ptp.gm && ptp.gm !== GMS[0] && <Badge tone="warn">Backup</Badge>}
+                {ptp.gm && ptp.gm !== gms()[0] && <Badge tone="warn">Backup</Badge>}
               </td>
-              <td>{fo ? `${fo} (${IFACES.find((i) => i.role === fo)!.name})` : '–'}</td>
+              <td>{fo ? `${fo} (${ifaces().find((i) => i.role === fo)?.name ?? '–'})` : '–'}</td>
               <td className="r num">{fo ? fmtNs(ptpOffsetNs(fo, now)) : '–'}</td>
               <td className="r num">{fo ? fmtNs(ptpDelayNs(fo, now)) : '–'}</td>
               <td className="dim num">{dateTime(ptp.since)}</td>
