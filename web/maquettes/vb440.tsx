@@ -15,6 +15,8 @@ import { FlowsView } from './vb440/Flows';
 import { EventsView } from './vb440/Events';
 import { Monitor, defaultView, type View } from './vb440/Monitor';
 import { sim, useNow } from './vb440/sim';
+import { AudioTab } from './vb440/audio/AudioTab';
+import { AncTab } from './vb440/anc/AncTab';
 
 type Tab = 'status' | 'network' | 'packet' | 'video' | 'audio' | 'anc';
 type Sub = 'flows' | 'capture' | 'timing' | 'events';
@@ -127,6 +129,10 @@ function App() {
                   {(sub === 'capture' || sub === 'timing') && <Empty icon={Hourglass} text="Non maquetté" />}
                 </div>
               </>
+            ) : tab === 'audio' ? (
+              <AudioTab svc={svc} />
+            ) : tab === 'anc' ? (
+              <AncTab svc={svc} />
             ) : (
               <div className="vb-scroll">
                 <Empty icon={Hourglass} text="Non maquetté" />
