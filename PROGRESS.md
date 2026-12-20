@@ -1,23 +1,29 @@
 # Avancement — vue instrument (parité R01–R24)
 
-Matrice : `docs/parite.md`. Maquette : `docs/maquettes/vb440.html`.
+Matrice : `docs/parite.md` (colonnes État = maquette, LIVE = vrai backend). Maquette : `docs/maquettes/vb440.html`.
 
 ## Fait
 - Design Strata : jetons @strata/ui (clair / sombre), onglets à liseré d'accent, SubTabs, Segmented, Badge, menus ; vumètres aux couleurs Strata.
-- Socle : barre Strata, service (menu et barre du bas), Auto / Primary / Secondary, onglets, sous-onglets Network.
-- Network › Flows (R01), moniteur (R07, R12), Events (R05).
-- Source DEMO déterministe : horloge simulée partagée, hasard à graine, incidents (perte Secondary, perte commune, coupure) vus par toutes les vues.
+- Maquette validée (DEMO) : tous les onglets (Status, Network › Flows / Capture / Timing / Events, Packet Flow, Video, Audio, Ancillary), source déterministe.
+- **Vue instrument dans Probe** (vue principale, remplace l'ancienne vue sonde) : `web/src/vb440/` (modules de la maquette, `DemoInstrument`), `web/src/vb440/live/` (LIVE / REPLAY).
+  - Trois sources : LIVE par défaut ; DEMO (menu de provenance, toujours étiquetée DEMO) ; REPLAY (enregistrement JSON des mesures LIVE, lecture / pause / position).
+  - LIVE : mesures du Core par flux et par chemin, PTP, captures pcap du serveur, journal, image et son en direct, scopes sur l'aperçu, sonie, données. Sans donnée : « – » ou vide. Mesure de plus de 3 s (Core muet, backend coupé) : grisée, « Stale n s ».
+  - Point d'accroche des capacités : `web/src/vb440/live/capability.ts` (`capability(id, mode, runtime)`, `setCapabilitySource`).
+- Backend : `src/instrument/` — `/api/instrument/flows` (intervalle et total, jauges sur fenêtre, provenance, instant), `/api/instrument/runtime`, `/api/instrument/captures` (AF_PACKET, pcap ns, stop, download, delete).
 
 ## Dernier test exécuté
-- Parcours Playwright de la maquette (outils du moniteur, menu CC, plein écran, incidents, Events, services) : 28/28, console sans erreur, aucune requête réseau.
-- Comparaison à R01 et R07 (captures à 2×) : écart ≤ 1 px CSS sur la géométrie de Flows.
+- `cargo test --release` : 63 tests (compteurs intervalle / total, remise à zéro, bouclage RTP, changement de SSRC, doubles, absence de signal, cadences fractionnaires sans dérive, filtre BPF, pcap, capture réelle sur la boucle locale).
+- `npm run test:e2e` (binaire release + faux Core + Chromium) : 30/30 — LIVE mesuré sans chiffre DEMO, perte sur Secondary (Errors / Recovered), capture et pcap téléchargé, REPLAY d'un enregistrement, LIVE sans données, DEMO étiqueté, Core muet puis backend coupé → périmé (§7 scénario 8).
 
 ## Prochaine action
-- Network › Capture (R03), puis Packet Flow (R02), Timing (R04), PTP (R06).
-- Ensuite Video (R09–R11), Audio (R17, R18, R22), Metadata (R13, R19–R21, R23), générateur (R14, R15), Canvas (R16, R24).
+- Brancher le catalogue de capacités sur `setCapabilitySource` (options absentes, hors profil).
+- LIVE : IAT / VRX / CMax / Path differential demandent l'arrivée de chaque paquet (Core ou capture continue).
+- Banc réel : capture sur une interface noyau, PTP perdu puis retrouvé.
 
 ## Reprendre
 ```
-cd web && npm run typecheck:maquettes && npm run maquette
+cd web && npm run build && cd .. && CARGO_TARGET_DIR=../../../target cargo build --release
+cd web && npm run test:e2e -- ../../../../target/release/strata-probe
+npm run typecheck:maquettes && npm run maquette
 ```
-Adresse de la maquette : `?svc=mcr|xs|gen|st4 &tab= &sub= &open=<id>|none &full &at=<s> &paused &seed=<n>`.
+Adresse : `#probe` (LIVE), `?mode=demo` (DEMO). Maquette : `?svc=mcr|xs|gen|st4 &tab= &sub= &open=<id>|none &full &at=<s> &paused &seed=<n>`.

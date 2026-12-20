@@ -1,17 +1,15 @@
-// La sonde : en tête le bandeau d'état (OK / Alerte / Défaut, la cause, depuis quand) ; à gauche
-// l'image (bandeau VIDÉO / SON / ANC, timecode, écoute DIM / muet, mesures clés et leur courbe) ;
-// à droite les onglets Signal, Transport, Données, Historique.
-import { getPref, setPref } from './prefs';
-import { useEffect, useRef, useState } from 'react';
+// Les pièces LIVE de la sonde reprises par la vue instrument (vb440/live) : le moniteur (image et
+// son en temps réel, bandeau VIDÉO / SON / ANC, timecode, outils d'image, écoute DIM / muet,
+// mesures clés) et les données (timecode, sous-titres, AFD, SCTE-104, guide TS).
+import { useRef, useState } from 'react';
 import { Maximize } from 'lucide-react';
 import { Badge, Volume, Vu, t } from '@strata/ui';
-import { api } from './api';
-import { friendly } from './errors';
-import { usePoll } from './poll';
-import { useLive } from './probe/live';
+import type { useLive } from './probe/live';
 import { useGrade, type Gamut, type Transfer } from './probe/grade';
-import { EpgCard, SpecBand, TRANSFER_NAME, enc, silentChannels, usePlayedLevels, useSound, type History, type Source, type State, Receiving } from './probe/parts';
-import { HistoryTab, KeyMeasures, SignalTab, StatusBanner, TransportTab, channelNames, tabGravity } from './probe/health';
+import { EpgCard, SpecBand, TRANSFER_NAME, silentChannels, type History, type Source, type State, Receiving } from './probe/parts';
+import { KeyMeasures, channelNames } from './probe/health';
+
+export type Sound = { muted: boolean; volume: number };
 
 export interface Me {
   user: { id: string; name: string; display: string; admin: boolean; groups: string[]; lang: string; theme: string };
@@ -19,154 +17,39 @@ export interface Me {
   version: string;
   server: string;
   mxl: boolean;
+  /** Le fuseau du serveur. */
+  timezone?: string | null;
   /** Le Core, vu du navigateur : les réglages de Probe y sont. */
   cockpit?: string | null;
 }
 
-type Tab = 'signal' | 'transport' | 'data' | 'history';
-const TABS: [Tab, string][] = [
-  ['signal', 'Signal'],
-  ['transport', 'Transport'],
-  ['data', 'Data'],
-  ['history', 'History'],
-];
-
-/** La largeur de l'image (px), réglée à la poignée et gardée ; null : celle par défaut. */
-function useLeftWidth(): [number | null, (w: number | null) => void] {
-  const [w, setW] = useState<number | null>(() => {
-    const v = Number(getPref('left'));
-    return v > 0 ? v : null;
-  });
-  const set = (v: number | null) => {
-    setW(v);
-    try {
-      if (v == null) setPref('left', null);
-      else setPref('left', String(Math.round(v)));
-    } catch {
-      /* rien */
-    }
-  };
-  return [w, set];
-}
-
-/** La poignée entre l'image et les infos : glissée, elle règle la largeur ; double-clic : par défaut. */
-function Gutter({ box, onWidth }: { box: React.RefObject<HTMLDivElement | null>; onWidth: (w: number | null) => void }) {
-  const [drag, setDrag] = useState(false);
-  const limit = (x: number) => {
-    const r = box.current?.getBoundingClientRect();
-    if (!r) return x;
-    return Math.max(420, Math.min(r.width - 380, x - r.left));
-  };
+/** Le moniteur LIVE de la vue instrument : l'image et le son en temps réel (bandeau VIDÉO / SON /
+ *  ANC, outils d'image), l'écoute (DIM, volume, solo), les mesures clés. La balise vidéo et la
+ *  lecture viennent de la vue (les scopes lisent la même image). */
+export function LiveMonitor(p: { src: Source; st: State | null; h5: History | null; video: React.RefObject<HTMLVideoElement | null>; live: ReturnType<typeof useLive>; levels: { peak: number; rms?: number }[]; solo: number[]; sound: Sound; setSound: (s: Sound) => void; dim: boolean; setDim: (v: boolean) => void; dimDb: number }) {
+  const { src, st, h5, video, live, levels, solo, sound, setSound, dim, setDim, dimDb } = p;
   return (
-    <div
-      className={drag ? 'pb-gutter on' : 'pb-gutter'}
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={t('Width of the picture')}
-      title={t('Drag to change the width (double-click: default)')}
-      onPointerDown={(e) => {
-        e.preventDefault();
-        (e.target as HTMLElement).setPointerCapture(e.pointerId);
-        setDrag(true);
-      }}
-      onPointerMove={(e) => drag && onWidth(limit(e.clientX))}
-      onPointerUp={() => setDrag(false)}
-      onPointerCancel={() => setDrag(false)}
-      onDoubleClick={() => onWidth(null)}
-      onKeyDown={(e) => {
-        const r = box.current?.querySelector('.pb-left')?.getBoundingClientRect();
-        if (!r || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-        e.preventDefault();
-        onWidth(limit(r.right + (e.key === 'ArrowLeft' ? -40 : 40)));
-      }}
-      tabIndex={0}
-    />
-  );
-}
-
-export function ProbeView({ src, dimDb }: { src: Source; me: Me | null; dimDb: number }) {
-  const [sound, setSound] = useSound();
-  const [dim, setDim] = useState(false);
-  const split = useRef<HTMLDivElement>(null);
-  const [leftW, setLeftW] = useLeftWidth();
-  const [loud, setLoud] = useState('');
-  const [tab, setTab] = useState<Tab>(() => {
-    const v = getPref('tab');
-    return TABS.some(([k]) => k === v) ? (v as Tab) : 'signal';
-  });
-  const st = usePoll<State>(`/api/analyze/state?source=${enc(src.key)}&loud=${enc(loud)}`, 150);
-  // Les 5 dernières minutes, une valeur par seconde : les courbes des mesures clés.
-  const h5 = usePoll<History>(`/api/analyze/history?source=${enc(src.key)}&range=300`, 2000);
-  const [range, setRange] = useState(3600);
-  const hist = usePoll<History>(tab === 'history' ? `/api/analyze/history?source=${enc(src.key)}&range=${range}` : null, 10000);
-  const [solo, setSolo] = useState<number[]>([]);
-  useEffect(() => {
-    setSolo(st?.solo ?? []);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src.key, JSON.stringify(st?.solo)]);
-  useEffect(() => {
-    try {
-      setPref('tab', tab);
-    } catch {
-      /* rien */
-    }
-  }, [tab]);
-  const toggleSolo = (c: number) => {
-    const next = solo.includes(c) ? solo.filter((x) => x !== c) : [...solo, c].sort((a, b) => a - b);
-    setSolo(next);
-    void api('POST', `/api/analyze/solo?source=${enc(src.key)}&solo=${next.join(',')}`).catch((e) => console.warn(friendly(e)));
-  };
-  // L'image et le son en temps réel ; DIM : le son baissé de l'atténuation réglée (-20 dB par défaut).
-  const video = useRef<HTMLVideoElement>(null);
-  const live = useLive(video, `/api/analyze/live.mp4?source=${enc(src.key)}&w=1280`, { muted: sound.muted, volume: dim ? sound.volume * 10 ** (dimDb / 20) : sound.volume });
-  const played = usePlayedLevels(video, st, live.state === 'playing');
-  // Sans son du tout : pas de vumètres.
-  const levels = st?.soundless ? [] : (played ?? st?.audio?.levels ?? []);
-  const tg = tabGravity(st);
-  return (
-    <div className="pb-probe">
-      <StatusBanner st={st} />
-      <div className="pb-split pr" ref={split}>
-        <section className="pb-left" aria-label={t('Picture')} style={leftW ? { width: leftW } : undefined}>
-          <Picture src={src} st={st} live={live} video={video} levels={levels} />
-          <div className="pb-listen">
-            <div className="who">
-              {src.label}
-              <em>{levels.length > 2 ? `1-${levels.length}` : levels.length === 2 ? '1+2' : levels.length ? '1' : '—'}</em>
-              {solo.length > 0 && <Badge tone="warn">SOLO {solo.join(',')}</Badge>}
-            </div>
-            <span className="pb-lat mono">
-              {live.state === 'playing' ? t('live · {ms} ms', { ms: Math.round((live.lag ?? 0) * 1000 + 120) }) : live.state === 'connecting' ? t('connecting…') : t('waiting for the source')}
-              {live.blocked ? ` · ${t('click the page for sound')}` : ''}
-            </span>
-            <button type="button" className={dim ? 'st-btn on' : 'st-btn'} aria-pressed={dim} title={t('Lower the sound by {n} dB', { n: -dimDb })} onClick={() => setDim(!dim)}>
-              DIM
-            </button>
-            <Volume value={sound.volume} muted={sound.muted} onChange={(volume) => setSound({ muted: false, volume })} onMuted={(muted) => setSound({ ...sound, muted })} muteTitle={t('Mute')} unmuteTitle={t('Sound on')} label={t('Volume')} />
-          </div>
-          <div className="pb-lfoot">
-            <KeyMeasures src={src} st={st} h5={h5} />
-          </div>
-        </section>
-        <Gutter box={split} onWidth={setLeftW} />
-        <section className="pb-right">
-          <div className="pb-tabs" role="tablist">
-            {TABS.map(([k, label]) => (
-              <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
-                {t(label)}
-                {k !== 'history' && tg[k] !== 'ok' && <i className={`pb-tdot ${tg[k]}`} />}
-              </button>
-            ))}
-          </div>
-          <div className="pb-pane">
-            {tab === 'signal' && <SignalTab src={src} st={st} h5={h5} video={video} on={live.state === 'playing'} levels={levels} solo={solo} onSolo={toggleSolo} loud={loud} setLoud={setLoud} />}
-            {tab === 'transport' && <TransportTab src={src} st={st} h5={h5} />}
-            {tab === 'data' && <AncTab st={st} />}
-            {tab === 'history' && <HistoryTab src={src} hist={hist} range={range} setRange={setRange} />}
-          </div>
-        </section>
+    <section className="pb-left vb-live-mon" aria-label={t('Picture')}>
+      <Picture src={src} st={st} live={live} video={video} levels={levels} />
+      <div className="pb-listen">
+        <div className="who">
+          {src.label}
+          <em>{levels.length > 2 ? `1-${levels.length}` : levels.length === 2 ? '1+2' : levels.length ? '1' : '—'}</em>
+          {solo.length > 0 && <Badge tone="warn">SOLO {solo.join(',')}</Badge>}
+        </div>
+        <span className="pb-lat mono">
+          {live.state === 'playing' ? t('live · {ms} ms', { ms: Math.round((live.lag ?? 0) * 1000 + 120) }) : live.state === 'connecting' ? t('connecting…') : t('waiting for the source')}
+          {live.blocked ? ` · ${t('click the page for sound')}` : ''}
+        </span>
+        <button type="button" className={dim ? 'st-btn on' : 'st-btn'} aria-pressed={dim} title={t('Lower the sound by {n} dB', { n: -dimDb })} onClick={() => setDim(!dim)}>
+          DIM
+        </button>
+        <Volume value={sound.volume} muted={sound.muted} onChange={(volume) => setSound({ muted: false, volume })} onMuted={(muted) => setSound({ ...sound, muted })} muteTitle={t('Mute')} unmuteTitle={t('Sound on')} label={t('Volume')} />
       </div>
-    </div>
+      <div className="pb-lfoot">
+        <KeyMeasures src={src} st={st} h5={h5} />
+      </div>
+    </section>
   );
 }
 
@@ -239,7 +122,9 @@ function Picture(p: { src: Source; st: State | null; live: ReturnType<typeof use
 
 // ---------- Les onglets ----------
 
-function AncTab({ st }: { st: State | null }) {
+/** Les données (ST 2110-40, SDI) de la source : timecode, sous-titres, AFD, SCTE-104 ; le guide
+ *  d'un flux TS. */
+export function AncData({ st }: { st: State | null }) {
   const d = st?.data;
   const rows: [string, string, string][] = [
     ['60h / 60h', t('Timecode ATC (ST 12-2)'), d?.timecode ?? '—'],

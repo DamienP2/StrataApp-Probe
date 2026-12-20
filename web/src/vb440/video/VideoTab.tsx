@@ -38,7 +38,7 @@ const q = new URLSearchParams(location.search);
 if (q.has('debug')) Object.assign(window, { vbVideo: { grab } });
 const first = (SUBS.map((s) => s[0]) as string[]).includes(q.get('sub') ?? '') ? (q.get('sub') as VSub) : 'waveform';
 
-export function VideoTab({ svc, path, view, setView }: { svc: Service; path: Path; view: View; setView: (v: View) => void }) {
+export function VideoTab({ svc, path, view, setView, override, bar }: { svc: Service; path: Path; view: View; setView: (v: View) => void; override?: Partial<Record<VSub, ReactNode>>; bar?: ReactNode }) {
   const [sub, setSub] = useState<VSub>(first);
   const [wf, setWf] = useState({ scale: 'ire' as WfScale, mode: 'y' as WfMode, gain: 1, lineOn: false, line: 540 });
   const [vec, setVec] = useState({ graticule: true, zoom: 1 as 1 | 2 | 5, cx: 0, cy: 0, gain: 1 });
@@ -56,6 +56,7 @@ export function VideoTab({ svc, path, view, setView }: { svc: Service; path: Pat
         <Empty icon={MonitorOff} text="No video" />
       </div>
     );
+  else if (override?.[sub] !== undefined) body = override[sub];
   else if (sub === 'waveform')
     body = (
       <>
@@ -160,6 +161,7 @@ export function VideoTab({ svc, path, view, setView }: { svc: Service; path: Pat
     <>
       <div className="vb-subhead vbv-subhead">
         <SubTabs<VSub> items={SUBS.map(([id, label]) => ({ id, label }))} value={sub} onChange={setSub} />
+        {bar}
       </div>
       <div className={`vbv vbv-s-${sub}`}>{body}</div>
     </>

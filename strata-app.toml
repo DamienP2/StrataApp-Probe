@@ -73,3 +73,26 @@ name = "Historique"
 description = "L'historique et le journal d'une source."
 http = "GET /analyze/history?source={source}"
 params = [{ id = "source", name = "Source", description = "clé de la source", example = "stream-in/tf1" }]
+
+[[api.commands]]
+id = "instrument-flows"
+group = "État"
+name = "Mesures par flux"
+description = "Mesures LIVE par flux et par chemin : paquets, pertes (intervalle et total), débit, délai RTP, PTP."
+http = "GET /instrument/flows?source={source}"
+params = [{ id = "source", name = "Source", description = "clé de la source", example = "2110in/cam1" }]
+
+[[api.commands]]
+id = "captures"
+group = "Capture"
+name = "Captures"
+description = "Les captures pcap du serveur et leur état."
+http = "GET /instrument/captures"
+
+[[api.commands]]
+id = "capture-stop"
+group = "Capture"
+name = "Arrêter une capture"
+description = "Arrête la capture en cours (le fichier est gardé)."
+http = "POST /instrument/captures/stop?id={id}"
+params = [{ id = "id", name = "Capture", description = "numéro de la capture", example = "1" }]

@@ -200,7 +200,7 @@ function vGrid(ctx: CanvasRenderingContext2D, x0: number, x1: number, y0: number
   }
 }
 /** L'axe de temps commun sous la pile : « :05 », et l'heure en clair à chaque minute. */
-export function drawTimeAxis(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, windowMs: number, pal: Pal) {
+export function drawTimeAxis(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, windowMs: number, pal: Pal, clk: (t: number) => { h: number; m: number; s: number } = clock) {
   const x0 = GUTTER;
   const x1 = w - AXIS_W;
   ctx.clearRect(0, 0, w, h);
@@ -212,7 +212,7 @@ export function drawTimeAxis(ctx: CanvasRenderingContext2D, w: number, h: number
   for (let t = Math.ceil((now - windowMs) / e) * e; t <= now; t += e) {
     const x = x1 - ((now - t) / windowMs) * (x1 - x0);
     if (x < x0 + 14 || x > x1 - 10) continue;
-    const c = clock(t);
+    const c = clk(t);
     const strong = c.s === 0;
     ctx.font = `${strong ? 600 : 400} 10px ${FONT}`;
     ctx.fillStyle = strong ? pal.strong : pal.axis;

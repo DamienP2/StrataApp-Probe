@@ -323,7 +323,7 @@ function VideoBlock({ src, st, video, on }: { src: Source; st: State | null; vid
   );
 }
 
-function AudioBlock({ src, st, h5, levels, solo, onSolo, loud, setLoud }: { src: Source; st: State | null; h5: History | null; levels: { peak: number; rms?: number }[]; solo: number[]; onSolo: (c: number) => void; loud: string; setLoud: (v: string) => void }) {
+export function AudioBlock({ src, st, h5, levels, solo, onSolo, loud, setLoud }: { src: Source; st: State | null; h5: History | null; levels: { peak: number; rms?: number }[]; solo: number[]; onSolo: (c: number) => void; loud: string; setLoud: (v: string) => void }) {
   if (st?.soundless)
     return (
       <section className="pr-pn" aria-label={t('Audio')}>
