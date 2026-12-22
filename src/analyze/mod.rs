@@ -99,8 +99,8 @@ fn alarm_text(code: &str, label: &str) -> (String, String) {
     )
 }
 
-/// Les alarmes des sources reliées à Probe (sauf celles réglées sans) déclarées au Core, et
-/// retirées quand elles sont finies. Ces sources sont analysées en continu tant qu'elles en ont.
+/// Les alarmes des sources surveillées (réglage `alarms`) déclarées au Core, et retirées quand elles
+/// sont finies. Ces sources, et elles seules, sont analysées en continu (réveillées au besoin).
 /// `sent` : les alarmes déclarées ; `ours` : les sources mises en analyse continue ici.
 pub fn alert_round(app: &Arc<App>, sent: &mut HashMap<String, String>, ours: &mut Vec<String>) {
     let set = app.settings();
@@ -109,8 +109,13 @@ pub fn alert_round(app: &Arc<App>, sent: &mut HashMap<String, String>, ours: &mu
     if set.core_alerts {
         if let (Some(mxl), Ok(list)) = (app.mxl(), app.core.sources()) {
             let t = now_ms();
-            // Toutes les sources reliées à Probe (Core › Routage), sauf celles réglées sans.
-            for src in list.sources.iter().filter(|s| !set.quiet.contains(&s.key)) {
+            // Une source coupée dans le Core n'est pas en défaut.
+            let cut = |k: &str| list.now.get(k).is_some_and(|n| n.cut());
+            for src in list
+                .sources
+                .iter()
+                .filter(|s| set.alarms.contains(&s.key) && !cut(&s.key))
+            {
                 let key = &src.key;
                 let session = app.analyzer.session(src.clone(), mxl.clone(), app.clone());
                 session.pinned.store(true, Ordering::Relaxed);
@@ -1384,18 +1389,14 @@ fn channels_of(s: &str) -> Vec<usize> {
     v
 }
 
-/// Le type d'un flux réseau : SRT (lien reçu par le Core), HLS (lu en segments), UDP (multicast
-/// reçu tel quel), sinon TS.
-pub(crate) fn stream_type(src: &Source, st: Option<&Value>) -> &'static str {
-    let s = st.map(|v| &v["stream"]);
-    if s.is_some_and(|s| !s["srt"].is_null()) {
-        "SRT"
-    } else if s.is_some_and(|s| !s["reserveMs"].is_null()) {
-        "HLS"
-    } else if src.raw.is_some() {
-        "UDP"
-    } else {
-        "TS"
+/// Le type d'un flux réseau, d'après son protocole : SRT, HLS, UDP (ou RTP), sinon TS.
+fn stream_type(src: &Source, protocol: &str) -> &'static str {
+    match protocol {
+        "srt" => "SRT",
+        "hls" => "HLS",
+        "udp" | "rtp" => "UDP",
+        _ if src.raw.is_some() => "UDP",
+        _ => "TS",
     }
 }
 
@@ -1410,27 +1411,25 @@ pub(crate) fn mxl(s: &App) -> Result<Arc<Mxl>, (StatusCode, String)> {
     ))
 }
 
-/// Les sources reliées à Probe (ses entrées, dans le Routage du Core), et celles qu'on surveille en
-/// continu parmi elles.
+/// Toutes les sources du Core, l'état de chacune (sans en réveiller aucune), et celles qu'on
+/// surveille en continu.
 async fn list(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
     let s2 = s.clone();
     let v = blocking(move || {
         let list = s2.core.sources().map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
         let set = s2.settings();
-        let mine = |l: &[String]| l.iter().filter(|k| s2.core.is_linked(k)).cloned().collect::<Vec<_>>();
-        let watched: Vec<String> = s2.analyzer.watched().into_iter().filter(|k| s2.core.is_linked(k)).collect();
-        // Le type d'un flux réseau (SRT, HLS, UDP…), lu dans son état au Core : la barre du bas
-        // le dit à côté du nom.
+        // Le type d'un flux réseau (SRT, HLS, UDP…) : la barre du bas le dit à côté du nom.
         let types: serde_json::Map<String, Value> = list
             .sources
             .iter()
             .filter(|x| x.kind == "stream")
             .map(|x| {
-                let st = s2.core.status(&x.key).ok();
-                (x.key.clone(), json!(stream_type(x, st.as_deref())))
+                let p = list.now.get(&x.key).map_or("", |n| &n.protocol);
+                (x.key.clone(), json!(stream_type(x, p)))
             })
             .collect();
-        Ok::<_, (StatusCode, String)>(json!({ "sources": list.sources, "types": types, "mxl": s2.mxl().is_some(), "watched": watched, "pinned": mine(&set.pinned), "quiet": mine(&set.quiet) }))
+        let states: HashMap<&str, &str> = list.now.iter().map(|(k, n)| (k.as_str(), n.state.as_str())).collect();
+        Ok::<_, (StatusCode, String)>(json!({ "sources": list.sources, "states": states, "types": types, "mxl": s2.mxl().is_some(), "watched": s2.analyzer.watched(), "pinned": set.pinned, "alarms": set.alarms }))
     })
     .await??;
     Ok(Json(v))
@@ -1603,11 +1602,11 @@ async fn watch(
 #[derive(Deserialize)]
 struct Pins {
     pinned: Option<Vec<String>>,
-    quiet: Option<Vec<String>>,
+    alarms: Option<Vec<String>>,
 }
 
-/// Les sources suivies (la barre du bas, la mosaïque), dans l'ordre, et celles dont les alarmes
-/// ne vont pas au Core : enregistrées aussitôt (réglages de Probe), relues par tous.
+/// L'ordre des sources (la barre du bas, la mosaïque), et celles surveillées en continu, dont les
+/// alarmes vont au Core : enregistrées aussitôt (réglages de Probe), relues par tous.
 async fn set_pins(
     State(s): State<Arc<App>>,
     me: User,
@@ -1621,13 +1620,13 @@ async fn set_pins(
             if let Some(x) = p.pinned {
                 c.pinned = x;
             }
-            if let Some(x) = p.quiet {
-                c.quiet = x;
+            if let Some(x) = p.alarms {
+                c.alarms = x;
             }
         })
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     tracing::info!("watched sources changed by {}", me.name);
-    Ok(Json(json!({ "pinned": v.pinned, "quiet": v.quiet })))
+    Ok(Json(json!({ "pinned": v.pinned, "alarms": v.alarms })))
 }
 
 async fn clear_events(
@@ -1749,8 +1748,9 @@ async fn set_solo(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Toutes les sources suivies d'un coup d'œil (la mosaïque) : format, niveaux, sonie, timecode,
-/// calage, défauts en cours. Les sources sont analysées tant que la mosaïque les regarde.
+/// Des sources d'un coup d'œil (la mosaïque) : format, niveaux, sonie, timecode, calage, défauts en
+/// cours. Celles de `keys` sont analysées (réveillées au besoin) tant qu'on les demande ; sans
+/// `keys` : celles déjà analysées, sans en garder aucune (les voyants de la barre du bas).
 async fn overview(
     State(s): State<Arc<App>>,
     _me: User,
@@ -1769,7 +1769,7 @@ async fn overview(
             let list: Vec<Value> = all
                 .sources
                 .iter()
-                .filter(|src| keys.is_empty() || keys.contains(&src.key.as_str()))
+                .filter(|src| keys.contains(&src.key.as_str()))
                 .take(64)
                 .map(|src| {
                     let st = s2.core.status(&src.key).map(|v| (*v).clone()).unwrap_or(Value::Null);
@@ -1782,10 +1782,19 @@ async fn overview(
         let list: Vec<Value> = all
             .sources
             .iter()
-            .filter(|src| keys.is_empty() || keys.contains(&src.key.as_str()))
+            .filter_map(|src| {
+                if keys.is_empty() {
+                    let map = s2.analyzer.sessions.lock().unwrap();
+                    let running = map.get(&src.key).filter(|s| !s.done.load(Ordering::Relaxed));
+                    return running.map(|s| (src, s.clone()));
+                }
+                keys.contains(&src.key.as_str()).then(|| {
+                    let s = s2.analyzer.session(src.clone(), mxl.clone(), s2.clone());
+                    (src, s)
+                })
+            })
             .take(64)
-            .map(|src| {
-                let session = s2.analyzer.session(src.clone(), mxl.clone(), s2.clone());
+            .map(|(src, session)| {
                 let snap = session.snap.lock().unwrap().clone();
                 let st = session.status.lock().unwrap().clone();
                 let tc = st["timecode"]
@@ -1847,7 +1856,7 @@ pub(crate) fn glance(s: &Arc<App>, key: &str) -> Result<Value, (StatusCode, Stri
 
 #[derive(Deserialize)]
 struct Keys {
-    /// Les sources de la mosaïque, séparées par des virgules ; vide : les 16 premières.
+    /// Les sources à analyser, séparées par des virgules ; vide : celles qui le sont déjà.
     #[serde(default)]
     keys: String,
 }
@@ -1899,32 +1908,19 @@ async fn preview(
 
 #[cfg(test)]
 mod tests {
-    /// Le type d'un flux réseau, tiré de son état au Core.
     #[test]
     fn stream_types() {
         use super::{stream_type, Source};
-        use serde_json::json;
-        let plain = Source {
-            kind: "stream".into(),
-            ..Source::default()
-        };
+        let plain = Source::default();
         let raw = Source {
             raw: Some("tcp://127.0.0.1:9".into()),
-            ..plain.clone()
+            ..Source::default()
         };
-        assert_eq!(stream_type(&plain, None), "TS");
-        assert_eq!(stream_type(&raw, Some(&json!({ "stream": {} }))), "UDP");
-        assert_eq!(
-            stream_type(
-                &plain,
-                Some(&json!({ "stream": { "srt": { "rttMs": 2 } } }))
-            ),
-            "SRT"
-        );
-        assert_eq!(
-            stream_type(&plain, Some(&json!({ "stream": { "reserveMs": 4000 } }))),
-            "HLS"
-        );
+        assert_eq!(stream_type(&plain, "rtmp"), "TS");
+        assert_eq!(stream_type(&raw, ""), "UDP");
+        assert_eq!(stream_type(&plain, "rtp"), "UDP");
+        assert_eq!(stream_type(&raw, "srt"), "SRT");
+        assert_eq!(stream_type(&plain, "hls"), "HLS");
     }
 
     /// Une source sans son du tout (pas d'essence audio, ou vide) n'est pas une source muette :

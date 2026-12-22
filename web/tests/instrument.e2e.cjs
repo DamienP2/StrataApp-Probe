@@ -55,7 +55,7 @@ async function until(f, ms = 8000) {
 }
 
 (async () => {
-  const core = fakeCore();
+  const core = fakeCore({ many: 110, empty: true });
   await core.listen(CORE);
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-e2e-'));
   const probe = spawn(BIN, [], { env: { ...process.env, STRATA_PROBE_DEV: '1', STRATA_CORE_URL: `http://127.0.0.1:${CORE}`, STRATA_APP_BIND: `127.0.0.1:${PROBE}`, STRATA_APP_DATA: data, RUST_LOG: 'warn' }, stdio: ['ignore', 'inherit', 'inherit'] });
@@ -102,35 +102,25 @@ async function until(f, ms = 8000) {
       return p;
     };
     const rects = (p) => p.evaluate((sel) => sel.map((s) => document.querySelector(s)?.getBoundingClientRect().toJSON() ?? null), FRAME);
-    // ---------- Aucune entrée : la vue de la maquette, sans valeur, « Aucune source » ----------
+    // ---------- Aucune source : la vue de la maquette, sans valeur, « Aucune source » ----------
     {
       const [n, d] = await Promise.all([view(`${base}/?tab=network&sub=flows#probe`), view(`${demoBase}/?mode=demo&tab=network&sub=flows&paused#probe`)]);
       await sleep(1500);
-      ok('no input: « No source », nothing else', /^(Aucune source|No source)$/.test(((await n.textContent('.vb-svc-name')) ?? '').trim()) && (await n.$$('.vb-flow')).length === 0 && (await n.$$('.vb-svcbar button')).length === 0, await n.textContent('.vb-svc-name'));
+      ok('no source: « No source », nothing else', /^(Aucune source|No source)$/.test(((await n.textContent('.vb-svc-name')) ?? '').trim()) && (await n.$$('.vb-flow')).length === 0 && (await n.$$('.vb-svclist button')).length === 0, await n.textContent('.vb-svc-name'));
       const [rd, rn] = await Promise.all([rects(d), rects(n)]);
       const off = FRAME.filter((_, i) => (rd[i] === null) !== (rn[i] === null) || (rd[i] && ['x', 'y', 'width', 'height'].some((k) => Math.abs(rd[i][k] - rn[i][k]) > 1)));
-      ok('no input: geometry of the mockup', off.length === 0, off.join(' '));
+      ok('no source: geometry of the mockup', off.length === 0, off.join(' '));
       for (const x of [n, d]) await x.context().close();
     }
-    // ---------- Les entrées : Probe ne montre que les sources reliées (Core › Routage) ----------
-    const keys = async () => (await (await fetch(`${base}/api/sources`)).json()).sources.map((x) => x.key);
-    ok('no input: no source', (await keys()).length === 0);
-    const add = async (source) => (await (await fetch(`${base}/strata/inputs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source }) })).json()).id;
-    const ids = [await add('2110in/cam1'), await add('sdi/0/1'), await add('stream-in/lyon')];
-    ok('three inputs', ids.join() === '1,2,3', ids.join());
-    ok('three sources', (await keys()).join() === '2110in/cam1,sdi/0/1,stream-in/lyon');
-    const named = (await (await fetch(`${base}/strata/inputs`)).json()).inputs;
-    ok('an input has its source name', named.map((i) => i.name).join() === 'CAM 1,SDI 1,LYON');
-    ok('linked twice: the same input', (await add('sdi/0/1')) === '2');
-    await fetch(`${base}/strata/inputs/3`, { method: 'DELETE' });
-    ok('unlinked: gone', (await keys()).join() === '2110in/cam1,sdi/0/1');
-    ok('not linked: not analysed', (await fetch(`${base}/api/analyze/state?source=stream-in%2Flyon`)).status === 404);
-    const flowsOf = await (await fetch(`${base}/api/instrument/flows?source=stream-in%2Flyon`)).json();
-    ok('not linked: no instrument reading', flowsOf.core.ok === false || flowsOf.readAt === null);
-    ok('not linked: shown nowhere', !(await (await fetch(`${base}/api/analyze/overview?keys=stream-in%2Flyon`)).text()).includes('LYON'));
-    // Une source de chaque type, reliée elle aussi : toutes dans la barre du bas.
-    for (const k of ['ndi-in/GFX', 'stream-in/paris', 'stream-in/udp', 'pattern/bars']) await add(k);
-    ok('every linked source listed', (await keys()).join() === '2110in/cam1,sdi/0/1,ndi-in/GFX,stream-in/paris,stream-in/udp,pattern/bars', (await keys()).join());
+    // ---------- Toutes les sources du Core, inactives comprises ----------
+    core.fill();
+    const list = async () => (await fetch(`${base}/api/sources`)).json();
+    ok('every source listed', await until(async () => (await list()).sources.length === core.total()), `${(await list()).sources.length} / ${core.total()}`);
+    const st0 = (await list()).states;
+    ok('each with its state', st0['2110in/cam1'] === 'active' && st0['sdi/1/1'] === 'standby' && st0['stream-in/lyon'] === 'off');
+    ok('no longer an input of the Core', !((await (await fetch(`${base}/strata/inputs`)).text()).includes('"inputs"')));
+    await fetch(`${base}/api/analyze/overview`);
+    ok('listing wakes nothing', core.reads().length === 0, core.reads().join());
     const types = (await (await fetch(`${base}/api/sources`)).json()).types;
     ok('stream types from the Core', types['stream-in/paris'] === 'SRT' && types['stream-in/udp'] === 'UDP', JSON.stringify(types));
     for (const [tab, sub] of SCREENS) {
@@ -170,7 +160,7 @@ async function until(f, ms = 8000) {
     ok('TTL and source from the packets', (await cell('IP TTL')) === '1' && (await cell('IP source')) === '127.0.0.1', `${await cell('IP TTL')} ${await cell('IP source')}`);
     ok('delay with PTP locked', /1\.233\s?ms/.test((await cell('Avg delay')) ?? ''), await cell('Avg delay'));
     ok('no DEMO figures in LIVE', !(await page.content()).includes('MCR PGM'));
-    ok('only the linked sources', !(await page.content()).includes('LYON'));
+    ok('LIVE: only the open source is read', core.reads().join() === '2110in/cam1', core.reads().join());
     await shot('live-flows');
     // Une perte sur Secondary, rattrapée par Primary.
     core.loss(3);
@@ -271,10 +261,39 @@ async function until(f, ms = 8000) {
     await page.click('.vb-tabs button:has-text("Packet Flow")');
     ok('Packet Flow empty', (await page.$$('.vb-pf-cloud')).length === 0);
     await shot('live-empty');
-    // ---------- Toutes les sources reliées, en bas, avec leur type ----------
+    // ---------- Toutes les sources, en bas, avec leur type ----------
     await page.click('.vb-tabs button:has-text("Status")');
-    const bar = await page.$$eval('.vb-svcbar button', (l) => l.map((b) => `${b.dataset.source}=${b.dataset.type}=${b.querySelector('small')?.textContent}`));
-    ok('bar: all six sources with their type', bar.join() === ['2110in/cam1=2110=2110', 'sdi/0/1=SDI=SDI', 'ndi-in/GFX=NDI=NDI', 'stream-in/paris=SRT=SRT', 'stream-in/udp=UDP=UDP', 'pattern/bars=Mire=Mire'].join(), bar.join());
+    const bar = await page.$$eval('.vb-svclist button', (l) => l.slice(0, 6).map((b) => `${b.dataset.source}=${b.dataset.type}=${b.querySelector('small')?.textContent}`));
+    ok('bar: the sources with their type', bar.join() === ['2110in/cam1=2110=2110', 'sdi/0/1=SDI=SDI', 'ndi-in/GFX=NDI=NDI', 'stream-in/paris=SRT=SRT', 'stream-in/udp=UDP=UDP', 'pattern/bars=Mire=Mire'].join(), bar.join());
+    // ---------- Les inactives : visibles, réveillées quand on les ouvre, plus de 100 au total ----------
+    ok('bar: every source is there', (await page.$$('.vb-svclist button')).length === core.total(), String(core.total()));
+    ok('bar: inactive ones greyed', (await page.$$('.vb-svclist button.idle .dot.none')).length === (await page.$$('.vb-svclist button.idle')).length && (await page.$$('.vb-svclist button.idle')).length > 60);
+    await shot('sources');
+    const last = await page.$$eval('.vb-svclist button', (l) => l.at(-1).dataset.source);
+    await page.hover('.vb-svclist');
+    for (let i = 0; i < 40; i++) await page.mouse.wheel(0, 600);
+    ok('bar: the wheel reaches the last one', await until(() => page.$eval('.vb-svclist', (e) => e.scrollLeft > 0 && e.scrollLeft + e.clientWidth >= e.scrollWidth - 2), 3000), last);
+    const tabsOf = await page.$$eval('.vb-svctypes button', (l) => l.map((b) => b.textContent));
+    ok('bar: one tab per type', tabsOf.join() === 'Tous,SDI,2110,NDI,IP,Mire,Air', tabsOf.join());
+    await page.click('.vb-svctypes button:has-text("NDI")');
+    ok('bar: filtered by type', (await page.$$eval('.vb-svclist button', (l) => l.every((b) => b.dataset.type === 'NDI') && l.length > 20)) === true);
+    ok('standby before it is opened', core.state('ndi-in/N2') === 'standby');
+    await page.click('.vb-svclist button[data-source="ndi-in/N2"]');
+    ok('opened: receiving', await until(async () => /Receiving/.test((await page.textContent('.vb-nosig')) ?? ''), 4000));
+    await shot('inactive-selected');
+    ok('opened: woken', await until(async () => core.state('ndi-in/N2') === 'active'));
+    ok('opened: no longer grey', await until(async () => (await page.$$('.vb-svclist button.idle[data-source="ndi-in/N2"]')).length === 0, 9000));
+    await page.click('.vb-svctypes button:has-text("IP")');
+    await page.click('.vb-svclist button[data-source="stream-in/lyon"]');
+    ok('cut in the Core: said so', await until(async () => /^Off$/.test(((await page.textContent('.vb-nosig')) ?? '').trim()), 4000));
+    await shot('off-selected');
+    ok('left: back to standby', await until(async () => core.state('ndi-in/N2') === 'standby', 30000));
+    await page.click('.vb-svc-name');
+    const menu = await page.$eval('.st-ctx-menu', (e) => ({ n: e.querySelectorAll('[role=menuitem]').length, h: e.scrollHeight > e.clientHeight, b: e.getBoundingClientRect().bottom <= innerHeight }));
+    ok('source menu: every source, scrolls', menu.n === core.total() && menu.h && menu.b, JSON.stringify(menu));
+    await shot('source-menu');
+    await page.keyboard.press('Escape');
+    await page.click('.vb-svctypes button:has-text("Tous")');
     const TABS = ['Status', 'Network', 'Packet Flow', 'Video', 'Audio', 'Ancillary'];
     for (const k of ['sdi/0/1', 'ndi-in/GFX', 'stream-in/paris', 'stream-in/udp', 'pattern/bars', '2110in/cam1']) {
       await page.click(`.vb-svcbar button[data-source="${k}"]`);
@@ -313,8 +332,15 @@ async function until(f, ms = 8000) {
     ok('rail: Probe, Mosaic, settings in the Core', (await page.$$('.vb-rail button')).length === 3 && (await page.$$('.vb-rail button.on')).length === 1);
     ok('user menu in the top bar', ((await page.textContent('.st-topbar')) ?? '').includes('Développement'));
     await page.click('.vb-rail button[aria-label="Mosaïque"]');
-    ok('rail: mosaic of every source', await until(async () => (await page.$$('.vb-mosaic-view')).length === 1 && (await page.$$('.vb-svcbar button')).length === 6));
+    ok('rail: mosaic of every source', await until(async () => (await page.$$('.vb-mosaic-view')).length === 1 && (await page.$$('.vb-svclist button')).length === core.total()));
+    await sleep(20000);
+    core.clearReads();
+    await sleep(3000);
+    ok('mosaic: only the active tiles on screen are read', core.reads().length > 0 && core.reads().length <= 24 && core.reads().every((k) => core.state(k) === 'active'), `${core.reads().length} of ${core.total()}`);
+    ok('mosaic: a tile for every source', (await page.$$('.pb-tile')).length === core.total());
     await shot('mosaic');
+    await page.click('.pb-tile[data-key="plugin/air/B"]');
+    ok('mosaic: a chosen inactive tile wakes', await until(async () => core.state('plugin/air/B') === 'active', 6000));
     await page.click('.vb-rail button[aria-label="Sonde"]');
     await page.waitForSelector('.vb[data-provenance="LIVE"]');
     // ---------- Pas de DEMO dans l'appli ----------

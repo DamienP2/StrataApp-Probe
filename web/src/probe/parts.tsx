@@ -265,6 +265,17 @@ export const badgeOf = (s: Source, types?: Record<string, string>): string =>
               : s.kind.toUpperCase();
 export const ORDER: string[] = ['sdi', '2110', 'audio', 'aes67', 'ndi', 'stream', 'pattern', 'mxl'];
 export const WAYS: Source['way'][] = ['in', 'out', 'app'];
+/** L'état d'une source, dit par le Core : `active`, `standby` (en veille), `warming` (elle part),
+ *  `fault`, `off` (coupée). */
+export type SourceStates = Record<string, string>;
+/** Rien n'en est reçu en ce moment : en veille ou coupée. */
+export const isIdle = (state?: string) => state === 'standby' || state === 'off';
+/** L'onglet d'une source dans la barre du bas : son type, les flux réseau ensemble. */
+export const familyOf = (s: Source): string => (s.way !== 'app' && s.kind === 'stream' ? 'IP' : badgeOf(s));
+/** Les onglets de ces sources, dans l'ordre des types. */
+export function familiesOf(sources: Source[]): string[] {
+  return [...new Set(sourceGroups(sources).flatMap(([, l]) => l.map(familyOf)))];
+}
 /** Les sources rangées par type (puis reçues, émises, des applications), dans l'ordre du menu. */
 export function sourceGroups(sources: Source[]): [string, Source[]][] {
   // Les sources des applis à la fin, rangées par appli.

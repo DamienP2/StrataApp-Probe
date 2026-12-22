@@ -339,6 +339,7 @@ body {
   height: var(--vb-svcbar-h);
   flex: none;
   display: flex;
+  min-width: 0;
   overflow-x: auto;
   background: var(--vb-row);
   border-top: 1px solid var(--vb-line);
@@ -373,6 +374,36 @@ body {
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--vb-text-3);
+}
+/* Les sources défilent ; les types, au bout, restent là : des onglets à liseré. */
+.vb-svclist {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.vb-svctypes {
+  flex: none;
+  max-width: 45%;
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0 6px;
+  border-right: 1px solid var(--vb-line);
+}
+.vb-svcbar .vb-svctypes button {
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+.vb-svcbar .vb-svctypes button.on {
+  background: none;
+}
+/* Inactive : un point gris, le nom atténué. */
+.vb-svcbar button.idle > span,
+.vb-svcbar button.idle > small,
+.vb-svcbar button.idle > img {
+  opacity: 0.55;
 }
 .vb-svcbar button.drag {
   opacity: 0.45;

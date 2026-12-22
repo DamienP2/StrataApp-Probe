@@ -16,6 +16,7 @@ export const frProbe: Record<string, string> = {
   Clock: 'Horloge',
   'Connecting…': 'Connexion…',
   'Reception in progress': 'Réception en cours',
+  Standby: 'En veille',
   Data: 'Données',
   Frozen: 'Figée',
   Grandmaster: 'Grand maître',

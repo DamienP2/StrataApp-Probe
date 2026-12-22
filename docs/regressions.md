@@ -12,12 +12,12 @@
 | Menu utilisateur (`UserMenu` : nom, rôle, déconnexion) | barre du haut | barre du haut | réintégré |
 | Rail des vues à gauche : Sonde, Mosaïque, Réglages (dans Strata Core) | `App.tsx` (`.pb-rail`) | `vb440/Shell.tsx` (`Rail`), maquette comprise | réintégré |
 | Avertissement « MXL n'est pas disponible » | bandeau sous la barre | icône d'alerte dans la barre du haut (motif au survol) | remplacé |
-| Barre des sources en bas : toutes les sources | sources suivies (« + » pour en ajouter) | toutes les sources reliées dans Core › Routage, défilement horizontal | réintégré |
+| Barre des sources en bas : toutes les sources | sources suivies (« + » pour en ajouter) | toutes les sources du Core, inactives comprises (point gris) ; défilement, types en onglets | réintégré |
 | Barre des sources : type de la source (2110, SDI, NDI, AES67, mire, appli) | `<small>` après le nom | `<small>` après le nom ; flux réseau précisé : SRT, HLS, UDP, TS | réintégré |
 | Barre des sources : logo, voyant de défaut, glisser pour ranger, alarme au Core (clic droit) | barre du bas | barre du bas | gardé |
-| Ajouter / retirer une source suivie (« + », « Retirer ») | barre du bas | Core › Routage (entrées de Probe) | remplacé |
-| Analyse continue et alarmes au Core des sources suivies | réglages `pinned` | toutes les sources reliées (sauf réglées sans alarme) | remplacé |
-| Mosaïque (tuiles, 2/3/4 colonnes, filtre en défaut, écoute) | rail › Mosaïque | rail › Mosaïque, toutes les sources reliées ; sans MXL, tuiles avec le format du Core | gardé |
+| Ajouter / retirer une source suivie (« + », « Retirer ») | barre du bas | sans objet : toutes les sources y sont, Probe n'est plus dans Core › Routage | remplacé |
+| Analyse continue et alarmes au Core des sources suivies | réglages `pinned` | réglage `alarms` : clic droit › Alarme au Core (les sources reliées d'avant le restent) | remplacé |
+| Mosaïque (tuiles, 2/3/4 colonnes, filtre en défaut, écoute) | rail › Mosaïque | rail › Mosaïque, toutes les sources ; seules les actives à l'écran sont analysées ; sans MXL, tuiles avec le format du Core | gardé |
 | Largeur de l'image réglable (poignée) | entre image et onglets | plein écran du moniteur (disposition de la maquette fixe) | remplacé |
 
 ## Image et son

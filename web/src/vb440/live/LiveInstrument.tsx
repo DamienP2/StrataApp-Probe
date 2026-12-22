@@ -10,7 +10,7 @@ import { usePoll } from '../../poll';
 import { useLive } from '../../probe/live';
 import { useGrade } from '../../probe/grade';
 import { TransportTab, gravityOf, ranked, type Gravity } from '../../probe/health';
-import { badgeOf, enc, nameOf, usePlayedLevels, type History, type Source, type State } from '../../probe/parts';
+import { badgeOf, enc, isIdle, nameOf, sourceGroups, usePlayedLevels, type History, type Source, type SourceStates, type State } from '../../probe/parts';
 import { SUBS, TABS, type Sub, type Tab } from '../DemoInstrument';
 import { FlowsView } from '../Flows';
 import { EventsView } from '../Events';
@@ -78,7 +78,7 @@ function LivePicture({ video, view, playing, has }: { video: React.RefObject<HTM
   );
 }
 
-export function LiveInstrument({ src: srcIn, sources, types, dimDb, onSelect, bar, now: serverNow }: { src: Source | null; sources: Source[]; types?: Record<string, string>; dimDb: number; onSelect: (key: string) => void; bar?: ReactNode; now: () => number }) {
+export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSelect, bar, now: serverNow }: { src: Source | null; sources: Source[]; types?: Record<string, string>; states?: SourceStates; dimDb: number; onSelect: (key: string) => void; bar?: ReactNode; now: () => number }) {
   const src = srcIn ?? NONE;
   const modeAll = useMode();
   const mode = modeAll === 'replay' ? 'replay' : 'live';
@@ -167,9 +167,10 @@ export function LiveInstrument({ src: srcIn, sources, types, dimDb, onSelect, ba
   const [openSet, setOpen] = useState<string[] | null>(() => (q.get('open') === null ? null : q.get('open') === 'none' ? [] : q.get('open')!.split(',')));
   const firstVideo = svc.flows.filter((f) => f.essence === 'video');
   const open = openSet ?? (firstVideo.find((f) => f.role === 'Secondary') ?? firstVideo[0] ? [(firstVideo.find((f) => f.role === 'Secondary') ?? firstVideo[0]).id] : []);
+  const coreState = states?.[src.key];
   const srcMenu = (e: MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu({ clientX: r.left, clientY: r.bottom + 4, currentTarget: e.currentTarget }, sources.length ? sources.map((s) => ({ label: `${nameOf(s)} · ${badgeOf(s, types)}`, side: s.key === src.key ? '✓' : undefined, onClick: () => onSelect(s.key) })) : [{ note: t('No source') }]);
+    openContextMenu({ clientX: r.left, clientY: r.bottom + 4, currentTarget: e.currentTarget }, sources.length ? sourceGroups(sources).flatMap(([type, l]) => [{ note: type }, ...l.map((s) => ({ label: `${nameOf(s)} · ${badgeOf(s, types)}`, icon: <i className={`pb-idle ${isIdle(states?.[s.key]) ? 'on' : ''}`} />, side: s.key === src.key ? '✓' : undefined, onClick: () => onSelect(s.key) }))]) : [{ note: t('No source') }]);
   };
   const scopes = capability('video.scopes', mode, runtime);
   const capCap = capability('network.capture', mode, runtime);
@@ -245,7 +246,7 @@ export function LiveInstrument({ src: srcIn, sources, types, dimDb, onSelect, ba
               setFull={setFull}
               picture={<LivePicture video={video} view={view} playing={playing} has={!!svc.video} />}
               noSignal={!playing || !!st?.settling || !!st?.disconnected}
-              noSignalText={st?.disconnected ? 'Not connected' : st?.settling ? 'Receiving…' : undefined}
+              noSignalText={st?.disconnected ? 'Not connected' : coreState === 'off' ? 'Off' : st?.settling || coreState === 'warming' || (isIdle(coreState) && src.way !== 'app') ? 'Receiving…' : undefined}
               zebraOff="Zebra: not on the LIVE preview"
             />
           </aside>

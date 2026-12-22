@@ -1,7 +1,8 @@
 // Un faux Core pour les tests de la vue instrument : une source ST 2110 redondante (vidéo, son,
 // données), dont les compteurs avancent chaque seconde comme ceux de MTL, une source de chaque
 // autre type sans flux IP (SDI, NDI, flux TS en SRT avec son EPG, flux UDP, mire), une source
-// réseau jamais reliée à Probe, et le PTP verrouillé. `loss()` ajoute une perte sur
+// coupée, plus de 100 sources en veille (`many`), et le PTP verrouillé. Comme le vrai : lire l'état
+// d'une source en veille la réveille, elle se rendort (ici après 4 s) quand on ne la lit plus. `loss()` ajoute une perte sur
 // Secondary (rattrapée par Primary).
 // Les paquets de la source sont aussi émis pour de vrai en multicast sur la boucle locale (les
 // interfaces média du Core sont `lo`) : l'analyseur passif de Probe les mesure (IAT, ST 2110-21,
@@ -140,7 +141,7 @@ function sender(flows) {
   };
 }
 
-function fakeCore() {
+function fakeCore({ many = 0, empty = false } = {}) {
   const t0 = Date.now();
   let extraLost = 0;
   const flows = [
@@ -212,17 +213,48 @@ function fakeCore() {
     { key: 'stream-in/paris', label: 'PARIS', kind: 'stream', way: 'in', video: 'stream-in/paris', audio: ['stream-in/paris/audio'], data: null, relay: 'tcp://127.0.0.1:1' },
     { key: 'stream-in/udp', label: 'MULTICAST', kind: 'stream', way: 'in', video: 'stream-in/udp', audio: [], data: null, raw: 'tcp://127.0.0.1:1' },
     { key: 'pattern/bars', label: 'MIRE', kind: 'pattern', way: 'in', video: 'pattern/bars', audio: ['pattern/bars/audio'], data: null },
-    // Pas reliée à Probe : il ne la montre pas.
-    { key: 'stream-in/lyon', label: 'LYON', kind: 'stream', way: 'in', video: 'stream-in/lyon', audio: [], data: null },
+    // Coupée dans le Core : montrée avec `all=1`, jamais réveillée.
+    { key: 'stream-in/lyon', label: 'LYON', kind: 'stream', way: 'in', video: 'stream-in/lyon', audio: [], data: null, off: true, protocol: 'srt' },
+    { key: 'plugin/air/B', label: 'Air · Player B', kind: 'mxl', way: 'app', app: 'Air', video: 'air/B', audio: ['air/B/audio'], data: null, idle: true },
   ];
+  sources.find((s) => s.key === 'stream-in/paris').protocol = 'srt';
+  sources.find((s) => s.key === 'stream-in/udp').protocol = 'udp';
+  const KINDS = [['2110in/s', '2110', '2110'], ['sdi/1/', 'sdi', 'sdi'], ['ndi-in/N', 'ndi', 'ndi'], ['stream-in/r', 'stream', 'stream-in']];
+  for (let i = 1; i <= many; i++) {
+    const [pre, kind, flow] = KINDS[i % KINDS.length];
+    sources.push({ key: `${pre}${i}`, label: `SRC ${i}`, kind, way: 'in', video: `${flow}/v${i}`, audio: [`${flow}/a${i}`], data: null, idle: i % 3 !== 0, protocol: kind === 'stream' ? 'hls' : undefined });
+  }
+  const read = new Map();
+  /** Les états demandés depuis le départ, par source. */
+  const reads = new Map();
+  const stateOf = (s) => {
+    if (s.off) return 'off';
+    if (!s.idle) return 'active';
+    const r = read.get(s.key);
+    if (!r || Date.now() - r.last > 4000) return 'standby';
+    return Date.now() - r.first < 1500 ? 'warming' : 'active';
+  };
+  const shown = () => sources.map(({ idle, off, ...s }) => ({ ...s, state: stateOf({ idle, off, ...s }), enabled: !off, standby: stateOf({ idle, off, ...s }) === 'standby' }));
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     const json = (v) => {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(v));
     };
-    if (u.pathname === '/api/sources') return json({ sources, mxl: null });
-    if (u.pathname === '/api/sources/status') return json(status(u.searchParams.get('source')));
+    const all = u.searchParams.get('all') === '1';
+    if (u.pathname === '/api/sources') return json({ sources: empty ? [] : shown().filter((s) => all || s.state !== 'off'), mxl: null });
+    if (u.pathname === '/api/sources/status') {
+      const key = u.searchParams.get('source');
+      const s = sources.find((x) => x.key === key);
+      if (!s || (s.off && !all)) {
+        res.writeHead(404);
+        return res.end('no such source');
+      }
+      const was = stateOf(s);
+      read.set(key, { first: was === 'standby' ? Date.now() : (read.get(key)?.first ?? Date.now()), last: Date.now() });
+      reads.set(key, (reads.get(key) ?? 0) + 1);
+      return json({ ...status(key), ...(stateOf(s) === 'warming' ? { settling: true } : {}) });
+    }
     if (u.pathname === '/api/hardware/shared') return json({ clock: { timezone: 'Europe/Paris' }, network: { media1: { interface: 'lo' }, media2: { interface: 'lo' }, ptp: { interface: 'lo' } } });
     res.writeHead(404);
     res.end('{}');
@@ -230,6 +262,11 @@ function fakeCore() {
   return {
     server,
     loss: (n = 3) => (extraLost += n),
+    fill: () => (empty = false),
+    total: () => sources.length,
+    reads: () => [...reads.keys()],
+    clearReads: () => reads.clear(),
+    state: (key) => stateOf(sources.find((s) => s.key === key)),
     listen: (port) => new Promise((r) => server.listen(port, '127.0.0.1', r)).then(pk.start),
     close: () =>
       new Promise((r) => {

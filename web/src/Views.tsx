@@ -1,19 +1,19 @@
-// L'autre vue de Probe : la mosaïque des sources suivies (l'historique d'une source est un onglet
+// L'autre vue de Probe : la mosaïque de toutes les sources (l'historique d'une source est un onglet
 // de la sonde), rangée par glisser-déposer. Ses réglages (seuils d'alarme, écoute) sont dans Strata Core.
 import { getPref, setPref } from './prefs';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutGrid, Maximize2, Volume2 } from 'lucide-react';
 import { Badge, Dot, Empty, Flag, Segmented, Vu, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { usePoll } from './poll';
-import { Receiving, SrcLogo, enc, fmt, sgn, typeOf, useSound, type Overview } from './probe/parts';
+import { Receiving, SrcLogo, enc, fmt, isIdle, sgn, typeOf, useSound, type Overview, type Source, type SourceStates } from './probe/parts';
 import { causeText, durShort, gravityOf, ranked } from './probe/health';
 import { useLive } from './probe/live';
 
 export interface Settings {
   editors: string[];
   pinned: string[];
-  /** Les sources suivies dont les alarmes ne vont pas au Core. */
-  quiet: string[];
+  /** Les sources surveillées en continu, dont les alarmes vont au Core. */
+  alarms: string[];
   silenceS: number;
   frozenS: number;
   blackS: number;
@@ -47,8 +47,35 @@ function useCols(): [string, (v: string) => void] {
 /** Au-delà, les vignettes n'ont plus d'image animée (seulement les mesures). */
 const LIVE_TILES = 16;
 
-export function MosaicView({ keys, current, onSelect, onOpen, onMove, menu }: { keys: string[]; current: string; onSelect: (k: string) => void; onOpen: (k: string) => void; onMove?: (k: string, target: string) => void; menu?: (s: Overview['sources'][number]['source']) => MenuEntry[] }) {
-  const over = usePoll<Overview>(keys.length ? `/api/analyze/overview?keys=${enc(keys.join(','))}` : null, 800);
+/** Les tuiles à l'écran (`data-key`) : les seules analysées. */
+function useOnScreen(shown: string): [(el: HTMLDivElement | null) => void, Set<string>] {
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const [seen, setSeen] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!box) return;
+    const now = new Set<string>();
+    const io = new IntersectionObserver(
+      (l) => {
+        for (const e of l) now[e.isIntersecting ? 'add' : 'delete']((e.target as HTMLElement).dataset.key!);
+        setSeen(new Set(now));
+      },
+      { root: box },
+    );
+    box.querySelectorAll('[data-key]').forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [box, shown]);
+  return [setBox, seen];
+}
+
+export function MosaicView({ sources, states, current, onSelect, onOpen, onMove, menu }: { sources: Source[]; states: SourceStates; current: string; onSelect: (k: string) => void; onOpen: (k: string) => void; onMove?: (k: string, target: string) => void; menu?: (s: Overview['sources'][number]['source']) => MenuEntry[] }) {
+  const keys = sources.map((s) => s.key);
+  const keyList = keys.join();
+  // Une source inactive reste une tuile grise : la choisir la réveille.
+  const [woken, setWoken] = useState<string[]>([]);
+  const [box, seen] = useOnScreen(keyList);
+  const asleep = (k: string) => isIdle(states[k]) && !woken.includes(k);
+  const wanted = keys.filter((k) => (seen.has(k) || k === current) && !asleep(k));
+  const over = usePoll<Overview>(keys.length ? `/api/analyze/overview?keys=${enc(wanted.join(','))}` : null, 800);
   const [sound] = useSound();
   const [filter, setFilter] = useState<'all' | 'fault'>('all');
   const [cols, setCols] = useCols();
@@ -57,11 +84,12 @@ export function MosaicView({ keys, current, onSelect, onOpen, onMove, menu }: { 
   // Les défauts d'abord, puis les alertes (la plus longue d'abord), puis dans l'ordre des sources suivies.
   const rank = (x: Overview['sources'][number]) => ({ error: 0, warn: 1, ok: 2 })[gravityOf(x.alarms)];
   const longest = (x: Overview['sources'][number]) => ranked(x.alarms)[0]?.s ?? 0;
-  const all = [...(over?.sources ?? [])].sort((a, b) => rank(a) - rank(b) || longest(b) - longest(a) || keys.indexOf(a.source.key) - keys.indexOf(b.source.key));
+  const all = sources.map((source): Tiled => ({ picture: false, levels: [], alarms: [], watched: false, ...over?.sources.find((x) => x.source.key === source.key), source })).sort((a, b) => rank(a) - rank(b) || longest(b) - longest(a) || keys.indexOf(a.source.key) - keys.indexOf(b.source.key));
   const faulty = all.filter((x) => x.alarms.some((a) => a.level !== 'info'));
   const nErr = all.filter((x) => gravityOf(x.alarms) === 'error').length;
   const nWarn = all.filter((x) => gravityOf(x.alarms) === 'warn').length;
   const shown = filter === 'all' ? all : faulty;
+  const lively = shown.filter((x) => wanted.includes(x.source.key)).slice(0, LIVE_TILES);
   return (
     <div className="pb-mosaic-page">
       <div className="pb-mbar">
@@ -96,21 +124,24 @@ export function MosaicView({ keys, current, onSelect, onOpen, onMove, menu }: { 
         />
       </div>
       {keys.length === 0 ? (
-        <Empty icon={LayoutGrid} text={t('No watched source')} />
-      ) : !over ? (
-        <p className="st-loading">{t('Loading…')}</p>
+        <Empty icon={LayoutGrid} text={t('No source')} />
       ) : shown.length === 0 ? (
         <Empty icon={LayoutGrid} text={t('No source at fault')} />
       ) : (
-        <div className="pb-mosaic" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-          {shown.map((x, i) => (
+        <div ref={box} className="pb-mosaic" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+          {shown.map((x) => (
             <Tile
               key={x.source.key}
               x={x}
-              live={i < LIVE_TILES || x.source.key === current}
-              listening={x.source.key === current}
+              state={states[x.source.key]}
+              asleep={asleep(x.source.key)}
+              live={lively.includes(x)}
+              listening={x.source.key === current && !asleep(x.source.key)}
               sound={sound}
-              onSelect={() => onSelect(x.source.key)}
+              onSelect={() => {
+                setWoken((l) => [...l.filter((k) => k !== x.source.key), x.source.key]);
+                onSelect(x.source.key);
+              }}
               onOpen={() => onOpen(x.source.key)}
               drag={
                 onMove && {
@@ -156,7 +187,9 @@ interface TileDrag {
   onDragEnd: () => void;
 }
 
-function Tile({ x, live, listening, sound, onSelect, onOpen, drag, onMenu }: { x: Overview['sources'][number]; live: boolean; listening: boolean; sound: { muted: boolean; volume: number }; onSelect: () => void; onOpen: () => void; drag?: TileDrag; onMenu?: (e: React.MouseEvent) => void }) {
+type Tiled = Overview['sources'][number];
+
+function Tile({ x, state, asleep, live, listening, sound, onSelect, onOpen, drag, onMenu }: { x: Tiled; state?: string; asleep: boolean; live: boolean; listening: boolean; sound: { muted: boolean; volume: number }; onSelect: () => void; onOpen: () => void; drag?: TileDrag; onMenu?: (e: React.MouseEvent) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const hasVideo = !!x.source.video;
   const quiet = useMemo(() => ({ muted: true, volume: 0 }), []);
@@ -174,8 +207,10 @@ function Tile({ x, live, listening, sound, onSelect, onOpen, drag, onMenu }: { x
     <div
       role="button"
       tabIndex={0}
+      data-key={x.source.key}
+      data-state={state}
       aria-pressed={listening}
-      className={`pb-tile ${g} ${listening ? 'on' : ''}${drag?.className ?? ''}`}
+      className={`pb-tile ${g} ${isIdle(state) ? 'idle ' : ''}${listening ? 'on' : ''}${drag?.className ?? ''}`}
       draggable={drag?.draggable}
       onDragStart={drag?.onDragStart}
       onDragOver={drag?.onDragOver}
@@ -198,7 +233,7 @@ function Tile({ x, live, listening, sound, onSelect, onOpen, drag, onMenu }: { x
         <div className="pic">
           <video ref={video} playsInline muted={!listening} className={hasVideo ? '' : 'pr-hidden'} />
           {!hasVideo && <span className="msg">{t('Sound only')}</span>}
-          {x.settling || x.disconnected ? <Receiving off={x.disconnected} /> : hasVideo && lv.state !== 'playing' && <span className="msg">{live ? t('Connecting…') : t('Live picture off (too many tiles)')}</span>}
+          {asleep || state === 'off' ? <span className="msg">{t(state === 'off' ? 'Cut' : 'Standby')}</span> : x.settling || x.disconnected ? <Receiving off={x.disconnected} /> : hasVideo && lv.state !== 'playing' && <span className="msg">{live ? t('Connecting…') : t('Live picture off (too many tiles)')}</span>}
           {x.timecode && <span className="tc">{x.timecode}</span>}
           {alarm && (
             <Flag className="flag" tone={bad ? 'live' : 'warn'}>
@@ -229,7 +264,7 @@ function Tile({ x, live, listening, sound, onSelect, onOpen, drag, onMenu }: { x
         )}
       </div>
       <footer>
-        <Dot tone={bad ? 'bad' : warn ? 'warn' : 'ok'} />
+        {isIdle(state) ? <i className="dot none" /> : <Dot tone={bad ? 'bad' : warn ? 'warn' : 'ok'} />}
         <SrcLogo s={x.source} size={16} />
         {/* Une source d'appli : « <appli> · <flux> », l'appli tient lieu de type. */}
         <b>{x.source.label}</b>

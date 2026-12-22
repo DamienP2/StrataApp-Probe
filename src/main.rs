@@ -6,7 +6,6 @@ mod analyze;
 mod caps;
 mod captions;
 mod core;
-mod inputs;
 mod instrument;
 mod media;
 mod strata;
@@ -45,11 +44,11 @@ pub struct Settings {
     /// Les groupes qui peuvent changer les générateurs et les réglages (en plus des
     /// administrateurs des serveurs).
     pub editors: Vec<String>,
-    /// L'ordre des sources reliées dans la barre du bas et la mosaïque (les autres suivent, dans
-    /// l'ordre des entrées). Toutes les sources reliées y sont.
+    /// L'ordre des sources dans la barre du bas et la mosaïque (les autres suivent, dans l'ordre du
+    /// Core).
     pub pinned: Vec<String>,
-    /// Les sources reliées dont les alarmes ne partent pas au Core.
-    pub quiet: Vec<String>,
+    /// Les sources surveillées en continu, dont les alarmes partent au Core.
+    pub alarms: Vec<String>,
     /// Les seuils d'alarme : un défaut est une alarme quand il a duré ce temps (s).
     pub silence_s: u32,
     pub frozen_s: u32,
@@ -72,7 +71,7 @@ impl Default for Settings {
         Settings {
             editors: Vec::new(),
             pinned: Vec::new(),
-            quiet: Vec::new(),
+            alarms: Vec::new(),
             silence_s: 10,
             frozen_s: 5,
             black_s: 5,
@@ -97,17 +96,53 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    /// Une installation d'avant : ses entrées (`inputs.json`, les sources reliées dans le Routage)
+    /// étaient toutes surveillées, sauf celles « sans alarme » (`quiet`). Elles le restent, en tête
+    /// de la barre ; le fichier est ensuite effacé.
+    pub fn migrate(dir: &Path) {
+        let file = dir.join("inputs.json");
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            return;
+        };
+        let read = |s: &str| serde_json::from_str::<Value>(s).unwrap_or_default();
+        let old: Vec<String> = read(&text)
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e["source"].as_str())
+            .filter(|k| !k.is_empty())
+            .map(str::to_string)
+            .collect();
+        let quiet = std::fs::read_to_string(Self::file(dir))
+            .map(|s| read(&s)["quiet"].clone())
+            .unwrap_or_default();
+        let is_quiet = |k: &String| {
+            quiet
+                .as_array()
+                .is_some_and(|l| l.iter().any(|x| x.as_str() == Some(k)))
+        };
+        let mut set = Self::load(dir);
+        set.alarms
+            .extend(old.iter().filter(|k| !is_quiet(k)).cloned());
+        set.pinned.extend(old);
+        set.clamp();
+        match set.save(dir).and_then(|_| std::fs::remove_file(&file)) {
+            Ok(()) => tracing::info!("the linked sources are now watched sources"),
+            Err(e) => tracing::warn!("{}: {e}", file.display()),
+        }
+    }
+
     /// Les valeurs dans leurs bornes.
     pub(crate) fn clamp(&mut self) {
         self.editors.retain(|g| !g.trim().is_empty());
         let mut seen = std::collections::HashSet::new();
         self.pinned
             .retain(|k| !k.trim().is_empty() && seen.insert(k.clone()));
-        self.pinned.truncate(64);
+        self.pinned.truncate(1000);
         let mut seen = std::collections::HashSet::new();
-        self.quiet
+        self.alarms
             .retain(|k| !k.trim().is_empty() && seen.insert(k.clone()));
-        self.quiet.truncate(64);
+        self.alarms.truncate(64);
         self.silence_s = self.silence_s.clamp(1, 600);
         self.frozen_s = self.frozen_s.clamp(1, 600);
         self.black_s = self.black_s.clamp(1, 600);
@@ -139,8 +174,6 @@ pub struct App {
     pub app_id: String,
     pub data_dir: PathBuf,
     pub core: core::Core,
-    /// Les sources reliées à Probe dans le Routage du Core : les seules qu'il montre.
-    pub inputs: inputs::Inputs,
     pub analyzer: analyze::Analyzer,
     /// La vue instrument en LIVE : mesures par flux et par chemin, captures.
     pub instruments: instrument::Instruments,
@@ -160,7 +193,7 @@ impl App {
             let domain = std::env::var("STRATA_MXL_DOMAIN")
                 .ok()
                 .filter(|d| !d.is_empty())
-                .or_else(|| self.core.all_sources().ok().and_then(|l| l.mxl.clone()))?;
+                .or_else(|| self.core.sources().ok().and_then(|l| l.mxl.clone()))?;
             if self.failed.lock().unwrap().as_deref() == Some(domain.as_str()) {
                 return None;
             }
@@ -346,14 +379,12 @@ async fn main() {
     if let Err(e) = std::fs::create_dir_all(&data_dir) {
         tracing::error!("ERROR cannot create {}: {e}", data_dir.display());
     }
-    let inputs = inputs::Inputs::load(&data_dir);
+    Settings::migrate(&data_dir);
     let core = core::Core::new(&core_url);
-    core.set_linked(inputs.sources());
     let app = Arc::new(App {
         app_id,
         data_dir: data_dir.clone(),
         core,
-        inputs,
         analyzer: analyze::Analyzer::default(),
         instruments: instrument::Instruments::new(&data_dir),
         settings: std::sync::RwLock::new(Settings::load(&data_dir)),
@@ -380,7 +411,6 @@ async fn main() {
         .route("/api/me", get(me))
         .route("/api/settings", get(settings).put(save_settings))
         .merge(strata::routes())
-        .merge(inputs::routes())
         .route("/api/groups", get(groups))
         .merge(analyze::routes())
         .merge(instrument::routes())
@@ -415,14 +445,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_older_installation_keeps_its_watched_sources() {
+        let dir = std::env::temp_dir().join(format!("probe-migrate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("settings.json"),
+            r#"{"pinned": ["b"], "quiet": ["c"], "blackS": 9}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("inputs.json"),
+            r#"[{"id":"1","source":"a"},{"id":"2","source":"b"},{"id":"3","source":"c"},{"id":"4","source":""}]"#,
+        )
+        .unwrap();
+        Settings::migrate(&dir);
+        let s = Settings::load(&dir);
+        assert_eq!(s.alarms, ["a", "b"]);
+        assert_eq!(s.pinned, ["b", "a", "c"]);
+        assert_eq!(s.black_s, 9);
+        assert!(!dir.join("inputs.json").exists());
+        Settings::migrate(&dir);
+        assert_eq!(Settings::load(&dir), s, "once");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn pins_bounded() {
         let mut s = Settings {
             pinned: vec!["a".into(), "b".into(), "a".into(), " ".into()],
-            quiet: vec!["b".into(), "c".into()],
+            alarms: vec!["b".into(), "c".into()],
             ..Settings::default()
         };
         s.clamp();
         assert_eq!(s.pinned, ["a", "b"]);
-        assert_eq!(s.quiet, ["b", "c"], "any linked source can be quiet");
+        assert_eq!(s.alarms, ["b", "c"], "any source can be watched");
     }
 }

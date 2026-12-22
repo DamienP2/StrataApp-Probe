@@ -532,3 +532,13 @@ body { background: var(--bg); }
 .pb-ablock.solo .pb-aread { border-left: 0; }
 .pb-mlist { column-gap: 0; }
 .pb-mlist dd { padding-left: 14px; }
+
+/* Une source inactive : le point gris, le nom atténué, comme dans la barre du bas. */
+.pb-tile footer .dot { margin: 0 3px; }
+.pb-tile.idle footer b, .pb-tile.idle footer .pb-src-logo { opacity: .55; }
+.pb-tile.idle footer .m { visibility: hidden; }
+/* Un menu de toutes les sources : il défile. */
+.st-ctx-menu { max-height: calc(100vh - 130px); overflow-y: auto; }
+.pb-idle { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.pb-idle.on { background: var(--text-3); opacity: .5; }
+.pb-idle.on + span { opacity: .55; }

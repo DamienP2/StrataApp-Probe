@@ -1,10 +1,10 @@
 // La coquille de Probe : celle des autres applis Strata (barre du haut avec le titre au centre,
 // l'horloge du serveur, le thème, l'utilisateur ; rail des vues à gauche : sonde, mosaïque,
-// réglages dans le Core), la vue instrument validée dans le reste, et en bas la barre des sources
-// reliées à Probe (Core › Routage), chacune avec son type. L'horloge porte la provenance des
+// réglages dans le Core), la vue instrument validée dans le reste, et en bas la barre de toutes les
+// sources du Core, chacune avec son type (les inactives en gris : les ouvrir les réveille). L'horloge porte la provenance des
 // mesures et son menu : source des mesures, enregistrement, profil.
 import { getPref, setPref, setPrefUser } from './prefs';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Bell, BellOff, LayoutGrid, Monitor, Wrench } from 'lucide-react';
 import { UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
 import { api } from './api';
@@ -19,7 +19,7 @@ import { usePlayer, useMode } from './vb440/live/feed';
 import { setLiveTimeZone } from './vb440/live/parts';
 import { useServerTime } from './clock';
 import { MosaicView, type Settings } from './Views';
-import { badgeOf, enc, nameOf, senderOf, type Overview, type Source } from './probe/parts';
+import { badgeOf, familiesOf, familyOf, isIdle, nameOf, senderOf, type Overview, type Source, type SourceStates } from './probe/parts';
 import { gravityOf } from './probe/health';
 
 export type View = 'probe' | 'mosaic';
@@ -41,10 +41,13 @@ interface SourceList {
   sources: Source[];
   /** Le type des flux réseau (SRT, HLS, UDP, TS), par clé. */
   types?: Record<string, string>;
+  /** L'état de chaque source au Core, par clé. */
+  states?: SourceStates;
   mxl: boolean;
   watched: string[];
   pinned?: string[];
-  quiet?: string[];
+  /** Celles surveillées en continu, dont les alarmes vont au Core. */
+  alarms?: string[];
 }
 
 function Main({ me }: { me: Me }) {
@@ -86,30 +89,31 @@ function Main({ me }: { me: Me }) {
   }, [view]);
   const sources = list?.sources ?? [];
   const types = list?.types ?? {};
-  // La barre du bas et la mosaïque : toutes les sources reliées à Probe, dans l'ordre rangé à la
-  // main (les autres à la suite, dans l'ordre des entrées). Un changement (ordre, alarme au Core)
+  const states = list?.states ?? {};
+  // La barre du bas et la mosaïque : toutes les sources du Core, dans l'ordre rangé à la main (les
+  // autres à la suite, dans l'ordre du Core). Un changement (ordre, alarme au Core)
   // s'affiche aussitôt, puis se relit avec la liste.
   const canEdit = !!me.canEdit;
   const [order, setOrder] = useState<string[] | null>(null);
-  const [quietOver, setQuietOver] = useState<string[] | null>(null);
+  const [alarmsOver, setAlarmsOver] = useState<string[] | null>(null);
   useEffect(() => setOrder(null), [JSON.stringify(list?.pinned)]);
-  useEffect(() => setQuietOver(null), [JSON.stringify(list?.quiet)]);
+  useEffect(() => setAlarmsOver(null), [JSON.stringify(list?.alarms)]);
   const ranked = order ?? list?.pinned ?? [];
-  const quiet = quietOver ?? list?.quiet ?? [];
+  const alarmed = alarmsOver ?? list?.alarms ?? [];
   const keys = [...ranked.filter((k) => sources.some((s) => s.key === k)), ...sources.map((s) => s.key).filter((k) => !ranked.includes(k))];
-  const linked = keys.map((k) => sources.find((s) => s.key === k)!);
+  const ordered = keys.map((k) => sources.find((s) => s.key === k)!);
   const saveOrder = (next: string[]) => {
     setOrder(next);
     void api('PUT', '/api/pins', { pinned: next }).catch(() => setOrder(null));
   };
   const setAlarm = (k: string, on: boolean) => {
-    const next = on ? quiet.filter((x) => x !== k) : [...quiet.filter((x) => x !== k), k];
-    setQuietOver(next);
-    void api('PUT', '/api/pins', { quiet: next }).catch(() => setQuietOver(null));
+    const next = [...alarmed.filter((x) => x !== k), ...(on ? [k] : [])];
+    setAlarmsOver(next);
+    void api('PUT', '/api/pins', { alarms: next }).catch(() => setAlarmsOver(null));
   };
   // Le menu d'une source : son type, son alarme au Core.
   const srcMenu = (s: Source): MenuEntry[] => {
-    const on = !quiet.includes(s.key);
+    const on = alarmed.includes(s.key);
     return [{ note: `${s.label} · ${badgeOf(s, types)}` }, { label: t('Alarm to the Core'), icon: on ? <Bell size={14} /> : <BellOff size={14} />, side: on ? t('On') : t('Off'), disabled: settings?.coreAlerts === false, onClick: () => setAlarm(s.key, !on) }];
   };
   const [dragged, setDragged] = useState<string | null>(null);
@@ -122,10 +126,10 @@ function Main({ me }: { me: Me }) {
   };
   // En REPLAY : la source de l'enregistrement (même si le serveur ne l'a plus).
   const recSrc: Source | undefined = mode === 'replay' && player ? (sources.find((s) => s.key === player.rec.source) ?? { key: player.rec.source, label: player.rec.label, kind: '2110', way: 'in', audio: [] }) : undefined;
-  const src = recSrc ?? sources.find((s) => s.key === key) ?? linked[0];
+  const src = recSrc ?? sources.find((s) => s.key === key) ?? ordered.find((s) => !isIdle(states[s.key])) ?? ordered[0];
   const demo = view === 'probe' && mode === 'demo';
-  // Le voyant de chaque source, dans la barre du bas.
-  const ov = usePoll<Overview>(view === 'probe' && linked.length ? `/api/analyze/overview?keys=${enc(keys.join(','))}` : null, 2000);
+  // Le voyant des sources déjà analysées, dans la barre du bas (aucune ne l'est pour ça).
+  const ov = usePoll<Overview>(view === 'probe' && ordered.length ? '/api/analyze/overview' : null, 2000);
   const gravity = (k: string) => gravityOf(ov?.sources.find((x) => x.source.key === k)?.alarms);
   const open = (k: string) => {
     setKey(k);
@@ -141,12 +145,39 @@ function Main({ me }: { me: Me }) {
     setTheme(next);
     setThemeState(next);
   };
-  // La barre des sources reliées, en bas (celle des services de la maquette) : le logo, le nom,
-  // le type, un voyant si la source est en défaut ; glisser pour ranger, clic droit pour le menu.
+  // Les types en onglets, au bout de la barre : elle ne montre plus que celui choisi.
+  const families = familiesOf(ordered);
+  const [picked, setPicked] = useState(() => getPref('type') ?? '');
+  const family = families.includes(picked) ? picked : '';
+  const pickFamily = (f: string) => {
+    setPicked(f);
+    setPref('type', f);
+  };
+  // La source ouverte reste à l'écran dans la barre ; la molette la fait défiler.
+  const strip = useRef<HTMLElement>(null);
+  const opened = src?.key;
+  const loaded = ordered.length > 0;
+  useEffect(() => {
+    strip.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [opened, family, loaded, view]);
+  // La barre des sources, en bas (celle des services de la maquette) : le logo, le nom, le type, un
+  // voyant si la source est en défaut (gris : inactive) ; glisser pour ranger, clic droit pour le
+  // menu.
   const bar = (
-    <nav className="vb-svcbar" aria-label={t('Sources')}>
-      {linked.map((s) => {
+    <div className="vb-svcbar">
+      {families.length > 1 && (
+        <div className="vb-svctypes" role="tablist" aria-label={t('Type')}>
+          {['', ...families].map((f) => (
+            <button key={f} type="button" role="tab" aria-selected={f === family} className={f === family ? 'on' : ''} onClick={() => pickFamily(f)}>
+              {f || t('All')}
+            </button>
+          ))}
+        </div>
+      )}
+      <nav ref={strip} className="vb-svclist" aria-label={t('Sources')} onWheel={(e) => !e.deltaX && (e.currentTarget.scrollLeft += e.deltaY)}>
+      {ordered.filter((s) => !family || familyOf(s) === family).map((s) => {
         const g = gravity(s.key);
+        const idle = isIdle(states[s.key]);
         const badge = <small>{badgeOf(s, types)}</small>;
         return (
           <button
@@ -155,7 +186,8 @@ function Main({ me }: { me: Me }) {
             draggable={canEdit}
             data-source={s.key}
             data-type={badgeOf(s, types)}
-            className={`${view === 'probe' && s.key === src?.key ? 'on' : ''}${dragged === s.key ? ' drag' : ''}${over === s.key && dragged && dragged !== s.key ? ' over' : ''}`}
+            data-state={states[s.key]}
+            className={`${idle ? 'idle ' : ''}${view === 'probe' && s.key === src?.key ? 'on' : ''}${dragged === s.key ? ' drag' : ''}${over === s.key && dragged && dragged !== s.key ? ' over' : ''}`}
             aria-current={(view === 'probe' && s.key === src?.key) || undefined}
             title={senderOf(s) ?? undefined}
             onClick={() => open(s.key)}
@@ -181,15 +213,16 @@ function Main({ me }: { me: Me }) {
               setOver(null);
             }}
           >
-            {g !== 'ok' && <i className={`dot ${g === 'error' ? 'bad' : 'warn'}`} />}
+            {idle ? <i className="dot none" /> : g !== 'ok' && <i className={`dot ${g === 'error' ? 'bad' : 'warn'}`} />}
             {s.logo && <img className="vb-logo" src={s.logo} alt="" />}
             {s.way === 'app' && badge}
-            {nameOf(s)}
+            <span>{nameOf(s)}</span>
             {s.way !== 'app' && badge}
           </button>
         );
       })}
-    </nav>
+      </nav>
+    </div>
   );
   // Le titre au centre de la barre du haut : la source (logo, nom, type), ou la vue.
   const title =
@@ -230,13 +263,14 @@ function Main({ me }: { me: Me }) {
         demo ? (
           <DemoInstrument svcId={demoSvc} onSvc={setDemoSvc} />
         ) : (
-          <LiveInstrument key={mode} src={src ?? null} sources={linked} types={types} dimDb={settings?.dimDb ?? -20} onSelect={open} bar={bar} now={server.now} />
+          <LiveInstrument key={mode} src={src ?? null} sources={ordered} types={types} states={states} dimDb={settings?.dimDb ?? -20} onSelect={open} bar={bar} now={server.now} />
         )
       ) : (
         <div className="vb vb-mosaic-view">
           <div className="vb-body">
             <MosaicView
-              keys={keys}
+              sources={ordered}
+              states={states}
               current={src?.key ?? ''}
               onSelect={(k) => {
                 setKey(k);
