@@ -12,6 +12,19 @@ export type LiveState = 'connecting' | 'playing' | 'waiting';
 const TARGET = 0.5;
 /** Ce qu'il faut d'avance pour démarrer (ou repartir) : de quoi absorber la gigue. */
 const START = 0.3;
+/** Une coupure plus courte ne se dit pas : la dernière image reste, le flux repart. */
+const GRACE = 3000;
+/** Rien de neuf dans le tampon depuis ce temps : le flux est mort, on le rouvre. */
+const DEAD = 4000;
+
+/** La dernière image jouée, gardée à l'écran pendant que le flux repart. */
+function keepPicture(v: HTMLVideoElement) {
+  if (!v.videoWidth || v.readyState < 2) return;
+  const c = document.createElement('canvas');
+  [c.width, c.height] = [v.videoWidth, v.videoHeight];
+  c.getContext('2d')?.drawImage(v, 0, 0);
+  v.poster = c.toDataURL('image/jpeg', 0.9);
+}
 
 export function useLive(video: RefObject<HTMLVideoElement | null>, url: string | null, sound: { muted: boolean; volume: number }): { state: LiveState; lag: number | null; blocked: boolean } {
   const [state, setState] = useState<LiveState>('connecting');
@@ -52,6 +65,9 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
     let retry: ReturnType<typeof setTimeout> | undefined;
     let ctl: AbortController | null = null;
     let objectUrl = '';
+    let late: ReturnType<typeof setTimeout> | undefined;
+    let tries = 0;
+    let had = false;
     const start = () => {
       v.muted = want.current.muted;
       v.play().then(
@@ -66,11 +82,12 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
     };
     const again = () => {
       if (dead) return;
-      setState('waiting');
-      retry = setTimeout(() => void run(), 1500);
+      late ??= setTimeout(() => setState('waiting'), had ? GRACE : 0);
+      // Aussitôt d'abord, puis de moins en moins vite.
+      retry = setTimeout(() => void run(), Math.min(1500, 100 * 2 ** tries++));
     };
     const run = async () => {
-      setState('connecting');
+      if (!had) setState('connecting');
       ctl = new AbortController();
       let res: Response;
       try {
@@ -88,6 +105,7 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
       const ms = new MS();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       objectUrl = URL.createObjectURL(ms);
+      keepPicture(v);
       v.disableRemotePlayback = true;
       v.preservesPitch = true;
       v.src = objectUrl;
@@ -95,6 +113,7 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
       if (dead) return;
       const sb = ms.addSourceBuffer(mime);
       const queue: Uint8Array[] = [];
+      let fed = performance.now();
       // Le plus petit retard sur les 4 dernières secondes : c'est lui qui dit si la latence a
       // vraiment grossi (le retard instantané monte et descend avec les paquets).
       let lowest = Infinity;
@@ -104,7 +123,9 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
         try {
           sb.appendBuffer(queue.shift() as BufferSource);
         } catch {
+          // Le lecteur ne prend plus rien (image illisible, mémoire pleine) : un nouveau.
           queue.length = 0;
+          ctl?.abort();
         }
       };
       sb.addEventListener('updateend', () => {
@@ -146,11 +167,17 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
           }
           setLag(Math.round(l * 1000) / 1000);
           if (v.paused && l > START) start();
+          fed = performance.now();
+          clearTimeout(late);
+          late = undefined;
+          tries = 0;
+          had = true;
           setState('playing');
         }
         pump();
       });
       const reader = res.body.getReader();
+      const watch = setInterval(() => performance.now() - fed > DEAD && ctl?.abort(), 1000);
       for (;;) {
         let chunk: ReadableStreamReadResult<Uint8Array>;
         try {
@@ -162,14 +189,17 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
         queue.push(chunk.value);
         pump();
       }
+      clearInterval(watch);
       again();
     };
     void run();
     return () => {
       dead = true;
       clearTimeout(retry);
+      clearTimeout(late);
       ctl?.abort();
       v.removeAttribute('src');
+      v.removeAttribute('poster');
       v.load();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       setLag(null);

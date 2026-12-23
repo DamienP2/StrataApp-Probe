@@ -198,6 +198,7 @@ export function liveService(i: LiveInput): Service {
   const { paths, output } = linesOf(i.snaps, snap);
   const flows: Flow[] = [];
   for (const f of snap?.flows ?? []) {
+    if (f.absent) continue;
     const delays = secondsOf(f.delaySeries);
     for (const p of f.paths) {
       const fid = `${f.id}/${p.role}`;
@@ -302,7 +303,10 @@ export function liveService(i: LiveInput): Service {
   const hasVideo = !!src.video || !!vflow;
   const levels = i.levels;
   const heard = () => i.played?.() ?? levels;
-  const hasAudio = src.audio.length > 0 || !!snap?.flows.some((f) => f.essence === 'audio');
+  const sound = snap?.flows.filter((f) => f.essence === 'audio') ?? [];
+  // Une image ST 2110 sans son envoyé : pas d'essence audio, rien à montrer ni à signaler.
+  const noAudio = hasVideo && sound.length > 0 && sound.every((f) => f.absent);
+  const hasAudio = !noAudio && (src.audio.length > 0 || sound.length > 0);
   const prefix = prefixOf(src, i.type);
   const hold = holds.get(src.key) ?? [];
   holds.set(src.key, hold);
@@ -372,7 +376,8 @@ export function liveService(i: LiveInput): Service {
         }
       : undefined,
     audio: hasAudio ? { ch: levels.length, rate: 48000, layout: layoutOf(levels.length), level: 0, label: `${prefix} ${levels.length ? `${levels.length}ch ` : ''}48kHz` } : undefined,
-    anc: !!snap?.flows.some((f) => f.essence === 'anc') || !!st?.data,
+    noAudio,
+    anc: !!snap?.flows.some((f) => f.essence === 'anc' && !f.absent) || !!st?.data,
     // Hors ST 2110 : ce que l'analyse lit dans les données (comme l'ancien bandeau ANC).
     ancLabel: src.kind === '2110' ? undefined : [prefix, st?.data?.timecode ? 'TC' : null, st?.data?.captions ? 'CC' : null, st?.data?.afd != null ? 'AFD' : null, st?.data?.scte104 ? 'SCTE-104' : null].filter(Boolean).join(' · '),
     flows,

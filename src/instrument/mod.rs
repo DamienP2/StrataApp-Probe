@@ -285,6 +285,7 @@ impl Track {
                 "redundant": dual,
                 "signal": signal,
                 "signalSince": tr.since,
+                "absent": l.absent(f),
                 "paths": paths,
                 "output": counter(&output),
                 "wrongSsrc": counter(&lossy(&id, "wrongSsrc", has_io)),

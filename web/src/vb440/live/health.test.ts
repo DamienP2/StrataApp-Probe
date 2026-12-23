@@ -37,6 +37,15 @@ const snap = (at: number, red: Counter, blue: Counter | null, out: Counter): Sna
 const service = (s: Snap, st: State | null = null) => liveService({ src, snap: s, snaps: [s], st, log: [], levels: [], now: T });
 
 describe('health of a source', () => {
+  it('says a sound never sent is no essence, not a lost signal', () => {
+    const s = snap(T, c(0), null, c(0));
+    const audio = { ...s.flows[0], id: 'a1', essence: 'audio' as const, state: 'idle', signal: false, absent: true };
+    const v = service({ ...s, flows: [...s.flows, audio] });
+    expect([v.noAudio, v.audio, v.flows.length]).toEqual([true, undefined, 1]);
+    const lost = service({ ...s, flows: [...s.flows, { ...audio, absent: false }] });
+    expect([lost.noAudio, !!lost.audio, lost.flows.length]).toEqual([false, true, 2]);
+  });
+
   it('reads the verdict of the server', () => {
     expect([toneOf('ok'), toneOf('idle'), toneOf(undefined), toneOf('warn'), toneOf('error')]).toEqual(['ok', 'ok', 'ok', 'warn', 'error']);
   });

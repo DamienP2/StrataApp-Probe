@@ -512,6 +512,8 @@ fn encode(
     let mut advanced = Instant::now();
     let mut next_held: Option<Instant> = None;
     let mut last_report = Instant::now();
+    let mut gone: Option<Instant> = None;
+    let mut held = 0u64;
     m.clock.lock().unwrap().clear();
     let stopped = |p: &ffmpeg::Proc| {
         p.log
@@ -529,8 +531,14 @@ fn encode(
         if checked.elapsed() >= Duration::from_millis(500) {
             checked = Instant::now();
             readers.refresh(mxl);
-            // L'image a changé de forme (ou est partie) : on relance l'encodeur.
-            if readers.video.as_ref().map(|r| r.video) != video {
+            // L'image a changé de forme, ou est partie pour de bon : on relance l'encodeur. Partie
+            // un instant (son flux recréé), l'image d'avant continue et rien ne coupe.
+            let now = readers.video.as_ref().map(|r| r.video);
+            if now.is_some() || video.is_none() {
+                gone = None;
+            }
+            let away = gone_for(now, video, &mut gone);
+            if away.is_none_or(|d| d > HOLD_GONE) {
                 result = Ok(());
                 break;
             }
@@ -548,6 +556,40 @@ fn encode(
                 }
                 (filled, silent, resynced) = (0, 0, 0);
             }
+        }
+        if let (None, Some(v), Some(frame)) = (
+            readers.video.as_ref().and_then(|r| r.head()),
+            video.as_ref(),
+            last.clone(),
+        ) {
+            // Le flux n'est plus là : l'image d'avant et du silence, à la cadence.
+            let frame_dur = Duration::from_secs_f64(rate.1 as f64 / rate.0 as f64);
+            let due = *next_held.get_or_insert_with(Instant::now);
+            let now = Instant::now();
+            if now < due {
+                std::thread::sleep((due - now).min(Duration::from_millis(5)));
+                continue;
+            }
+            next_held = Some(due + frame_dur);
+            held += 1;
+            let n = (at(held + 1, v.rate.0 as u64, rate.1) - at(held, v.rate.0 as u64, rate.1))
+                as usize;
+            let ok = ((halve && held % 2 == 1) || send(&vtx, frame, m))
+                && (!audio || send(&atx, vec![0u8; n * 8], m));
+            sent += n as u64;
+            if !ok {
+                result = if m.finished() {
+                    Ok(())
+                } else {
+                    Err(stopped(&p))
+                };
+                break;
+            }
+            continue;
+        }
+        if let (None, Some(_)) = (readers.video.as_ref(), video.as_ref()) {
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
         }
         if let (Some(r), Some(v)) = (readers.video.as_ref(), video.as_ref()) {
             let (gn, gd) = r.grain_rate();
@@ -772,6 +814,23 @@ fn encode(
 /// (`VideoReader::oldest`), pas ici.
 const LAG_FRAMES: u64 = 2;
 
+/// L'image partie moins longtemps que ça : l'encodeur continue sur la dernière.
+const HOLD_GONE: Duration = Duration::from_secs(3);
+
+/// Depuis quand l'image de l'encodeur est partie (zéro : elle est là) ; None : elle a changé de
+/// forme.
+fn gone_for(
+    now: Option<Video>,
+    was: Option<Video>,
+    since: &mut Option<Instant>,
+) -> Option<Duration> {
+    match (now, was) {
+        (a, b) if a == b => Some(Duration::ZERO),
+        (None, Some(_)) => Some(since.get_or_insert_with(Instant::now).elapsed()),
+        _ => None,
+    }
+}
+
 /// L'instant d'un grain, en échantillons à 48 kHz (là où le Core a posé son son).
 fn at(g: u64, gn: u64, gd: u64) -> u64 {
     (g as u128 * 48_000 * gd as u128 / gn.max(1) as u128) as u64
@@ -947,5 +1006,31 @@ mod tests {
         );
         // Trop proche de la taille demandée : l'image entière.
         assert_eq!(small_of(&sd, 640), None);
+    }
+
+    #[test]
+    fn a_picture_gone_for_a_moment_does_not_stop_the_encoder() {
+        let hd = Video {
+            width: 1920,
+            height: 1080,
+            rate: (25, 1),
+            interlaced: true,
+        };
+        let mut since = None;
+        assert_eq!(
+            gone_for(Some(hd), Some(hd), &mut since),
+            Some(Duration::ZERO)
+        );
+        assert!(gone_for(None, Some(hd), &mut since).is_some_and(|d| d < HOLD_GONE));
+        since = Instant::now().checked_sub(Duration::from_secs(4));
+        assert!(gone_for(None, Some(hd), &mut since).is_some_and(|d| d > HOLD_GONE));
+        // Un autre format, ou une image qui apparaît : un autre encodeur.
+        let p = Video {
+            interlaced: false,
+            ..hd
+        };
+        assert_eq!(gone_for(Some(p), Some(hd), &mut since), None);
+        assert_eq!(gone_for(Some(hd), None, &mut since), None);
+        assert_eq!(gone_for(None, None, &mut since), Some(Duration::ZERO));
     }
 }

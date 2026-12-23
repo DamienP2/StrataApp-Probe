@@ -280,6 +280,16 @@ pub struct Ledger {
     read_at: Option<Instant>,
     /// Remis à zéro : quand (ms).
     pub zeroed: Option<i64>,
+    /// Les paquets de chaque flux : a-t-il déjà reçu quelque chose ?
+    heard: BTreeMap<String, Heard>,
+}
+
+/// Un compteur de paquets du Core : là d'où il est compté, sa dernière valeur, et s'il a avancé.
+#[derive(Default)]
+struct Heard {
+    base: u64,
+    last: u64,
+    ever: bool,
 }
 
 impl Ledger {
@@ -305,6 +315,14 @@ impl Ledger {
             };
             if !io.is_object() {
                 continue;
+            }
+            if let Some(p) = io["packets"].as_u64() {
+                let x = self.heard.entry(id.to_string()).or_default();
+                if p < x.last {
+                    x.base = 0;
+                }
+                x.last = p;
+                x.ever |= p > x.base;
             }
             let c = self.counts(id);
             let mut ok = c
@@ -400,7 +418,23 @@ impl Ledger {
         for c in self.flows.values_mut() {
             c.tallies.values_mut().for_each(Tally::zero);
         }
+        for x in self.heard.values_mut() {
+            (x.base, x.ever) = (x.last, false);
+        }
         self.zeroed = Some(now_ms);
+    }
+
+    /// Le son ou les données de ce flux n'ont jamais rien reçu (depuis l'ouverture ou la remise à
+    /// zéro) : l'émetteur ne les envoie pas, ce n'est pas une coupure. L'image, elle, est attendue.
+    pub fn absent(&self, f: &Value) -> bool {
+        let io = &f["io"];
+        io.is_object()
+            && crate::instrument::essence(f) != "video"
+            && !matches!(io["state"].as_str(), Some("running" | "error"))
+            && !f["id"]
+                .as_str()
+                .and_then(|id| self.heard.get(id))
+                .is_some_and(|x| x.ever)
     }
 
     /// Pose dans l'état d'une source, à côté des compteurs du Core, ce qui est récent (`recent`) et
@@ -409,6 +443,9 @@ impl Ledger {
         if let Some(ip) = st.get_mut("ip").filter(|ip| ip.is_object()) {
             ip["recentS"] = json!(RECENT.as_secs());
             for f in ip["flows"].as_array_mut().into_iter().flatten() {
+                if self.absent(f) {
+                    f["io"]["absent"] = json!(true);
+                }
                 let c = f["id"].as_str().and_then(|id| self.flows.get(id));
                 let io = &mut f["io"];
                 let Some(c) = c.filter(|_| io.is_object()) else {
@@ -579,7 +616,7 @@ pub fn without_analysis(st: &Value) -> Vec<&'static str> {
     let mut v = Vec::new();
     let flows = st["ip"]["flows"].as_array().cloned().unwrap_or_default();
     let ios = || flows.iter().map(|f| &f["io"]).filter(|io| io.is_object());
-    if ios().any(|io| io["state"] != "running") {
+    if ios().any(|io| io["state"] != "running" && io["absent"] != true) {
         v.push("flowDown");
     }
     let some = |x: &Value| x.as_u64().unwrap_or(0) > 0;
@@ -856,5 +893,31 @@ mod tests {
         assert_eq!(faulty_legs([0, 0], [900, 0]), [false, true]);
         // Rien nulle part : le flux est coupé, une autre alarme.
         assert_eq!(faulty_legs([0, 0], [0, 0]), [false, false]);
+    }
+
+    #[test]
+    fn a_sound_never_sent_is_absent_and_a_lost_one_is_not() {
+        let io = |state: &str, packets: u64, std: &str| json!({ "ip": { "flows": [{ "id": "a", "standard": std, "io": { "state": state, "packets": packets } }] } });
+        let mut l = Ledger::default();
+        let t = Instant::now();
+        let see = |l: &mut Ledger, st: &Value| {
+            l.read(t, st);
+            l.absent(&st["ip"]["flows"][0])
+        };
+        // Jamais rien reçu : pas envoyé. L'image, elle, manque ; une erreur reste une erreur.
+        assert!(see(&mut l, &io("idle", 0, "2110-30")));
+        assert!(!see(&mut l, &io("idle", 0, "2110-20")));
+        assert!(!see(&mut l, &io("error", 0, "2110-30")));
+        let mut st = io("idle", 0, "2110-30");
+        l.note(t, &mut st);
+        assert!(without_analysis(&st).is_empty());
+        // Reçu puis arrêté, même après une relance du Core : une coupure.
+        assert!(!see(&mut l, &io("running", 500, "2110-30")));
+        assert!(!see(&mut l, &io("idle", 500, "2110-30")));
+        assert!(!see(&mut l, &io("idle", 0, "2110-30")));
+        // Remis à zéro : seulement s'il n'arrive toujours rien.
+        l.zero(0);
+        assert!(see(&mut l, &io("idle", 0, "2110-30")));
+        assert!(!see(&mut l, &io("idle", 20, "2110-30")));
     }
 }

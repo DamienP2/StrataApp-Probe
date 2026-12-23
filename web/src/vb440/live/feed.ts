@@ -54,6 +54,8 @@ export interface FlowMeas {
   error?: string | null;
   redundant: boolean;
   signal: boolean;
+  /** Son ou données jamais reçus : l'émetteur ne les envoie pas. */
+  absent?: boolean;
   signalSince: number | null;
   paths: PathMeas[];
   output: Counter;

@@ -34,7 +34,7 @@ export function AudioTab({ svc }: { svc: Service }) {
       </div>
       <div className="vb-scroll au-scroll">
         {!svc.audio ? (
-          <Empty icon={AudioLines} text="No audio" />
+          <Empty icon={AudioLines} text={svc.noAudio ? 'No audio essence' : 'No audio'} />
         ) : sub === 'meters' ? (
           <MetersView key={svc.id} svc={svc} />
         ) : sub === 'ed2' ? (

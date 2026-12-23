@@ -228,7 +228,7 @@ export function Monitor({ svc, path, view, setView, full, setFull, picture, noSi
             <b>AUDIO</b>
             <div className="val">
               <i className={`dot ${tone('audio')}`} />
-              <span>{svc.audio ? (svc.audio.label ?? `IP ${svc.audio.ch}ch ${svc.audio.rate / 1000}kHz`) : '–'}</span>
+              <span>{svc.audio ? (svc.audio.label ?? `IP ${svc.audio.ch}ch ${svc.audio.rate / 1000}kHz`) : svc.noAudio ? 'No audio essence' : '–'}</span>
             </div>
           </div>
           <div className="g">

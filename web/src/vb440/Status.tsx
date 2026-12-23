@@ -58,6 +58,18 @@ export function StatusView({ svc, onEvents, extra }: { svc: Service; onEvents?: 
           </thead>
           <tbody>
             {(['video', 'audio', 'anc'] as Essence[]).map((e) => {
+              if (e === 'audio' && svc.noAudio)
+                return (
+                  <tr key={e} data-essence={e}>
+                    <td className="nm">
+                      <span className="dot none" />
+                      {NAME[e]}
+                    </td>
+                    <td className="dim" colSpan={4}>
+                      No audio essence
+                    </td>
+                  </tr>
+                );
               if (!ess.includes(e)) return null;
               const [p, s] = pair(svc, e);
               const tone = essenceTone(svc, e, 'Auto', now);

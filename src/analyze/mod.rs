@@ -421,6 +421,23 @@ struct Second {
 /// est tenu pour vide.
 const EMPTY_AFTER: Duration = Duration::from_secs(3);
 
+/// Une image ST 2110 dont aucun flux de son n'est envoyé (`absent` : ceux qui n'ont rien reçu).
+fn no_audio_essence(src: &Source, status: &Value, absent: &[String]) -> bool {
+    let mut sound = status["ip"]["flows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|f| crate::instrument::essence(f) == "audio")
+        .peekable();
+    src.video.is_some()
+        && sound.peek().is_some()
+        && sound.all(|f| {
+            f["id"]
+                .as_str()
+                .is_some_and(|id| absent.iter().any(|a| a == id))
+        })
+}
+
 /// La source n'a pas de son du tout (pas d'essence audio, ou une essence vide) : ni vumètres ni
 /// alarme du son. Le silence reste celui d'un son présent mais muet.
 /// - `open` : un flux audio MXL ouvert ;
@@ -1027,12 +1044,20 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             let ts = s.ts.lock().unwrap().clone();
             // Le flux d'origine seul dit l'état du transport (le relais du Core le refait).
             let original = ts["original"] == true;
-            let step = {
+            let (step, absent) = {
                 let mut l = s.memory.ledger.lock().unwrap();
                 if original {
                     l.read_ts(at, &ts);
                 }
-                counters.second(&l, &status)
+                // Le son et les données que l'émetteur n'envoie pas.
+                let absent: Vec<String> = status["ip"]["flows"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|f| l.absent(f))
+                    .filter_map(|f| f["id"].as_str().map(String::from))
+                    .collect();
+                (counters.second(&l, &status), absent)
             };
             let list = app.core.sources().ok();
             let now = list.as_ref().and_then(|l| l.now.get(&src.key));
@@ -1151,13 +1176,14 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                         .zip(&ars)
                         .any(|(f, r)| r.is_some() && f.ever && f.stopped(at));
                 soundless = !halved
-                    && without_sound(
-                        src,
-                        &status,
-                        meter.is_some(),
-                        read_at.map(|t| t.elapsed()),
-                        heard_at.map(|t| t.elapsed()),
-                    );
+                    && (no_audio_essence(src, &status, &absent)
+                        || without_sound(
+                            src,
+                            &status,
+                            meter.is_some(),
+                            read_at.map(|t| t.elapsed()),
+                            heard_at.map(|t| t.elapsed()),
+                        ));
                 let none = !idle
                     && !soundless
                     && sounds
@@ -1250,7 +1276,10 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 let mut dual = false;
                 for f in flows.iter().filter(|f| f["io"].is_object()) {
                     let io = &f["io"];
-                    if io["state"] != "running" {
+                    let missing = f["id"]
+                        .as_str()
+                        .is_some_and(|id| absent.iter().any(|a| a == id));
+                    if io["state"] != "running" && !missing {
                         let name = f["name"].as_str().unwrap_or("").to_string();
                         if crate::instrument::essence(f) == "anc" {
                             data_down.push(name);
