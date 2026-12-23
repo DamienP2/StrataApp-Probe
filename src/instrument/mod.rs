@@ -67,6 +67,9 @@ fn now_ms() -> i64 {
 #[derive(Default)]
 struct LegTrack {
     packets: CounterTrack,
+    /// Les lectures de suite sans paquet nouveau, et le temps qu'elles couvrent (ms).
+    quiet: u32,
+    held: i64,
     mbps: Gauge,
     pps: Gauge,
 }
@@ -136,7 +139,7 @@ impl Track {
             f.since = None;
             f.legs
                 .iter_mut()
-                .for_each(|l| l.packets = CounterTrack::default());
+                .for_each(|l| (l.packets, l.quiet, l.held) = (CounterTrack::default(), 0, 0));
         }
     }
 
@@ -223,13 +226,28 @@ impl Track {
                         None
                     }
                 });
-                let pps = per_s(pk.interval, dt);
+                // Le Core met ses compteurs à jour une fois par seconde, comme cette lecture : une
+                // seule lecture inchangée, il ne l'a pas encore fait. Deux de suite : rien n'arrive.
+                let held = lt.held;
+                (lt.quiet, lt.held) = match pk.interval {
+                    Some(0) => (lt.quiet + 1, held + dt.unwrap_or(0)),
+                    _ => (0, 0),
+                };
+                let waiting = running && lt.quiet == 1;
+                let pps = if waiting {
+                    None
+                } else {
+                    per_s(
+                        pk.interval,
+                        dt.map(|d| if lt.quiet == 0 { d + held } else { d }),
+                    )
+                };
                 lt.mbps.push(t, mbps.filter(|_| has_io), keep);
                 lt.pps.push(t, pps, keep);
-                any_packets |= pk.interval.is_some_and(|n| n > 0);
+                any_packets |= waiting || pk.interval.is_some_and(|n| n > 0);
                 let state = if !has_io || pk.interval.is_none() {
                     "unknown"
-                } else if pk.interval == Some(0) {
+                } else if pk.interval == Some(0) && !waiting {
                     "down"
                 } else if lo.interval.is_some_and(|n| n > 0) {
                     "loss"
@@ -944,14 +962,33 @@ mod tests {
         let b = t.read(Some(&status([20, 20], [0, 0], 0, false, Some(900.0))), 1000);
         assert_eq!(b["flows"][0]["delayValid"], false);
         assert!(b["flows"][0]["delayUs"]["avg"].is_null());
-        // Plus rien n'arrive : pas de signal, débit de paquets mesuré à 0, délai absent.
+        // Une lecture inchangée : le Core n'a pas encore mis ses compteurs à jour, pas une coupure.
         let c = t.read(Some(&status([20, 20], [0, 0], 0, true, Some(900.0))), 2000);
+        assert_eq!(c["flows"][0]["signal"], true);
+        assert_eq!(c["flows"][0]["paths"][0]["state"], "ok");
+        // Deux de suite, plus rien n'arrive : pas de signal, débit de paquets à 0, délai absent.
+        let c = t.read(Some(&status([20, 20], [0, 0], 0, true, Some(900.0))), 3000);
         let f = &c["flows"][0];
         assert_eq!(f["signal"], false);
         assert!(f["signalSince"].is_null());
         assert_eq!(f["paths"][0]["state"], "down");
         assert_eq!(f["paths"][0]["pps"]["last"], 0.0);
         assert!(f["delayUs"]["last"].is_null());
+    }
+
+    #[test]
+    fn a_late_counter_does_not_double_the_rate() {
+        let mut t = Rig::new(&status([5, 5], [0, 0], 0, true, None));
+        t.read(Some(&status([1000, 1000], [0, 0], 0, true, None)), 0);
+        t.read(Some(&status([1000, 1000], [0, 0], 0, true, None)), 1000);
+        let c = t.read(Some(&status([3000, 3000], [0, 0], 0, true, None)), 2000);
+        assert_eq!(c["flows"][0]["paths"][0]["pps"]["last"], 1000.0);
+        // Le Core dit le flux arrêté : tout de suite une coupure.
+        let mut st = status([3000, 3000], [0, 0], 0, true, None);
+        st["ip"]["flows"][0]["io"]["state"] = json!("idle");
+        let d = t.read(Some(&st), 3000);
+        assert_eq!(d["flows"][0]["signal"], false);
+        assert_eq!(d["flows"][0]["paths"][0]["state"], "down");
     }
 
     #[test]

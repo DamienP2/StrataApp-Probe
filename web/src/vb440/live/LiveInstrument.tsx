@@ -10,6 +10,7 @@ import { usePoll } from '../../poll';
 import { useLive } from '../../probe/live';
 import { useGrade } from '../../probe/grade';
 import { TransportTab, gravityOf, toneOf, type Gravity } from '../../probe/health';
+import { previewText } from './preview';
 import { badgeOf, enc, isIdle, nameOf, sourceGroups, usePlayedLevels, type History, type Source, type SourceStates, type State } from '../../probe/parts';
 import { SUBS, TABS, type Sub, type Tab } from '../DemoInstrument';
 import { FlowsView } from '../Flows';
@@ -250,7 +251,7 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
               setFull={setFull}
               picture={<LivePicture video={video} view={view} playing={playing} has={!!svc.video} />}
               noSignal={!playing || !!st?.settling || !!st?.disconnected}
-              noSignalText={st?.disconnected ? 'Not connected' : coreState === 'off' ? 'Off' : st?.settling || coreState === 'warming' || (isIdle(coreState) && src.way !== 'app') ? 'Receiving…' : undefined}
+              noSignalText={t(live && src.key ? previewText({ st, core: coreState, idle: isIdle(coreState) && src.way !== 'app', preview: liveMedia.state }) : 'No signal')}
               zebraOff="Zebra: not on the LIVE preview"
             />
           </aside>

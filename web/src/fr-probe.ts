@@ -259,4 +259,6 @@ export const frProbe: Record<string, string> = {
   'No more packets lost': 'Plus de paquets perdus',
   'TR 101 290 errors': 'Erreurs TR 101 290',
   'Faults and alerts over this time': 'Défauts et alertes sur cette durée',
+  'Preview interrupted': 'Aperçu interrompu',
+  'Receiving…': 'Réception…',
 };
