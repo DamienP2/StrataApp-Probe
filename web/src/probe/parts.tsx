@@ -3,7 +3,6 @@
 // toute seule comme dans LiveCut), les informations en surimpression, les scopes calculés sur
 // l'image affichée, la sonie, la phase, le spectre, le calage, l'historique et le journal ; la
 // mosaïque de toutes les sources ; le réseau ; l'historique détaillé.
-import { getPref, setPref } from '../prefs';
 import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Boxes, Cast, MonitorPlay, Radio, TvMinimal, Waves } from 'lucide-react';
 import { Dropdown, VU_LED, VU_SCALE, dbPos, t } from '@strata/ui';
@@ -375,27 +374,6 @@ export function eventText(e: { code: string; args: Record<string, unknown> }): s
   return m[e.code] ?? e.code;
 }
 
-// ---------- Le son : muet et volume, gardés dans ce navigateur ----------
-
-export function useSound() {
-  const read = () => {
-    try {
-      return JSON.parse(getPref('sound') ?? '') as { muted: boolean; volume: number };
-    } catch {
-      return { muted: false, volume: 0.8 };
-    }
-  };
-  const [s, set] = useState(read);
-  useEffect(() => {
-    try {
-      setPref('sound', JSON.stringify(s));
-    } catch {
-      /* rien */
-    }
-  }, [s]);
-  return [s, set] as const;
-}
-
 // ---------- Instruments ----------
 
 // L'échelle et les couleurs des vumètres : celles de la bibliothèque commune.
@@ -411,7 +389,7 @@ type Levels = { peak: number; rms: number }[];
  *  (index MXL tiré du temps du lecteur et de l'horloge du flux donnée par le Core). Crête : cette
  *  tranche et la précédente ; RMS : les 300 dernières ms. Null : pas d'horloge (pas de son dans le
  *  flux, lecture arrêtée). Rend une fonction, lue par les vumètres à chaque image sans rendu. */
-export function usePlayedLevels(video: React.RefObject<HTMLVideoElement | null>, st: State | null, on: boolean): () => Levels | null {
+export function usePlayedLevels(video: React.RefObject<HTMLVideoElement | null>, st: Pick<State, 'frames' | 'clock'> | null, on: boolean): () => Levels | null {
   const buf = useRef<Frame[]>([]);
   const clock = useRef<[number, number][]>([]);
   const playing = useRef(on);

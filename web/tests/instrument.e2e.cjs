@@ -292,13 +292,13 @@ async function until(f, ms = 8000) {
     ok('bar: filtered by type', (await page.$$eval('.vb-svclist button', (l) => l.every((b) => b.dataset.type === 'NDI') && l.length > 20)) === true);
     ok('standby before it is opened', core.state('ndi-in/N2') === 'standby');
     await page.click('.vb-svclist button[data-source="ndi-in/N2"]');
-    ok('opened: receiving', await until(async () => /Receiving/.test((await page.textContent('.vb-nosig')) ?? ''), 4000));
+    ok('opened: receiving', await until(async () => /Réception/.test((await page.textContent('.vb-nosig')) ?? ''), 4000));
     await shot('inactive-selected');
     ok('opened: woken', await until(async () => core.state('ndi-in/N2') === 'active'));
     ok('opened: no longer grey', await until(async () => (await page.$$('.vb-svclist button.idle[data-source="ndi-in/N2"]')).length === 0, 9000));
     await page.click('.vb-svctypes button:has-text("IP")');
     await page.click('.vb-svclist button[data-source="stream-in/lyon"]');
-    ok('cut in the Core: said so', await until(async () => /^Off$/.test(((await page.textContent('.vb-nosig')) ?? '').trim()), 4000));
+    ok('cut in the Core: said so', await until(async () => /^Désactivé$/.test(((await page.textContent('.vb-nosig')) ?? '').trim()), 4000));
     await shot('off-selected');
     ok('left: back to standby', await until(async () => core.state('ndi-in/N2') === 'standby', 30000));
     await page.click('.vb-svc-name');

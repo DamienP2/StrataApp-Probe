@@ -144,7 +144,7 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
   // (casque, DIM) est celle de la barre d'écoute de la maquette.
   const video = useRef<HTMLVideoElement>(null);
   const ls = useListen();
-  const liveMedia = useLive(video, live ? `/api/analyze/live.mp4?source=${enc(src.key)}&w=1280` : null, { muted: !ls.on, volume: ls.dim ? 10 ** (dimDb / 20) : 1 });
+  const liveMedia = useLive(video, live ? `/api/analyze/live.ws?source=${enc(src.key)}&w=1280` : null, { muted: !ls.on, volume: ls.dim ? 10 ** (dimDb / 20) : 1 });
   const playing = liveMedia.state === 'playing';
   const played = usePlayedLevels(video, state.data, playing);
   const st = live ? state.data : null;

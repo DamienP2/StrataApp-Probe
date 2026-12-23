@@ -1,13 +1,16 @@
 // L'autre vue de Probe : la mosaïque de toutes les sources (l'historique d'une source est un onglet
 // de la sonde), rangée par glisser-déposer. Ses réglages (seuils d'alarme, écoute) sont dans Strata Core.
 import { getPref, setPref } from './prefs';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LayoutGrid, Maximize2, Volume2 } from 'lucide-react';
-import { Badge, Dot, Empty, Flag, Segmented, Vu, openContextMenu, t, type MenuEntry } from '@strata/ui';
+import { Badge, Dot, Empty, Flag, Segmented, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { usePoll } from './poll';
-import { Receiving, SrcLogo, enc, fmt, isIdle, sgn, typeOf, useSound, type Overview, type Source, type SourceStates } from './probe/parts';
+import { Receiving, SrcLogo, enc, fmt, isIdle, sgn, typeOf, usePlayedLevels, type Overview, type Source, type SourceStates } from './probe/parts';
 import { causeText, durShort, ranked, toneOf } from './probe/health';
 import { useLive } from './probe/live';
+import { listen, useListen } from './vb440/audio/listen';
+import { Meters } from './vb440/Monitor';
+import { layoutOf } from './vb440/live/model';
 
 export interface Settings {
   editors: string[];
@@ -67,7 +70,7 @@ function useOnScreen(shown: string): [(el: HTMLDivElement | null) => void, Set<s
   return [setBox, seen];
 }
 
-export function MosaicView({ sources, states, current, onSelect, onOpen, onMove, menu }: { sources: Source[]; states: SourceStates; current: string; onSelect: (k: string) => void; onOpen: (k: string) => void; onMove?: (k: string, target: string) => void; menu?: (s: Overview['sources'][number]['source']) => MenuEntry[] }) {
+export function MosaicView({ sources, states, current, dimDb, onSelect, onOpen, onMove, menu }: { sources: Source[]; states: SourceStates; current: string; dimDb: number; onSelect: (k: string) => void; onOpen: (k: string) => void; onMove?: (k: string, target: string) => void; menu?: (s: Overview['sources'][number]['source']) => MenuEntry[] }) {
   const keys = sources.map((s) => s.key);
   const keyList = keys.join();
   // Une source inactive reste une tuile grise : la choisir la réveille.
@@ -76,7 +79,10 @@ export function MosaicView({ sources, states, current, onSelect, onOpen, onMove,
   const asleep = (k: string) => isIdle(states[k]) && !woken.includes(k);
   const wanted = keys.filter((k) => (seen.has(k) || k === current) && !asleep(k));
   const over = usePoll<Overview>(keys.length ? `/api/analyze/overview?keys=${enc(wanted.join(','))}` : null, 800);
-  const [sound] = useSound();
+  // L'écoute : celle de la sonde (casque, DIM). Un clic fait entendre la vignette, un second la coupe.
+  const ls = useListen();
+  const volume = ls.dim ? 10 ** (dimDb / 20) : 1;
+  const before = useRef(false);
   const [filter, setFilter] = useState<'all' | 'fault'>('all');
   const [cols, setCols] = useCols();
   const [dragged, setDragged] = useState<string | null>(null);
@@ -137,12 +143,19 @@ export function MosaicView({ sources, states, current, onSelect, onOpen, onMove,
               asleep={asleep(x.source.key)}
               live={lively.includes(x)}
               listening={x.source.key === current && !asleep(x.source.key)}
-              sound={sound}
+              heard={ls.on}
+              volume={volume}
               onSelect={() => {
+                before.current = ls.on;
+                listen.set({ on: !(ls.on && x.source.key === current) });
                 setWoken((l) => [...l.filter((k) => k !== x.source.key), x.source.key]);
                 onSelect(x.source.key);
               }}
-              onOpen={() => onOpen(x.source.key)}
+              onOpen={(twice) => {
+                // Un double-clic garde l'écoute d'avant son premier clic.
+                if (twice) listen.set({ on: before.current });
+                onOpen(x.source.key);
+              }}
               drag={
                 onMove && {
                   draggable: true,
@@ -189,14 +202,23 @@ interface TileDrag {
 
 type Tiled = Overview['sources'][number];
 
-function Tile({ x, state, asleep, live, listening, sound, onSelect, onOpen, drag, onMenu }: { x: Tiled; state?: string; asleep: boolean; live: boolean; listening: boolean; sound: { muted: boolean; volume: number }; onSelect: () => void; onOpen: () => void; drag?: TileDrag; onMenu?: (e: React.MouseEvent) => void }) {
+function Tile({ x, state, asleep, live, listening, heard, volume, onSelect, onOpen, drag, onMenu }: { x: Tiled; state?: string; asleep: boolean; live: boolean; listening: boolean; heard: boolean; volume: number; onSelect: () => void; onOpen: (twice?: boolean) => void; drag?: TileDrag; onMenu?: (e: React.MouseEvent) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const hasVideo = !!x.source.video;
-  const quiet = useMemo(() => ({ muted: true, volume: 0 }), []);
+  const on = listening && heard;
   // Chaque vignette vivante reçoit son image et son son : choisir une vignette ne fait que
   // rendre le son à celle-ci et le couper aux autres, sans rouvrir aucun flux.
-  const url = (hasVideo && live) || listening ? `/api/analyze/live.mp4?source=${enc(x.source.key)}&w=480` : null;
-  const lv = useLive(video, url, listening ? sound : quiet);
+  const url = (hasVideo && live) || listening ? `/api/analyze/live.ws?source=${enc(x.source.key)}&w=480&levels=1` : null;
+  const lv = useLive(video, url, { muted: !on, volume });
+  // Les vumètres : le son que joue la vignette ; sans image en direct, la dernière mesure.
+  const played = usePlayedLevels(video, lv.levels, lv.state === 'playing');
+  const holds = useRef<{ v: number; at: number }[]>([]);
+  const level = (ch: number, now: number) => {
+    const v = played()?.[ch]?.peak ?? x.levels[ch] ?? -Infinity;
+    const h = holds.current[ch];
+    if (!h || v >= h.v || now - h.at > 2000 || now < h.at) holds.current[ch] = { v, at: now };
+    return { level: v, hold: holds.current[ch].v };
+  };
   const al = ranked(x.alarms);
   const g = toneOf(x.health);
   const bad = g === 'error';
@@ -209,7 +231,7 @@ function Tile({ x, state, asleep, live, listening, sound, onSelect, onOpen, drag
       tabIndex={0}
       data-key={x.source.key}
       data-state={state}
-      aria-pressed={listening}
+      aria-pressed={on}
       className={`pb-tile ${g} ${isIdle(state) ? 'idle ' : ''}${listening ? 'on' : ''}${drag?.className ?? ''}`}
       draggable={drag?.draggable}
       onDragStart={drag?.onDragStart}
@@ -217,8 +239,8 @@ function Tile({ x, state, asleep, live, listening, sound, onSelect, onOpen, drag
       onDrop={drag?.onDrop}
       onDragEnd={drag?.onDragEnd}
       onContextMenu={onMenu}
-      onClick={onSelect}
-      onDoubleClick={onOpen}
+      onClick={(e) => e.detail < 2 && onSelect()}
+      onDoubleClick={() => onOpen(true)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') onOpen();
         else if (e.key === ' ') {
@@ -231,7 +253,7 @@ function Tile({ x, state, asleep, live, listening, sound, onSelect, onOpen, drag
     >
       <div className="img st-dark">
         <div className="pic">
-          <video ref={video} playsInline muted={!listening} className={hasVideo ? '' : 'pr-hidden'} />
+          <video ref={video} playsInline className={hasVideo ? '' : 'pr-hidden'} />
           {!hasVideo && <span className="msg">{t('Sound only')}</span>}
           {asleep || state === 'off' ? <span className="msg">{t(state === 'off' ? 'Cut' : 'Standby')}</span> : x.settling || x.disconnected ? <Receiving off={x.disconnected} /> : hasVideo && lv.state !== 'playing' && <span className="msg">{live ? t('Connecting…') : t('Live picture off (too many tiles)')}</span>}
           {x.timecode && <span className="tc">{x.timecode}</span>}
@@ -241,7 +263,7 @@ function Tile({ x, state, asleep, live, listening, sound, onSelect, onOpen, drag
               {al.length > 1 && <em>+{al.length - 1}</em>}
             </Flag>
           )}
-          {listening && (
+          {on && (
             <span className="ear" title={t('Listened')}>
               <Volume2 size={12} />
             </span>
@@ -259,9 +281,7 @@ function Tile({ x, state, asleep, live, listening, sound, onSelect, onOpen, drag
             <Maximize2 size={13} />
           </button>
         </div>
-        {x.levels.length > 0 && (
-          <Vu className="vu" size="compact" overlay levels={x.levels.slice(0, 16)} />
-        )}
+        <Meters read={level} layout={x.levels.length ? layoutOf(x.levels.length) : undefined} />
       </div>
       <footer>
         {isIdle(state) || !x.health || x.health === 'idle' ? <i className="dot none" /> : <Dot tone={bad ? 'bad' : warn ? 'warn' : 'ok'} />}

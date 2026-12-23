@@ -47,6 +47,14 @@ pub struct Monitor {
     counts: [std::sync::atomic::AtomicU64; 3],
 }
 
+impl Monitor {
+    /// L'horloge du flux envoyé, ses derniers points.
+    pub fn clock(&self) -> Vec<(f64, u64)> {
+        let q = self.clock.lock().unwrap();
+        q.iter().skip(q.len().saturating_sub(8)).copied().collect()
+    }
+}
+
 /// Quelqu'un regarde : l'encodeur tourne tant qu'il en reste un.
 pub struct Viewer(pub Arc<Monitor>);
 
@@ -115,17 +123,7 @@ impl Monitors {
         let map = self.map.lock().unwrap();
         map.values()
             .filter(|m| m.source.key == source && m.with_audio && !m.done.load(Ordering::Relaxed))
-            .map(|m| {
-                m.clock
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .rev()
-                    .take(8)
-                    .rev()
-                    .copied()
-                    .collect::<Vec<_>>()
-            })
+            .map(|m| m.clock())
             .find(|c| !c.is_empty())
             .unwrap_or_default()
     }

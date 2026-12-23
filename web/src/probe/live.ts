@@ -1,13 +1,17 @@
-// La sonde en temps réel : le MP4 fragmenté du Core (/api/analyze/live.mp4) joué dans une balise
-// vidéo par MediaSource, comme LiveCut. Le son part tout seul : les navigateurs le refusent tant
+// La sonde en temps réel : le MP4 fragmenté de Probe (/api/analyze/live.ws) joué dans une balise
+// vidéo par MediaSource, comme LiveCut. Il vient par un WebSocket : un navigateur n'ouvre que 6
+// connexions HTTP à la fois par serveur, et chaque image en direct en garderait une. Le son part tout seul : les navigateurs le refusent tant
 // qu'on n'a rien touché à la page, la vidéo démarre alors muette et le son revient au premier
 // clic ou à la première touche. La lecture ne saute jamais tant que le flux continue : un retard
 // qui s'est installé (le réseau) se résorbe en lisant à peine plus vite (0,5 % au plus, hauteur
 // du son gardée : inaudible) ; un trou dans ce qui est reçu est enjambé. Un saut seulement sur une
 // vraie rupture (plus de 6 s de retard). Le serveur ne prend jamais d'avance sur le temps réel.
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import type { State } from './parts';
 
 export type LiveState = 'connecting' | 'playing' | 'waiting';
+/** Les niveaux du son envoyés avec l'image (`levels=1`). */
+export type LiveLevels = Pick<State, 'frames' | 'clock'>;
 
 const TARGET = 0.5;
 /** Ce qu'il faut d'avance pour démarrer (ou repartir) : de quoi absorber la gigue. */
@@ -26,10 +30,11 @@ function keepPicture(v: HTMLVideoElement) {
   v.poster = c.toDataURL('image/jpeg', 0.9);
 }
 
-export function useLive(video: RefObject<HTMLVideoElement | null>, url: string | null, sound: { muted: boolean; volume: number }): { state: LiveState; lag: number | null; blocked: boolean } {
+export function useLive(video: RefObject<HTMLVideoElement | null>, url: string | null, sound: { muted: boolean; volume: number }): { state: LiveState; lag: number | null; blocked: boolean; levels: LiveLevels | null } {
   const [state, setState] = useState<LiveState>('connecting');
   const [lag, setLag] = useState<number | null>(null);
   const [blocked, setBlocked] = useState(false);
+  const [levels, setLevels] = useState<LiveLevels | null>(null);
   const want = useRef(sound);
   want.current = sound;
 
@@ -63,7 +68,7 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
     if (!v || !url) return;
     let dead = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    let ctl: AbortController | null = null;
+    let ws: WebSocket | null = null;
     let objectUrl = '';
     let late: ReturnType<typeof setTimeout> | undefined;
     let tries = 0;
@@ -88,20 +93,38 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
     };
     const run = async () => {
       if (!had) setState('connecting');
-      ctl = new AbortController();
-      let res: Response;
-      try {
-        res = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: ctl.signal });
-      } catch {
-        return again();
-      }
+      const to = new URL(url, location.href);
+      to.protocol = to.protocol === 'https:' ? 'wss:' : 'ws:';
+      const sock = new WebSocket(to);
+      ws = sock;
+      sock.binaryType = 'arraybuffer';
+      const queue: Uint8Array<ArrayBuffer>[] = [];
+      let feed = () => {};
+      const closed = new Promise<void>((r) => (sock.onclose = () => r()));
+      // Les codecs d'abord ; les morceaux qui les suivent attendent que le lecteur soit prêt.
+      const hello = new Promise<string>((r) => {
+        sock.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
+          if (dead) return;
+          if (typeof e.data !== 'string') {
+            queue.push(new Uint8Array(e.data));
+            return feed();
+          }
+          const m = JSON.parse(e.data) as { codecs?: string } & Partial<LiveLevels>;
+          if (m.codecs) r(m.codecs);
+          else setLevels({ frames: m.frames ?? [], clock: m.clock ?? [] });
+        };
+      });
+      const codecs = await Promise.race([hello, closed]);
       if (dead) return;
-      const codecs = res.headers.get('x-codecs') ?? '';
-      if (!res.ok || !res.body || !codecs) return again();
+      const drop = () => {
+        sock.close();
+        again();
+      };
+      if (!codecs) return again();
       const kind = codecs.includes('avc1') ? 'video' : 'audio';
       const mime = `${kind}/mp4; codecs="${codecs}"`;
       const MS: typeof MediaSource | undefined = (window as unknown as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource ?? window.MediaSource;
-      if (!MS || !MS.isTypeSupported(mime)) return again();
+      if (!MS || !MS.isTypeSupported(mime)) return drop();
       const ms = new MS();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       objectUrl = URL.createObjectURL(ms);
@@ -112,7 +135,6 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
       await new Promise((r) => ms.addEventListener('sourceopen', r, { once: true }));
       if (dead) return;
       const sb = ms.addSourceBuffer(mime);
-      const queue: Uint8Array[] = [];
       let fed = performance.now();
       // Le plus petit retard sur les 4 dernières secondes : c'est lui qui dit si la latence a
       // vraiment grossi (le retard instantané monte et descend avec les paquets).
@@ -121,11 +143,11 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
       const pump = () => {
         if (sb.updating || !queue.length) return;
         try {
-          sb.appendBuffer(queue.shift() as BufferSource);
+          sb.appendBuffer(queue.shift()!);
         } catch {
           // Le lecteur ne prend plus rien (image illisible, mémoire pleine) : un nouveau.
           queue.length = 0;
-          ctl?.abort();
+          sock.close();
         }
       };
       sb.addEventListener('updateend', () => {
@@ -176,19 +198,10 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
         }
         pump();
       });
-      const reader = res.body.getReader();
-      const watch = setInterval(() => performance.now() - fed > DEAD && ctl?.abort(), 1000);
-      for (;;) {
-        let chunk: ReadableStreamReadResult<Uint8Array>;
-        try {
-          chunk = await reader.read();
-        } catch {
-          break;
-        }
-        if (chunk.done || dead) break;
-        queue.push(chunk.value);
-        pump();
-      }
+      const watch = setInterval(() => performance.now() - fed > DEAD && sock.close(), 1000);
+      feed = pump;
+      pump();
+      await closed;
       clearInterval(watch);
       again();
     };
@@ -197,14 +210,15 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
       dead = true;
       clearTimeout(retry);
       clearTimeout(late);
-      ctl?.abort();
+      ws?.close();
       v.removeAttribute('src');
       v.removeAttribute('poster');
       v.load();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       setLag(null);
+      setLevels(null);
     };
   }, [video, url]);
 
-  return { state, lag, blocked };
+  return { state, lag, blocked, levels };
 }

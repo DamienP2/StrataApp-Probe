@@ -273,6 +273,7 @@ function Main({ me }: { me: Me }) {
               sources={ordered}
               states={states}
               current={src?.key ?? ''}
+              dimDb={settings?.dimDb ?? -20}
               onSelect={(k) => {
                 setKey(k);
                 try {

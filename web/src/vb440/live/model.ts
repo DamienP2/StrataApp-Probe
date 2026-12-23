@@ -110,7 +110,7 @@ const parseFormat = (f: string | null | undefined) => {
   const m = /^(\d+)([ip])([\d.]+)/.exec(f ?? '');
   return m ? { h: Number(m[1]), scan: m[2] as 'p' | 'i', fps: Number(m[3]) } : null;
 };
-const layoutOf = (ch: number) => (ch === 2 ? '2.0' : ch === 6 ? '5.1' : ch === 8 ? '7.1' : ch === 16 ? '2 × 7.1' : ch ? `${ch}ch` : '–');
+export const layoutOf = (ch: number) => (ch === 2 ? '2.0' : ch === 6 ? '5.1' : ch === 8 ? '7.1' : ch === 16 ? '2 × 7.1' : ch ? `${ch}ch` : '–');
 const prefixOf = (src: Source, type?: string) => (src.kind === '2110' ? 'IP' : (type ?? (src.kind === 'stream' ? 'TS' : src.kind.toUpperCase())));
 
 /** Les crêtes tenues 2 s, par source et par canal (les vumètres du moniteur). */

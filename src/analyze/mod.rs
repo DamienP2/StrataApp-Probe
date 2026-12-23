@@ -1440,6 +1440,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/analyze/preview.jpg", get(preview))
         .route("/api/analyze/history", get(history_of))
         .route("/api/analyze/live.mp4", get(live_mp4))
+        .route("/api/analyze/live.ws", get(live_ws))
         .route("/api/analyze/solo", post(set_solo))
         .route("/api/analyze/overview", get(overview))
         .route("/api/analyze/watch", post(watch))
@@ -1465,6 +1466,9 @@ struct Pick {
     /// `0` : l'image sans le son (la mosaïque).
     #[serde(default)]
     audio: String,
+    /// L'image en temps réel (WebSocket) : `1`, avec les niveaux du son.
+    #[serde(default)]
+    levels: String,
     /// L'historique : sa durée (s) ; sans elle, les dix dernières minutes.
     range: Option<i64>,
 }
@@ -1542,7 +1546,10 @@ async fn state(
         // Sans MXL, pas d'analyse de l'image ni du son : ce que le Core dit de la source
         // (réception, flux réseau et son EPG, réseau IP, timecode) reste montré.
         let Some(mxl) = s2.mxl() else {
-            let st = s2.core.status(&src.key).map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+            let st = s2
+                .core
+                .status(&src.key)
+                .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
             let mut st = Value::clone(&st);
             let memory = s2.analyzer.memory(&src.key);
             let mut l = memory.ledger.lock().unwrap();
@@ -1608,13 +1615,7 @@ async fn state(
         } else {
             let q = session.frames.lock().unwrap();
             let last = q.back().map_or(0, |f| f.end);
-            let r = |x: f32| (x * 10.0).round() / 10.0;
-            let frames: Vec<Value> = q
-                .iter()
-                .filter(|f| f.end + 96_000 > last)
-                .map(|f| json!({ "e": f.end, "p": f.peak.iter().map(|x| r(*x)).collect::<Vec<_>>(), "m": f.ms.iter().map(|x| (x * 1e6).round() / 1e6).collect::<Vec<_>>() }))
-                .collect();
-            v["frames"] = json!(frames);
+            v["frames"] = levels_after(&q, last.saturating_sub(96_000));
         }
         // L'image en direct (quand quelqu'un la regarde) : ce que son lecteur a répété, sauté,
         // ou envoyé sans son.
@@ -1622,12 +1623,28 @@ async fn state(
             v["fluidity"]["live"] = live;
         }
         v["clock"] = json!(s2.analyzer.monitors.clock_of(&src.key));
-        v["solo"] = json!(s2.analyzer.solos.lock().unwrap().get(&src.key).cloned().unwrap_or_default());
+        v["solo"] = json!(s2
+            .analyzer
+            .solos
+            .lock()
+            .unwrap()
+            .get(&src.key)
+            .cloned()
+            .unwrap_or_default());
         v["source"] = json!(src);
         Ok::<_, (StatusCode, String)>(v)
     })
     .await??;
     Ok(Json(v))
+}
+
+/// Les tranches de niveaux finies après `after` (index MXL).
+fn levels_after(q: &VecDeque<audio::LevelFrame>, after: u64) -> Value {
+    let r = |x: f32| (x * 10.0).round() / 10.0;
+    q.iter()
+        .filter(|f| f.end > after)
+        .map(|f| json!({ "e": f.end, "p": f.peak.iter().map(|x| r(*x)).collect::<Vec<_>>(), "m": f.ms.iter().map(|x| (x * 1e6).round() / 1e6).collect::<Vec<_>>() }))
+        .collect()
 }
 
 /// L'état d'une source sans analyse (pas de MXL) : ce que le Core en dit.
@@ -1772,74 +1789,90 @@ async fn zero(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// L'image et le son de la source en temps réel : l'en-tête MP4 puis les fragments, à partir
-/// de la prochaine image clé (un lecteur en retard saute jusqu'à la suivante).
+/// Ce que quelqu'un regarde en temps réel : l'en-tête MP4 puis les fragments, à partir de la
+/// prochaine image clé (un lecteur en retard saute jusqu'à la suivante).
+struct Live {
+    rx: tokio::sync::broadcast::Receiver<crate::media::fmp4::Frag>,
+    init: Option<axum::body::Bytes>,
+    codecs: String,
+    gen: u64,
+    synced: bool,
+    /// Le dernier morceau reçu de l'encodeur.
+    heard: Instant,
+    viewer: live::Viewer,
+    session: Arc<Session>,
+}
+
+impl Live {
+    async fn open(s: &Arc<App>, q: Pick) -> ApiResult<Live> {
+        let s2 = s.clone();
+        let width = q.w.unwrap_or(960).clamp(160, 1920);
+        let audio = q.audio != "0";
+        let (viewer, session) = blocking(move || {
+            let src = find(&s2, &q.source)?;
+            // L'analyse tourne aussi (niveaux, alarmes) tant qu'on regarde.
+            let session = s2.analyzer.session(src.clone(), mxl(&s2)?, s2.clone());
+            let viewer =
+                s2.analyzer
+                    .monitors
+                    .watch(src, width, audio, mxl(&s2)?, s2.analyzer.solos.clone());
+            Ok::<_, (StatusCode, String)>((viewer, session))
+        })
+        .await??;
+        // L'en-tête arrive quand ffmpeg a démarré (et que la source est là).
+        for _ in 0..80 {
+            if let Some((init, codecs, gen, rx)) = viewer.0.channel.join() {
+                return Ok(Live {
+                    rx,
+                    init: Some(init),
+                    codecs,
+                    gen,
+                    synced: false,
+                    heard: Instant::now(),
+                    viewer,
+                    session,
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err((StatusCode::SERVICE_UNAVAILABLE, "no picture yet".into()))
+    }
+
+    /// La suite du flux ; None : il s'est arrêté (rien depuis 5 s, ou un autre l'a remplacé).
+    async fn next(&mut self) -> Option<axum::body::Bytes> {
+        use tokio::sync::broadcast::error::RecvError;
+        if let Some(i) = self.init.take() {
+            return Some(i);
+        }
+        loop {
+            let end = tokio::time::Instant::from_std(self.heard + Duration::from_secs(5));
+            match tokio::time::timeout_at(end, self.rx.recv()).await {
+                Ok(Ok(f)) if f.gen != self.gen => return None,
+                Ok(Ok(f)) => {
+                    self.heard = Instant::now();
+                    if !self.synced && !f.key {
+                        continue;
+                    }
+                    self.synced = true;
+                    return Some(f.data);
+                }
+                Ok(Err(RecvError::Lagged(_))) => self.synced = false,
+                Ok(Err(RecvError::Closed)) | Err(_) => return None,
+            }
+        }
+    }
+}
+
+/// L'image et le son en temps réel, dans une réponse HTTP sans fin.
 async fn live_mp4(
     State(s): State<Arc<App>>,
     _me: User,
     Query(q): Query<Pick>,
 ) -> ApiResult<impl IntoResponse> {
-    use tokio::sync::broadcast::error::RecvError;
-    let s2 = s.clone();
-    let width = q.w.unwrap_or(960).clamp(160, 1920);
-    let audio = q.audio != "0";
-    let viewer = blocking(move || {
-        let src = find(&s2, &q.source)?;
-        // L'analyse tourne aussi (niveaux, alarmes) tant qu'on regarde.
-        let _ = s2.analyzer.session(src.clone(), mxl(&s2)?, s2.clone());
-        Ok::<_, (StatusCode, String)>(s2.analyzer.monitors.watch(
-            src,
-            width,
-            audio,
-            mxl(&s2)?,
-            s2.analyzer.solos.clone(),
-        ))
-    })
-    .await??;
-    // L'en-tête arrive quand ffmpeg a démarré (et que la source est là).
-    let mut joined = None;
-    for _ in 0..80 {
-        if let Some(j) = viewer.0.channel.join() {
-            joined = Some(j);
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let Some((init, codecs, gen, rx)) = joined else {
-        return Err((StatusCode::SERVICE_UNAVAILABLE, "no picture yet".into()));
-    };
-    struct St {
-        rx: tokio::sync::broadcast::Receiver<crate::media::fmp4::Frag>,
-        init: Option<axum::body::Bytes>,
-        gen: u64,
-        synced: bool,
-        _viewer: live::Viewer,
-    }
-    let start = St {
-        rx,
-        init: Some(init),
-        gen,
-        synced: false,
-        _viewer: viewer,
-    };
-    let body = futures_util::stream::unfold(start, |mut st| async move {
-        if let Some(i) = st.init.take() {
-            return Some((Ok::<_, std::io::Error>(i), st));
-        }
-        loop {
-            match tokio::time::timeout(Duration::from_secs(5), st.rx.recv()).await {
-                Ok(Ok(f)) if f.gen != st.gen => return None,
-                Ok(Ok(f)) => {
-                    if !st.synced && !f.key {
-                        continue;
-                    }
-                    st.synced = true;
-                    return Some((Ok(f.data), st));
-                }
-                Ok(Err(RecvError::Lagged(_))) => st.synced = false,
-                Ok(Err(RecvError::Closed)) | Err(_) => return None,
-            }
-        }
+    let live = Live::open(&s, q).await?;
+    let codecs = live.codecs.clone();
+    let body = futures_util::stream::unfold(live, |mut l| async move {
+        l.next().await.map(|b| (Ok::<_, std::io::Error>(b), l))
     });
     Ok((
         [
@@ -1849,6 +1882,75 @@ async fn live_mp4(
         ],
         axum::body::Body::from_stream(body),
     ))
+}
+
+/// Combien de temps un navigateur peut ne plus rien prendre avant d'être lâché.
+const STUCK: Duration = Duration::from_secs(10);
+
+/// Le même flux dans un WebSocket : un navigateur n'ouvre que 6 connexions HTTP à la fois par
+/// serveur, et chaque image en direct en garde une. Un texte `{"codecs"}`, puis les morceaux en
+/// binaire ; `levels=1` : aussi les niveaux du son, `{"frames", "clock"}`.
+async fn live_ws(
+    State(s): State<Arc<App>>,
+    _me: User,
+    Query(q): Query<Pick>,
+    ws: axum::extract::ws::WebSocketUpgrade,
+) -> impl IntoResponse {
+    // Ouvert aussitôt : le navigateur n'en ouvre qu'un à la fois, une source sans image
+    // retarderait les autres.
+    ws.on_upgrade(move |socket| async move { serve_live(s, q, socket).await })
+}
+
+async fn serve_live(s: Arc<App>, q: Pick, mut ws: axum::extract::ws::WebSocket) {
+    use axum::extract::ws::Message;
+    let with_levels = q.levels == "1";
+    let opened = {
+        let open = Live::open(&s, q);
+        tokio::pin!(open);
+        loop {
+            tokio::select! {
+                l = &mut open => break l,
+                // Parti avant la première image.
+                m = ws.recv() => if !matches!(m, Some(Ok(_))) { return },
+            }
+        }
+    };
+    let Ok(mut live) = opened else { return };
+    let hello = json!({ "codecs": live.codecs }).to_string();
+    if ws.send(Message::Text(hello.into())).await.is_err() {
+        return;
+    }
+    let mut every = tokio::time::interval(Duration::from_millis(250));
+    let mut sent = 0u64;
+    loop {
+        let m = tokio::select! {
+            b = live.next() => match b {
+                Some(b) => Message::Binary(b),
+                None => return,
+            },
+            _ = every.tick(), if with_levels => {
+                let frames = {
+                    let q = live.session.frames.lock().unwrap();
+                    let last = q.back().map_or(0, |f| f.end);
+                    // Une horloge repartie de plus bas : tout est à renvoyer.
+                    if last < sent {
+                        sent = 0;
+                    }
+                    let v = levels_after(&q, sent.max(last.saturating_sub(96_000)));
+                    sent = last;
+                    v
+                };
+                Message::Text(json!({ "frames": frames, "clock": live.viewer.0.clock() }).to_string().into())
+            }
+            m = ws.recv() => match m {
+                Some(Ok(_)) => continue,
+                _ => return,
+            },
+        };
+        if !matches!(tokio::time::timeout(STUCK, ws.send(m)).await, Ok(Ok(()))) {
+            return;
+        }
+    }
 }
 
 /// Les canaux en solo d'une source (`solo=1,3`, vide : le mixage) : l'écoute change aussitôt.

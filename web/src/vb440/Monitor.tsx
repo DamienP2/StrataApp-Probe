@@ -63,7 +63,8 @@ function Captions({ svc, mode, debug }: { svc: Service; mode: Cc; debug: boolean
 /** Les couleurs des vumètres Strata (toujours sombres, comme l'image). */
 const VU = { scale: '#8d93a5', tick: '#4a5063', track: '#161925', green: '#1fcf6e', amber: '#ffb020', red: '#ff4458', hold: '#f4f6fb', ref: 'rgba(159,176,255,0.55)' };
 
-function Meters({ svc }: { svc: Service }) {
+/** Les vumètres L / R d'une source : son niveau et sa crête tenue, lus à chaque image. */
+export function Meters({ read, layout }: { read: (ch: number, now: number) => { level: number; hold: number }; layout?: string }) {
   const ref = useCanvas((ctx, w, h, now) => {
     const u = w / 8.2;
     ctx.clearRect(0, 0, w, h);
@@ -95,7 +96,7 @@ function Meters({ svc }: { svc: Service }) {
     for (let i = 0; i < 2; i++) {
       const x = bx[i];
       seg(x, barTop, barBot, VU.track);
-      const m = meter(svc, i, now);
+      const m = read(i, now);
       if (Number.isFinite(m.level) && m.level > -60) {
         const top = y(Math.max(0, -m.level));
         seg(x, Math.max(top, y(9)), barBot, VU.green);
@@ -114,7 +115,7 @@ function Meters({ svc }: { svc: Service }) {
     ctx.textAlign = 'center';
     ctx.fillStyle = VU.scale;
     ctx.font = `400 ${1.6 * u}px Inter, system-ui, sans-serif`;
-    ctx.fillText(svc.audio?.layout ?? '–', (bx[0] + bx[1] + bw) / 2, 50.35 * u);
+    ctx.fillText(layout ?? '–', (bx[0] + bx[1] + bw) / 2, 50.35 * u);
   });
   return <canvas ref={ref} className="vb-vu" role="img" aria-label="Audio levels" />;
 }
@@ -291,7 +292,7 @@ export function Monitor({ svc, path, view, setView, full, setFull, picture, noSi
               </button>
             </div>
           </div>
-          <Meters svc={svc} />
+          <Meters read={(i, at) => meter(svc, i, at)} layout={svc.audio?.layout} />
         </div>
         {v && (
           <div className="vb-tc">

@@ -218,14 +218,15 @@ body { background: var(--bg); }
 .pb-tile.bad { border-color: color-mix(in srgb, var(--live) 60%, transparent); }
 .pb-tile.drag { opacity: 0.45; }
 .pb-tile.over { border-color: var(--text-3); }
-.pb-tile .img { display: flex; background: #000; aspect-ratio: 16 / 9; min-height: 0; }
+/* L'image et ses vumètres côte à côte, aux proportions du moniteur de la sonde. */
+.pb-tile { container-type: inline-size; }
+.pb-tile .img { display: grid; grid-template-columns: 91.8cqw 1fr; grid-template-rows: 51.64cqw; background: #000; }
 .pb-tile .pic { position: relative; flex: 1; min-width: 0; display: grid; place-items: center; overflow: hidden; }
 .pb-tile .pic video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .pb-tile .pic .msg { position: absolute; inset: 0; display: grid; place-items: center; color: #8a90ad; font-size: 11.5px; text-align: center; padding: 8px; }
 .pb-tile .pic .tc { position: absolute; right: 6px; top: 6px; font: 11px var(--mono); color: #e6e8f2; background: rgba(0, 0, 0, 0.6); padding: 1px 6px; border-radius: 3px; }
 .pb-tile .pic .flag { position: absolute; left: 6px; bottom: 6px; }
 .pb-tile .pic .ear { position: absolute; left: 6px; top: 6px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 4px; background: var(--accent); color: var(--on-accent); }
-.pb-tile .vu { flex: none; }
 .pb-tile footer { display: flex; align-items: center; gap: 8px; padding: 8px 10px 2px; font-size: 12.5px; min-width: 0; }
 .pb-tile footer b { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pb-tile .m { display: flex; gap: 12px; padding: 0 10px 8px 25px; font: 11px var(--mono); color: var(--text-3); }
