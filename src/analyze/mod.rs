@@ -53,6 +53,8 @@ struct Session {
     zeroed: AtomicBool,
     /// Les canaux de la sonie demandés (0 = le premier) ; None : 1-2 (ou 1).
     group: Mutex<Option<Vec<usize>>>,
+    /// Les sous-titres lus dans ses données.
+    cc: Mutex<crate::cc::Captions>,
     done: AtomicBool,
     memory: Arc<Memory>,
     /// Rien à juger : en veille, coupée, débranchée, réception qui part.
@@ -244,6 +246,7 @@ impl Analyzer {
             reset: AtomicBool::new(false),
             zeroed: AtomicBool::new(false),
             group: Mutex::new(None),
+            cc: Default::default(),
             done: AtomicBool::new(false),
             memory: self.memory(&src.key),
             idle: AtomicBool::new(true),
@@ -629,6 +632,8 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
     let mut vr: Option<strata_mxl::VideoReader> = None;
     let mut ars: Vec<Option<strata_mxl::AudioReader>> = aids.iter().map(|_| None).collect();
     let mut dr: Option<strata_mxl::DataReader> = None;
+    // Les programmes multicanaux (5.1, 7.1), à côté de la mesure choisie.
+    let mut programmes: Vec<audio::Programme> = Vec::new();
     let mut meter: Option<audio::Meter> = None;
     let mut pos: Option<u64> = None;
     let mut checked = Instant::now() - Duration::from_secs(5);
@@ -679,8 +684,6 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
         Option<u8>,
         Option<String>,
     ) = (None, None, None, None);
-    // Les sous-titres CEA-608 (CC1) décodés, comme à l'écran.
-    let mut cc = crate::captions::Decoder::default();
     let mut buf = Vec::new();
     // Le dernier son lu, et le dernier qui n'était pas que des zéros : une source sans son du
     // tout ne lève pas l'alarme du silence.
@@ -738,12 +741,19 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             let total: usize = ars.iter().flatten().map(|r| r.channels).sum();
             if total == 0 {
                 meter = None;
+                programmes.clear();
                 pos = None;
             } else if meter.as_ref().is_none_or(|m| m.channels != total) {
                 meter = Some(audio::Meter::new(
                     total,
-                    if total >= 2 { vec![0, 1] } else { vec![0] },
+                    // Six canaux : un 5.1, mesuré en entier.
+                    match total {
+                        6 => (0..6).collect(),
+                        1 => vec![0],
+                        _ => vec![0, 1],
+                    },
                 ));
+                programmes = audio::Programme::list(total);
             }
         }
         if let (Some(m), Some(g)) = (meter.as_mut(), s.group.lock().unwrap().clone()) {
@@ -761,6 +771,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             if let Some(m) = meter.as_mut() {
                 m.reset();
             }
+            programmes.iter_mut().for_each(|p| p.meter.reset());
             lip.clear();
             per_channel.iter_mut().for_each(|o| *o = None);
         }
@@ -894,6 +905,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                             heard_at = Some(Instant::now());
                         }
                         m.push(&chunk);
+                        programmes.iter_mut().for_each(|p| p.push(&chunk));
                         framer.push(p, &chunk, total, &mut |f| {
                             let mut q = s.frames.lock().unwrap();
                             q.push_back(f);
@@ -966,11 +978,14 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                                 ));
                             }
                         }
-                        (0x61, 0x01) | (0x61, 0x02) => {
+                        (0x61, 0x01) | (0x61, 0x02) | (0x43, 0x02) => {
                             captions = Some(Instant::now());
-                            for (a, b) in crate::captions::field1_pairs(p.sdid, &p.udw) {
-                                cc.push(a, b);
-                            }
+                            s.cc.lock().unwrap().push(
+                                p.did,
+                                p.sdid,
+                                &p.udw,
+                                tc.as_deref().unwrap_or_default(),
+                            );
                         }
                         (0x41, 0x05) => afd = p.udw.first().map(|b| (b >> 3) & 0x0f),
                         (0x41, 0x07) => {
@@ -985,6 +1000,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             snapped = Instant::now();
             if let Some(m) = meter.as_mut() {
                 levels = m.take_levels();
+                programmes.iter_mut().for_each(|p| p.take());
             } else {
                 levels.clear();
             }
@@ -1013,6 +1029,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                     "levels": levels,
                     "loudness": m.loudness(),
                     "phase": m.phase,
+                    "programmes": programmes.iter().map(|p| json!({ "first": p.first, "loudness": p.meter.loudness(), "phases": p.phases })).collect::<Vec<_>>(),
                     "spectrum": m.spectrum(),
                     "gonio": m.gonio(),
                     "silent": silent,
@@ -1028,7 +1045,8 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 "data": {
                     "timecode": tc,
                     "captions": captions.is_some_and(|t| t.elapsed() < Duration::from_secs(5)),
-                    "ccText": if captions.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) { cc.text() } else { Vec::new() },
+                    "ccText": if captions.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) { s.cc.lock().unwrap().text() } else { Vec::new() },
+                    "cc": s.cc.lock().unwrap().screens(),
                     "afd": afd,
                     "scte104": scte,
                 },
@@ -1441,6 +1459,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/analyze/history", get(history_of))
         .route("/api/analyze/live.mp4", get(live_mp4))
         .route("/api/analyze/live.ws", get(live_ws))
+        .route("/api/analyze/captions", get(captions_of))
         .route("/api/analyze/solo", post(set_solo))
         .route("/api/analyze/overview", get(overview))
         .route("/api/analyze/watch", post(watch))
@@ -1469,6 +1488,9 @@ struct Pick {
     /// L'image en temps réel (WebSocket) : `1`, avec les niveaux du son.
     #[serde(default)]
     levels: String,
+    /// Les sous-titres : le service (`608`, `708`, `op47`).
+    #[serde(default)]
+    cc: String,
     /// L'historique : sa durée (s) ; sans elle, les dix dernières minutes.
     range: Option<i64>,
 }
@@ -1677,6 +1699,23 @@ fn core_only(src: &Source, st: &Value) -> Value {
         v["data"] = json!({ "timecode": tc, "captions": false });
     }
     v
+}
+
+/// Un service de sous-titres d'une source : l'écran et le journal de ce qui est arrivé.
+async fn captions_of(
+    State(s): State<Arc<App>>,
+    _me: User,
+    Query(q): Query<Pick>,
+) -> ApiResult<Json<Value>> {
+    let s2 = s.clone();
+    let v = blocking(move || {
+        let src = find(&s2, &q.source)?;
+        let session = s2.analyzer.session(src, mxl(&s2)?, s2.clone());
+        let v = session.cc.lock().unwrap().log(&q.cc);
+        Ok::<_, (StatusCode, String)>(v)
+    })
+    .await??;
+    Ok(Json(v))
 }
 
 /// L'historique (10 min, une mesure par seconde ; jusqu'à 24 h par pas avec `range`) et le

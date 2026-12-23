@@ -9,6 +9,8 @@ import { SC, blit, dpr, glow, noSignal, put, spread, useScope, type RGB } from '
 export type WfScale = 'ire' | 'value' | 'nits';
 export type WfMode = 'y' | 'cbcr' | 'ycbcr' | 'rgb';
 export interface WfOpts {
+  /** La largeur de l'image (1920 sans). */
+  width?: number;
   scale: WfScale;
   mode: WfMode;
   gamut: Gamut;
@@ -117,7 +119,7 @@ export function drawWaveform(ctx: CanvasRenderingContext2D, W: number, H: number
   ctx.stroke();
   ctx.setLineDash([]);
   // Colonnes : 10 divisions de la largeur de l'image, petites graduations en haut et en bas
-  const srcW = 1920;
+  const srcW = o.width ?? 1920;
   for (let i = 0; i < secs.length; i++) {
     const x0 = sx(i);
     const div = secs.length === 1 ? 10 : 4;
@@ -221,6 +223,6 @@ export function drawWaveform(ctx: CanvasRenderingContext2D, W: number, H: number
 }
 
 export function WaveformCanvas({ svc, path, o, compact = false, res = 768 }: { svc: Service; path: Path; o: WfOpts; compact?: boolean; res?: number }) {
-  const ref = useScope(svc, path, res, JSON.stringify(o) + compact, (ctx, w, h, f) => drawWaveform(ctx, w, h, f, o, compact));
+  const ref = useScope(svc, path, res, JSON.stringify(o) + compact + (svc.live ? svc.video?.w : ''), (ctx, w, h, f) => drawWaveform(ctx, w, h, f, svc.live ? { ...o, width: svc.video?.w } : o, compact));
   return <canvas ref={ref} className="vbv-cv" role="img" aria-label="Waveform" />;
 }

@@ -5,6 +5,7 @@
 mod analyze;
 mod caps;
 mod captions;
+mod cc;
 mod core;
 mod instrument;
 mod media;

@@ -95,7 +95,9 @@ export interface SvcLive {
   /** Les pertes non rattrapées d'une essence (cinq dernières minutes), null sans mesure. */
   unrecoveredTotal(e: Essence, t: number): number | null;
   /** Les lignes de sous-titres affichées (null : aucune). */
-  captions(t: number): string[] | null;
+  captions(t: number, mode: '608' | '708' | 'op47'): string[] | null;
+  /** Un service de sous-titres : l'écran en place et le journal de ce qui est arrivé. */
+  ccLog?(mode: '608' | '708' | 'op47'): Promise<CcLive | null>;
   /** Le timecode lu dans la source (null : aucun). */
   timecode(t: number): string | null;
   alarms(t: number): { at: number; tone: 'warn' | 'bad'; source: string; msg: string }[];
@@ -120,6 +122,16 @@ export interface SvcLive {
   canvas?: { load(): Promise<{ layouts: unknown[] | null; active?: string | null }>; save(layouts: unknown[], active: string | null): Promise<unknown> };
   /** Ancillary › Widgets : l'adresse du module JS et les services que le module connaît. */
   widgets?: { moduleUrl: string; services: { key: string; label: string }[] };
+}
+export interface CcLive {
+  on: boolean;
+  lines: { row: number; col: number; text: string }[];
+  /** La page télétexte suivie. */
+  page: string | null;
+  /** Sur la dernière minute ; `missing` : null quand le service ne les compte pas. */
+  parity: number;
+  missing: number | null;
+  rows: { n: number; at: number; tc: string; bytes: string; text: string; err: 'parity' | 'missing' | null }[];
 }
 export interface LiveData {
   timecode?: string | null;

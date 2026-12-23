@@ -211,6 +211,7 @@
   transform: translateX(-10px);
   margin-right: 100%;
   font-size: 9px;
+  line-height: 1;
   color: var(--vb-media-ink-2);
   opacity: 0.7;
   font-family: var(--font);
@@ -386,6 +387,16 @@
   min-height: 0;
   display: grid;
   grid-template-rows: minmax(200px, 1fr) auto;
+}
+.vbv-av.live {
+  grid-template-rows: minmax(0, 1fr);
+}
+.vbv-av.live .vbv-av-meas {
+  max-height: none;
+  border-top: 0;
+}
+.vbv-av.live table {
+  align-self: start;
 }
 .vbv-av-mire {
   position: relative;

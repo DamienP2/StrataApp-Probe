@@ -7,6 +7,7 @@ import { Captions as CcIcon } from 'lucide-react';
 import { Empty, Segmented, Switch } from '@strata/ui';
 import type { Service } from '../demo';
 import type { Cc, View } from '../Monitor';
+import { ccOf, ccTime, useCcLive } from '../cc-live';
 import { useNow } from '../sim';
 import { CC_GRID, captionIndex, ccLog, ccScreen, type CcMode } from './demo-video';
 import { Bar } from './controls';
@@ -16,12 +17,16 @@ const LABEL: Record<Cc, string> = { '708': 'CEA-708', '608': 'CEA-608', op47: 'T
 export function CcView({ svc, view, setView }: { svc: Service; view: View; setView: (v: View) => void }) {
   const now = useNow(200);
   const v = svc.video;
-  const mode = view.cc;
+  const mode = svc.live ? ccOf(svc, view.cc) : view.cc;
   const avail = (c: Cc) => c === 'off' || !!v?.cc.includes(c);
   const on = mode !== 'off' && avail(mode) ? (mode as CcMode) : null;
   const g = on ? CC_GRID[on] : null;
-  const screen = on ? ccScreen(captionIndex(now), on) : [];
-  const log = on ? ccLog(svc, on, now, 80) : null;
+  const live = useCcLive(svc, on);
+  const screen = svc.live ? (live?.lines ?? []) : on ? ccScreen(captionIndex(now), on) : [];
+  const demo = on && !svc.live ? ccLog(svc, on, now, 80) : null;
+  const log = svc.live
+    ? { parity: live?.parity ?? 0, missing: live ? live.missing : null, rows: (live?.rows ?? []).map((r) => ({ ...r, frame: r.n, tc: ccTime(r), field: on === '608' ? 1 : '–' })) }
+    : demo;
   return (
     <>
       {!v ? (
@@ -35,7 +40,7 @@ export function CcView({ svc, view, setView }: { svc: Service; view: View; setVi
       ) : (
         <div className="vbv-cc">
           <div className="vbv-cc-screen">
-            <div className="vbv-cc-grid" style={{ gridTemplateColumns: `repeat(${g.cols}, 1fr)`, gridTemplateRows: `repeat(${g.rows}, 1fr)`, aspectRatio: `${g.cols * 0.62} / ${g.rows}`, backgroundSize: `calc(100% / ${g.cols}) calc(100% / ${g.rows})`, ['--ar' as string]: (g.cols * 0.62) / g.rows }}>
+            <div className="vbv-cc-grid" style={{ gridTemplateColumns: `repeat(${g.cols}, 1fr)`, gridTemplateRows: `repeat(${g.rows}, minmax(0, 1fr))`, aspectRatio: `${g.cols * 0.62} / ${g.rows}`, backgroundSize: `calc(100% / ${g.cols}) calc(100% / ${g.rows})`, ['--ar' as string]: (g.cols * 0.62) / g.rows }}>
               {Array.from({ length: g.rows }, (_, r) => (
                 <span key={`n${r}`} className="rn" style={{ gridRow: r + 1 }}>
                   {r + g.first}
@@ -54,20 +59,20 @@ export function CcView({ svc, view, setView }: { svc: Service; view: View; setVi
             <div>
               <label>Service</label>
               <div className="v">
-                {LABEL[mode]} <span className="dim">{on === '608' ? 'CC1 · field 1' : on === '708' ? 'Service 1' : 'Page 888'}</span>
+                {LABEL[mode]} <span className="dim">{on === '608' ? 'CC1 · field 1' : on === '708' ? 'Service 1' : `Page ${svc.live ? (live?.page ?? '–') : '888'}`}</span>
               </div>
             </div>
             <div>
               <label>Field order</label>
-              <div className="v">F1 / F2</div>
+              <div className="v">{svc.live ? '–' : 'F1 / F2'}</div>
             </div>
             <div>
               <label>Parity errors (60 s)</label>
-              <div className={`v${log.parity ? ' warn' : ''}`}>{on === '608' ? log.parity : '–'}</div>
+              <div className={`v${log.parity ? ' warn' : ''}`}>{on === '608' || (on === 'op47' && svc.live) ? log.parity : '–'}</div>
             </div>
             <div>
               <label>Missing packets (60 s)</label>
-              <div className={`v${log.missing ? ' bad' : ''}`}>{log.missing}</div>
+              <div className={`v${log.missing ? ' bad' : ''}`}>{log.missing ?? '–'}</div>
             </div>
           </div>
           <div className="vbv-cc-log">

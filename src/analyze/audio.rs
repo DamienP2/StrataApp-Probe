@@ -178,6 +178,91 @@ fn db(x: f32) -> f32 {
     }
 }
 
+/// Le poids de chaque canal dans la sonie (BS.1770-4, tableau 3) : en 5.1 et 7.1 (L R C LFE Ls Rs
+/// Lrs Rrs), le LFE ne compte pas et les côtés comptent 1,41 ; sinon tous à 1.
+fn weights(group: &[usize]) -> Vec<f64> {
+    let first = group.first().copied().unwrap_or(0);
+    let bed = matches!(group.len(), 6 | 8)
+        && first.is_multiple_of(8)
+        && group.iter().enumerate().all(|(i, c)| *c == first + i);
+    (0..group.len())
+        .map(|i| match i {
+            3 if bed => 0.0,
+            4 | 5 if bed => 1.41,
+            _ => 1.0,
+        })
+        .collect()
+}
+
+/// Un programme multicanal (5.1 ou 7.1) : sa sonie, et la corrélation de ses canaux voisins.
+pub struct Programme {
+    pub first: usize,
+    pub meter: Meter,
+    pairs: Vec<(usize, usize)>,
+    /// xy, xx, yy de chaque paire depuis la dernière lecture.
+    sums: Vec<[f64; 3]>,
+    pub phases: Vec<Option<f64>>,
+}
+
+impl Programme {
+    /// Les programmes de `total` canaux, rangés comme la page les montre.
+    pub fn list(total: usize) -> Vec<Programme> {
+        match total {
+            16.. => vec![(0, 8), (8, 8)],
+            8 => vec![(0, 8)],
+            6 => vec![(0, 6)],
+            _ => vec![],
+        }
+        .into_iter()
+        .map(|(first, n)| Programme::new(total, first, n))
+        .collect()
+    }
+
+    fn new(total: usize, first: usize, n: usize) -> Programme {
+        // Le tour de la pièce (L C R, droite, arrière, gauche), puis L / R.
+        let ring: &[usize] = if n == 8 {
+            &[0, 2, 1, 5, 7, 6, 4]
+        } else {
+            &[0, 2, 1, 5, 4]
+        };
+        let mut pairs: Vec<(usize, usize)> = (0..ring.len())
+            .map(|i| (first + ring[i], first + ring[(i + 1) % ring.len()]))
+            .collect();
+        pairs.push((first, first + 1));
+        Programme {
+            first,
+            meter: Meter::new(total, (first..first + n).collect()),
+            sums: vec![[0.0; 3]; pairs.len()],
+            phases: vec![None; pairs.len()],
+            pairs,
+        }
+    }
+
+    pub fn push(&mut self, pcm: &[f32]) {
+        self.meter.push(pcm);
+        for f in pcm.chunks_exact(self.meter.channels) {
+            for (s, (a, b)) in self.sums.iter_mut().zip(&self.pairs) {
+                let (x, y) = (f[*a] as f64, f[*b] as f64);
+                s[0] += x * y;
+                s[1] += x * x;
+                s[2] += y * y;
+            }
+        }
+    }
+
+    /// Les corrélations depuis la dernière lecture, lissées ; None : un des deux est muet.
+    pub fn take(&mut self) {
+        self.meter.take_levels();
+        for (s, p) in self.sums.iter_mut().zip(self.phases.iter_mut()) {
+            let [xy, xx, yy] = std::mem::take(s);
+            *p = (xx > 1e-9 && yy > 1e-9).then(|| {
+                let c = xy / (xx * yy).sqrt();
+                p.map_or(c, |p| p * 0.6 + c * 0.4)
+            });
+        }
+    }
+}
+
 /// La mesure d'un groupe de canaux.
 pub struct Meter {
     pub channels: usize,
@@ -187,6 +272,7 @@ pub struct Meter {
     n: u64,
     // Sonie : les canaux mesurés, leurs filtres, les blocs de 100 ms.
     group: Vec<usize>,
+    weights: Vec<f64>,
     k: Vec<[Biquad; 2]>,
     block_sq: f64,
     block_n: usize,
@@ -217,6 +303,7 @@ impl Meter {
             n: 0,
             k: group.iter().map(|_| k_filter()).collect(),
             tp: TruePeak::new(group.len()),
+            weights: weights(&group),
             group,
             block_sq: 0.0,
             block_n: 0,
@@ -251,12 +338,14 @@ impl Meter {
         if self.pair.len() < N {
             return Vec::new();
         }
-        let mut re: Vec<f32> = Vec::with_capacity(N);
+        let (mut re, mut im) = (Vec::with_capacity(N), Vec::with_capacity(N));
         for (i, (l, r)) in self.pair.iter().skip(self.pair.len() - N).enumerate() {
             let w = 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / (N - 1) as f32).cos();
-            re.push((l + r) * 0.5 * w);
+            re.push(l * w);
+            im.push(r * w);
         }
-        let mut im = vec![0f32; N];
+        // Les deux canaux d'un coup (gauche réelle, droite imaginaire) : la moyenne de leurs
+        // puissances, que leur phase ne change pas.
         fft(&mut re, &mut im);
         let full = (N as f32 / 4.0).powi(2) * 1.5;
         (0..31)
@@ -268,7 +357,8 @@ impl Meter {
                     ((hi * N as f32 / 48_000.0).ceil() as usize).min(N / 2),
                 );
                 let p: f32 = (a..b.max(a + 1))
-                    .map(|i| re[i] * re[i] + im[i] * im[i])
+                    .flat_map(|i| [i, N - i])
+                    .map(|i| (re[i] * re[i] + im[i] * im[i]) / 4.0)
                     .sum();
                 (10.0 * (p / full).max(1e-12).log10()).max(-90.0)
             })
@@ -301,13 +391,13 @@ impl Meter {
                 self.sq[c] += (*x as f64) * (*x as f64);
             }
             self.n += 1;
-            // Sonie : somme des carrés pondérés K (tous les canaux à 1 : stéréo, mono).
+            // Sonie : somme des carrés pondérés K, chaque canal à son poids.
             let mut s = 0.0;
             for (i, &c) in self.group.iter().enumerate() {
                 let x = frame[c] as f64;
                 let [k0, k1] = &mut self.k[i];
                 let y = k1.run(k0.run(x));
-                s += y * y;
+                s += self.weights[i] * y * y;
                 self.tp.push(i, frame[c]);
             }
             self.block_sq += s;
@@ -506,5 +596,50 @@ mod tests {
         assert!(sp[17] > -2.0 && sp[17] < 1.0, "{}", sp[17]);
         assert!(sp[5] < -40.0 && sp[28] < -40.0, "{:?}", sp);
         assert_eq!(m.gonio().len(), 256);
+        // Gauche et droite opposées : le même spectre.
+        let mut o = Meter::new(2, vec![0, 1]);
+        let mut x = sine(4_096, 1000.0, 1.0, 2);
+        x.iter_mut().skip(1).step_by(2).for_each(|v| *v = -*v);
+        o.push(&x);
+        assert!((o.spectrum()[17] - sp[17]).abs() < 0.01);
+    }
+
+    /// La sonie intégrée d'un sinus 1 kHz de crête `a` sur les canaux `on`, parmi `total`.
+    fn tone(total: usize, on: &[usize], a: f32) -> (Vec<Programme>, Vec<f32>) {
+        let pcm: Vec<f32> = (0..48_000 * 4)
+            .flat_map(|k| {
+                let x = a * (k as f32 * 1000.0 * std::f32::consts::TAU / 48_000.0).sin();
+                (0..total).map(move |c| if on.contains(&c) { x } else { 0.0 })
+            })
+            .collect();
+        let mut l = Programme::list(total);
+        for p in &mut l {
+            p.push(&pcm);
+            p.take();
+        }
+        (l, pcm)
+    }
+
+    #[test]
+    fn surround_weights() {
+        // −20 dBFS sur un canal : −23,0 LUFS à l'avant, +1,5 dB sur les côtés, rien au LFE.
+        let of = |c: usize| tone(6, &[c], 0.1).0[0].meter.loudness().integrated;
+        assert!((of(2).unwrap() + 23.0).abs() < 0.1, "{:?}", of(2));
+        assert!((of(4).unwrap() + 21.5).abs() < 0.1, "{:?}", of(4));
+        assert_eq!(of(3), None);
+        // L'arrière du 7.1 compte 1 ; le second programme de 16 canaux est mesuré à part.
+        let (l, _) = tone(16, &[14], 0.1);
+        assert_eq!(l[0].meter.loudness().integrated, None);
+        assert!((l[1].meter.loudness().integrated.unwrap() + 23.0).abs() < 0.1);
+        // Deux canaux choisis à la main restent à 1.
+        assert_eq!(weights(&[4, 5]), vec![1.0, 1.0]);
+    }
+
+    #[test]
+    fn neighbour_phases() {
+        let (l, _) = tone(6, &[0, 2, 1], 0.1);
+        // L-C, C-R, R-Rs, Rs-Ls, Ls-L, L-R.
+        let p: Vec<_> = l[0].phases.iter().map(|x| x.map(|v| v.round())).collect();
+        assert_eq!(p, vec![Some(1.0), Some(1.0), None, None, None, Some(1.0)]);
     }
 }

@@ -98,6 +98,21 @@ export interface IoStatus {
   error?: string | null;
 }
 
+/** Une ligne de sous-titres en place. */
+export interface CcLine {
+  row: number;
+  col: number;
+  text: string;
+}
+
+export interface Loud {
+  momentary?: number | null;
+  shortTerm?: number | null;
+  integrated?: number | null;
+  lra?: number | null;
+  truePeak?: number | null;
+}
+
 export interface State {
   starting?: boolean;
   /** La réception n'est pas encore stable (elle part, ou le Core vient de relancer sa lecture). */
@@ -118,11 +133,13 @@ export interface State {
     silent?: boolean[];
     loudness: { momentary?: number | null; shortTerm?: number | null; integrated?: number | null; lra?: number | null; truePeak?: number | null; channels: number[] };
     phase?: number | null;
+    /** Les programmes multicanaux (5.1, 7.1) : leur sonie, la corrélation de leurs canaux voisins. */
+    programmes?: { first: number; loudness: Loud; phases: (number | null)[] }[];
     spectrum: number[];
     gonio: [number, number][];
   } | null;
   lipsync?: { offset?: number | null; detected: boolean; channels?: (number | null)[] };
-  data?: { timecode?: string | null; captions: boolean; ccText?: string[]; afd?: number | null; scte104?: string | null };
+  data?: { timecode?: string | null; captions: boolean; ccText?: string[]; cc?: Partial<Record<'608' | '708' | 'op47', CcLine[]>>; afd?: number | null; scte104?: string | null };
   alarms?: Alarm[];
   health?: Health;
   /** Compteurs et événements remis à zéro : quand (ms). */
@@ -569,7 +586,7 @@ export function Phase({ st }: { st: State | null }) {
     .join(' ');
   return (
     <section className="pr-pn" aria-label={t('Phase')}>
-      <div className="pr-ph">{t('Phase · {list}', { list: a?.loudness.channels.join('-') ?? '1-2' })}</div>
+      <div className="pr-ph">{t('Phase · {list}', { list: a?.loudness.channels.slice(0, 2).join('-') ?? '1-2' })}</div>
       <div className="pr-phase">
         <svg viewBox="0 0 120 120" role="img" aria-label={t('Goniometer')}>
           <path d="M60 4V116M4 60H116M18 18L102 102M102 18L18 102" stroke="#1a1d26" />

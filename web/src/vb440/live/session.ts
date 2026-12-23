@@ -5,6 +5,7 @@
 import { api } from '../../api';
 import { Hist } from '../audio/bs1770';
 import { Session, blockAt } from '../audio/demo-audio';
+import type { Loud } from '../../probe/parts';
 import type { Service } from '../demo';
 
 /** Ce que Probe mesure du son, à un instant. */
@@ -18,6 +19,8 @@ export interface LiveSound {
   truePeak: number | null;
   /** Corrélation L / R (−1 à +1). */
   phase: number | null;
+  /** Les programmes multicanaux, dans l'ordre des groupes affichés (aucun : une seule mesure). */
+  programmes: { loudness: Loud; phases: (number | null)[] }[];
 }
 
 /** Une valeur donnée telle quelle (pas d'histogramme : Probe intègre lui-même). */
@@ -42,10 +45,16 @@ export class LiveSession extends Session {
   constructor(svc: Service, now: number, sound: () => LiveSound | null) {
     super(svc, now);
     this.sound = sound;
-    this.loud.forEach((L) => {
-      L.hi = new Given(() => this.sound()?.integrated ?? null);
-      L.hs = new Given(() => this.sound()?.lra ?? null);
+    this.loud.forEach((L, gi) => {
+      L.hi = new Given(() => this.of(gi)?.integrated ?? null);
+      L.hs = new Given(() => this.of(gi)?.lra ?? null);
     });
+  }
+
+  /** La sonie d'un groupe : celle de son programme, sinon la mesure de la source. */
+  private of(gi: number): Loud | null {
+    const s = this.sound();
+    return s?.programmes[gi]?.loudness ?? s;
   }
 
   /** Reset : aussi la sonie intégrée et la LRA que Probe mesure (comme l'ancienne sonde). */
@@ -59,10 +68,11 @@ export class LiveSession extends Session {
   pump(now: number) {
     const end = blockAt(now);
     if (end - this.next > 600) this.next = end - 600;
-    const s = this.sound();
+    const all = this.groups.map((_, gi) => this.of(gi));
     while (this.next <= end) {
       const b = this.next;
       this.groups.forEach((_, gi) => {
+        const s = all[gi];
         const m = s?.momentary ?? NaN;
         const st = s?.shortTerm ?? NaN;
         this.mom[gi][b % this.mom[gi].length] = m;
@@ -92,9 +102,11 @@ export class LiveSession extends Session {
   }
 
   correlation(gi: number, pair: number): number | null {
+    const p = this.sound()?.programmes[gi];
+    if (p) return p.phases[pair] ?? null;
     const g = this.groups[gi];
     const [i, j] = g.pairs[pair];
-    // Probe mesure la phase de la première paire (L / R) seulement.
+    // Sans programme, Probe mesure la phase de la première paire (L / R) seulement.
     return g.names[i] === 'L' && g.names[j] === 'R' ? (this.sound()?.phase ?? null) : null;
   }
 }

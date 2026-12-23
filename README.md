@@ -6,7 +6,7 @@ La sonde et le générateur de mire des serveurs Strata, en appli à part derri�
   flux réseau, source NDI ou AES67, flux d'une autre appli) regardée et écoutée dans le
   navigateur, avec ses instruments : forme d'onde, vectorscope, vumètres calés sur le son
   entendu, sonie EBU R128, calage son / image canal par canal, réception IP (2022-7, débit,
-  délai RTP), données annexes (timecode, sous-titres CEA-608, AFD), EPG des flux TS.
+  délai RTP), données annexes (timecode, sous-titres CEA-608, CEA-708 et télétexte OP-47, AFD), EPG des flux TS.
 - **Le générateur de mire** : mires, cadran de synchro, bips calés, timecode ATC, sous-titres de
   test, incrustations placées à la souris ; vers une sortie SDI, un flux ST 2110 envoyé, une
   source NDI ou un flux MXL.

@@ -5,7 +5,8 @@
 // mesure ne donne pas reste « – ».
 import { causeText, ranked } from '../../probe/health';
 import type { Source, State } from '../../probe/parts';
-import { fmtBps, fmtDur, fmtIat, fmtPps, type Essence, type Flow, type FlowLive, type LogEvent, type Measure, type Role, type Service, type SvcLive } from '../demo';
+import { api } from '../../api';
+import { fmtBps, fmtDur, fmtIat, fmtPps, type CcLive, type Essence, type Flow, type FlowLive, type LogEvent, type Measure, type Role, type Service, type SvcLive } from '../demo';
 import type { Gm, Neighbor, PtpFeed, PtpIface, PtpStatus } from '../demo-net';
 import { keyOf } from '../sim';
 import { BIN, cmaxPeakAt, firstOnOf, flowFields, latencyMsAt, legOf, pairOf, pathDiffUsOf, indexOf, pfRowAt, rtpOffsetUsAt, timing21Of, troMsAt, vrxPeakAt, type LegMeas, type PacketsSnap } from './feeds/packets';
@@ -317,7 +318,7 @@ export function liveService(i: LiveInput): Service {
     get levels() {
       return heard();
     },
-    momentary: loud?.momentary ?? null, shortTerm: loud?.shortTerm ?? null, integrated: loud?.integrated ?? null, lra: loud?.lra ?? null, truePeak: loud?.truePeak ?? null, phase: st?.audio?.phase ?? null });
+    momentary: loud?.momentary ?? null, shortTerm: loud?.shortTerm ?? null, integrated: loud?.integrated ?? null, lra: loud?.lra ?? null, truePeak: loud?.truePeak ?? null, phase: st?.audio?.phase ?? null, programmes: st?.audio?.programmes ?? [] });
   const svcLive: SvcLive = {
     session(now) {
       return new LiveSession(svc, now, () => sounds.get(id) ?? null);
@@ -342,9 +343,10 @@ export function liveService(i: LiveInput): Service {
       if (!fl.length || fl.every((f) => lately(f.output) === null)) return null;
       return fl.reduce((a, f) => a + (lately(f.output) ?? 0), 0);
     },
-    captions() {
-      return st?.data?.captions ? (st.data.ccText ?? []).slice(-2) : null;
+    captions(_t, mode) {
+      return st?.data?.cc?.[mode]?.map((l) => l.text) ?? null;
     },
+    ccLog: (mode) => api<CcLive | null>('GET', `/api/analyze/captions?source=${encodeURIComponent(src.key)}&cc=${mode}`).catch(() => null),
     timecode() {
       return st?.data?.timecode ?? null;
     },
@@ -373,7 +375,7 @@ export function liveService(i: LiveInput): Service {
           transfer: 'sdr',
           gamut: '709',
           scene: 0,
-          cc: st?.data?.captions ? ['608'] : [],
+          cc: (['608', '708', 'op47'] as const).filter((c) => st?.data?.cc?.[c]),
           label: `${prefix} ${fmt ? `${fmt.h}${fmt.scan}${fmt.fps}` : '–'}`,
         }
       : undefined,

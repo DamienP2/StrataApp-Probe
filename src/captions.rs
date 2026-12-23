@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 /// Les caractères 608 qui diffèrent de l'ASCII (jeu de base).
-fn base_char(b: u8) -> char {
+pub fn base_char(b: u8) -> char {
     match b {
         0x2A => 'á',
         0x5C => 'é',
@@ -25,7 +25,7 @@ fn base_char(b: u8) -> char {
 }
 
 /// Les caractères spéciaux (0x11/0x19, 0x30-0x3F).
-fn special_char(b: u8) -> char {
+pub fn special_char(b: u8) -> char {
     const T: [char; 16] = [
         '®', '°', '½', '¿', '™', '¢', '£', '♪', 'à', ' ', 'è', 'â', 'ê', 'î', 'ô', 'û',
     ];
@@ -34,7 +34,7 @@ fn special_char(b: u8) -> char {
 
 /// Les caractères étendus (0x12/0x1A et 0x13/0x1B, 0x20-0x3F) : ils remplacent le caractère
 /// précédent.
-fn extended_char(first: u8, b: u8) -> char {
+pub fn extended_char(first: u8, b: u8) -> char {
     const A: [char; 32] = [
         'Á', 'É', 'Ó', 'Ú', 'Ü', 'ü', '‘', '¡', '*', '\'', '—', '©', '℠', '•', '“', '”', 'À', 'Â',
         'Ç', 'È', 'Ê', 'Ë', 'ë', 'Î', 'Ï', 'ï', 'Ô', 'Ù', 'ù', 'Û', '«', '»',
@@ -49,6 +49,13 @@ fn extended_char(first: u8, b: u8) -> char {
     } else {
         B[i]
     }
+}
+
+/// La rangée (1 à 15) et la colonne d'un préambule (PAC).
+pub fn pac(a: u8, b: u8) -> (u8, u8) {
+    const ROWS: [u8; 16] = [11, 0, 1, 2, 3, 4, 12, 13, 14, 15, 5, 6, 7, 8, 9, 10];
+    let row = ROWS[((a & 0x07) << 1 | (b >> 5) & 0x01) as usize].max(1);
+    (row, if b & 0x10 != 0 { (b >> 1 & 7) * 4 } else { 0 })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -153,11 +160,20 @@ impl Decoder {
                 (0x11, 0x20..=0x2f) => self.put(' '),
                 // Préambule (PAC) : la rangée.
                 (0x10..=0x17, 0x40..=0x7f) => {
-                    const ROWS: [u8; 16] = [11, 0, 1, 2, 3, 4, 12, 13, 14, 15, 5, 6, 7, 8, 9, 10];
-                    let r = ROWS[((a & 0x07) << 1 | (b >> 5) & 0x01) as usize];
-                    let row = if r == 0 { 1 } else { r };
+                    let (row, col) = pac(a, b);
                     if !matches!(self.mode, Mode::RollUp(_)) {
                         self.row = row;
+                    }
+                    let at = self.row.max(1);
+                    let line = self.target().entry(at).or_default();
+                    while line.chars().count() < col as usize {
+                        line.push(' ');
+                    }
+                }
+                // Tabulation : une à trois colonnes.
+                (0x17, 0x21..=0x23) => {
+                    for _ in 0x20..b {
+                        self.put(' ');
                     }
                 }
                 _ => {}
@@ -174,12 +190,18 @@ impl Decoder {
     }
 
     /// Le texte à l'écran, de haut en bas.
+    #[cfg(test)]
     pub fn text(&self) -> Vec<String> {
         self.shown
             .values()
-            .map(|l| l.trim_end().to_string())
+            .map(|l| l.trim().to_string())
             .filter(|l| !l.is_empty())
             .collect()
+    }
+
+    /// Le texte à l'écran, en place (rangées 1 à 15, colonnes 0 à 31).
+    pub fn lines(&self) -> Vec<crate::cc::Line> {
+        crate::cc::lines_of(self.shown.iter().map(|(r, t)| (*r, t.as_str())))
     }
 }
 
@@ -195,29 +217,43 @@ pub fn field1_pairs(sdid: u8, udw: &[u8]) -> Vec<(u8, u8)> {
             }
         }
         // CDP : identifiant 0x9669, longueur, cadence, drapeaux, compteur ; puis les sections.
-        0x01 if udw.len() >= 7 && udw[0] == 0x96 && udw[1] == 0x69 => {
-            let mut out = Vec::new();
-            let mut i = 7;
-            if udw[4] & 0x80 != 0 && udw.get(i) == Some(&0x71) {
-                i += 5; // la section timecode
-            }
-            if udw.get(i) == Some(&0x72) {
-                let n = (udw.get(i + 1).copied().unwrap_or(0) & 0x1f) as usize;
-                i += 2;
-                for k in 0..n {
-                    let Some(t) = udw.get(i + k * 3..i + k * 3 + 3) else {
-                        break;
-                    };
-                    let (valid, kind) = (t[0] & 0x04 != 0, t[0] & 0x03);
-                    if valid && kind == 0 {
-                        out.push((t[1], t[2]));
-                    }
-                }
-            }
-            out
-        }
+        0x01 => triplets(udw)
+            .filter(|t| t.0 == 0)
+            .map(|t| (t.1, t.2))
+            .collect(),
         _ => Vec::new(),
     }
+}
+
+/// Les octets DTVCC (CEA-708) d'un CDP : le début d'un paquet ou sa suite, puis deux octets.
+pub fn dtvcc_pairs(udw: &[u8]) -> Vec<(bool, u8, u8)> {
+    triplets(udw)
+        .filter(|t| t.0 >= 2)
+        .map(|t| (t.0 == 3, t.1, t.2))
+        .collect()
+}
+
+/// Les triplets valides d'un CDP : (type, octet, octet).
+fn triplets(udw: &[u8]) -> impl Iterator<Item = (u8, u8, u8)> + '_ {
+    let mut n = 0;
+    let mut i = 7;
+    if udw.len() >= 7 && udw[0] == 0x96 && udw[1] == 0x69 {
+        if udw[4] & 0x80 != 0 && udw.get(i) == Some(&0x71) {
+            i += 5; // la section timecode
+        }
+        if udw.get(i) == Some(&0x72) {
+            n = (udw.get(i + 1).copied().unwrap_or(0) & 0x1f) as usize;
+            i += 2;
+        }
+    }
+    udw.get(i..)
+        .unwrap_or_default()
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .take(n)
+        .filter(|t| t[0] & 0x04 != 0)
+        .map(|t| (t[0] & 0x03, t[1], t[2]))
 }
 
 // ---------- Des sous-titres de test (pour vérifier le décodeur) ----------

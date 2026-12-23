@@ -9,6 +9,7 @@ import { openContextMenu } from '@strata/ui';
 import { GAMUT_LABEL, LUT_LABEL, TRANSFER_LABEL, essenceTone, meter, videoCut, videoTorn, type Gamut, type Path, type Service, type Transfer } from './demo';
 import { createScene, type Look } from './scene';
 import { ccDebugLines } from './video/demo-video';
+import { ccOf, ccTime, useCcLive } from './cc-live';
 import { ListenBar } from './audio/ListenBar';
 import { T0, h32, onFrame, tcOf, useCanvas, useNow } from './sim';
 
@@ -37,23 +38,24 @@ export const CAPTIONS = [
 
 function Captions({ svc, mode, debug }: { svc: Service; mode: Cc; debug: boolean }) {
   const now = useNow(200);
-  if (mode === 'off' && !debug) return null;
   const k = Math.floor((now - T0) / 3500);
-  const lines = svc.live ? (svc.live.captions(now) ?? []) : CAPTIONS[k % CAPTIONS.length];
-  const shown = mode === '708' ? lines.map((l) => l.charAt(0) + l.slice(1).toLowerCase()) : lines;
+  const lines = svc.live ? (mode === 'off' ? [] : (svc.live.captions(now, mode) ?? [])) : CAPTIONS[k % CAPTIONS.length];
+  const log = useCcLive(svc, debug ? (mode === 'off' ? '608' : mode) : null);
+  if (mode === 'off' && !debug) return null;
+  const shown = mode === '708' && !svc.live ? lines.map((l) => l.charAt(0) + l.slice(1).toLowerCase()) : lines;
   return (
     <>
       {mode !== 'off' && (
         <div className={`vb-cc ${mode}`}>
-          {shown.map((l) => (
-            <span key={l}>{l}</span>
+          {shown.map((l, i) => (
+            <span key={i}>{l}</span>
           ))}
         </div>
       )}
-      {debug && !svc.live && (
+      {debug && (!svc.live || log) && (
         <div className="vb-cc-debug" aria-hidden>
           <i className="grid" />
-          <pre>{ccDebugLines(svc, now).join('\n')}</pre>
+          <pre>{(log ? log.rows.slice(0, 4).map((r) => `${ccTime(r)}  ${r.bytes}  ${r.text}`) : ccDebugLines(svc, now)).join('\n')}</pre>
         </div>
       )}
     </>
@@ -244,7 +246,7 @@ export function Monitor({ svc, path, view, setView, full, setFull, picture, noSi
           <div className="vb-pic">
             {picture ?? <canvas ref={cv} className="vb-pic-c" />}
             {v && cut && <div className="vb-nosig">{noSignalText ?? 'No signal'}</div>}
-            {v && !cut && <Captions svc={svc} mode={ccAvail(view.cc) ? view.cc : 'off'} debug={view.ccDebug} />}
+            {v && !cut && <Captions svc={svc} mode={ccOf(svc, view.cc)} debug={view.ccDebug} />}
             <div className="vb-tools">
               {v && hdr && (
                 <>
@@ -271,7 +273,7 @@ export function Monitor({ svc, path, view, setView, full, setFull, picture, noSi
                           key={c}
                           type="button"
                           role="menuitemradio"
-                          aria-checked={view.cc === c}
+                          aria-checked={ccOf(svc, view.cc) === c}
                           disabled={!ccAvail(c)}
                           className="st-menu-item"
                           onClick={() => {
@@ -280,7 +282,7 @@ export function Monitor({ svc, path, view, setView, full, setFull, picture, noSi
                           }}
                         >
                           {CC_LABEL[c]}
-                          {view.cc === c && <Check size={14} className="st-menu-side" />}
+                          {ccOf(svc, view.cc) === c && <Check size={14} className="st-menu-side" />}
                         </button>
                       ))}
                     </div>
