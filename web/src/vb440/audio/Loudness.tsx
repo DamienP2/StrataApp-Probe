@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { openContextMenu } from '@strata/ui';
 import type { Service } from '../demo';
+import { LAG, Layer, Pace, edge } from '../scroll';
 import { T0, clock, hhmmss, sim, useCanvas, useNow } from '../sim';
 import { dbfs } from './bs1770';
 import { blockAt, sessionOf, timeOfBlock } from './demo-audio';
@@ -51,9 +52,13 @@ const spanPos = (s: number) => Math.log(SPAN_MAX / s) / Math.log(SPAN_MAX / SPAN
 function Timeline({ svc, gi, cfg }: { svc: Service; gi: number; cfg: LoudCfg }) {
   const [hover, setHover] = useState<number | null>(null);
   const last = useRef('');
-  const ref = useCanvas((ctx, w, h, now, el) => {
-    const key = `${Math.floor(now / 100)}|${hover}|${cfg.span}|${cfg.scale}|${cfg.target}|${w}|${document.documentElement.dataset.theme}|${sessionOf(svc).loud[gi].marks.length}|${sessionOf(svc).next}|${gi}`;
-    if (key === last.current) return;
+  const [layer, pace] = useState<[Layer, Pace]>(() => [new Layer(), new Pace()])[0];
+  const ref = useCanvas((ctx, w, h, live, el) => {
+    const now = edge(live, LAG.loudness);
+    const fixed = `${hover}|${cfg.span}|${cfg.scale}|${cfg.target}|${w}|${h}|${document.documentElement.dataset.theme}|${sessionOf(svc).loud[gi].marks.length}|${gi}`;
+    if (sim.smooth && !pace.due(now, w / cfg.span / 1000, fixed)) return;
+    const key = sim.smooth ? '' : `${Math.floor(now / 100)}|${hover}|${cfg.span}|${cfg.scale}|${cfg.target}|${w}|${document.documentElement.dataset.theme}|${sessionOf(svc).loud[gi].marks.length}|${sessionOf(svc).next}|${gi}`;
+    if (key && key === last.current) return;
     last.current = key;
     const p = pal(el);
     const s = sessionOf(svc);
@@ -70,9 +75,9 @@ function Timeline({ svc, gi, cfg }: { svc: Service; gi: number; cfg: LoudCfg }) 
     const hHi = hOf(hi);
     const done = s.done(now);
     // Une colonne par pixel : le plus haut de la momentanée et du court terme.
-    for (let x = 0; x < w; x++) {
-      const b0 = blockAt(t0 + (x / w) * (t1 - t0));
-      const b1 = Math.min(done, blockAt(t0 + ((x + 1) / w) * (t1 - t0)));
+    const column = (ctx: CanvasRenderingContext2D, x: number, ta: number, tb: number) => {
+      const b0 = blockAt(ta);
+      const b1 = Math.min(done, blockAt(tb));
       let m = NaN;
       let st = NaN;
       for (let b = b0; b <= b1; b++) {
@@ -81,7 +86,7 @@ function Timeline({ svc, gi, cfg }: { svc: Service; gi: number; cfg: LoudCfg }) 
         if (!Number.isNaN(a) && !(a <= m)) m = a;
         if (!Number.isNaN(c) && !(c <= st)) st = c;
       }
-      if (Number.isNaN(m) || m === -Infinity) continue;
+      if (Number.isNaN(m) || m === -Infinity) return;
       const band = (hh: number, a: string, b: string, c: string) => {
         const g1 = Math.min(hh, hT);
         ctx.fillStyle = a;
@@ -100,7 +105,16 @@ function Timeline({ svc, gi, cfg }: { svc: Service; gi: number; cfg: LoudCfg }) 
       };
       band(hOf(m), p.okFill, p.warn, p.err);
       if (!Number.isNaN(st) && st > -Infinity) band(hOf(st), p.okDeep, alpha(p.warn, 0.75), alpha(p.err, 0.75));
-    }
+    };
+    if (sim.smooth) {
+      // Des colonnes calées sur le temps (pas sur le bord) : elles défilent sans changer de forme.
+      const col = (t1 - t0) / w;
+      const end = Math.ceil((t1 - T0) / col);
+      layer.paint(w + 1, h, `${end}|${s.next}|${fixed}`, (c) => {
+        for (let k = 0; k <= w; k++) column(c, k, T0 + (end - 1 - w + k) * col, T0 + (end - w + k) * col);
+      });
+      layer.put(ctx, -1 + (T0 + end * col - t1) / col, 0, [0, 0, w, h]);
+    } else for (let x = 0; x < w; x++) column(ctx, x, t0 + (x / w) * (t1 - t0), t0 + ((x + 1) / w) * (t1 - t0));
     // La ligne de cible au centre.
     ctx.fillStyle = alpha(p.panel, 0.5);
     ctx.fillRect(0, mid - 0.5, w, 1);
@@ -111,7 +125,7 @@ function Timeline({ svc, gi, cfg }: { svc: Service; gi: number; cfg: LoudCfg }) 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) {
-      const x = Math.round(xOf(t)) + 0.5;
+      const x = (sim.smooth ? xOf(t) : Math.round(xOf(t))) + 0.5;
       ctx.fillStyle = alpha(p.t1, 0.35);
       ctx.fillRect(x - 0.5, top, 1, h - top);
       ctx.fillStyle = p.t2;
@@ -249,13 +263,20 @@ const fmtITime = (ms: number) => {
 
 function Radar({ svc, gi, cfg, set }: { svc: Service; gi: number; cfg: LoudCfg; set: (p: Partial<LoudCfg>) => void }) {
   const last = useRef('');
-  const ref = useCanvas((ctx, w, h, now, el) => {
-    const key = `${Math.floor(now / 50)}|${cfg.radarQ}|${cfg.radarPeriod}|${cfg.scale}|${cfg.unit}|${cfg.target}|${w}|${h}|${document.documentElement.dataset.theme}|${sessionOf(svc).loud[gi].marks.length}|${sessionOf(svc).next}`;
-    if (key === last.current) return;
+  // Une source réelle : l'aiguille tourne à chaque image ; le tracé et les inscriptions, eux, ne
+  // changent qu'à chaque bloc de 100 ms.
+  const [under, over, pace] = useState<[Layer, Layer, Pace]>(() => [new Layer(), new Layer(), new Pace()])[0];
+  const ref = useCanvas((screen, w, h, live, el) => {
+    const now = edge(live, LAG.loudness);
+    const smooth = sim.smooth;
+    const fixed = `${cfg.radarQ}|${cfg.radarPeriod}|${cfg.scale}|${cfg.unit}|${cfg.target}|${document.documentElement.dataset.theme}|${sessionOf(svc).loud[gi].marks.length}|${gi}`;
+    if (smooth && !pace.due(now, (Math.min(w, h) * 0.455 * 2 * Math.PI) / (cfg.radarPeriod * 1000), `${fixed}|${w}|${h}`)) return;
+    const key = smooth ? '' : `${Math.floor(now / 50)}|${cfg.radarQ}|${cfg.radarPeriod}|${cfg.scale}|${cfg.unit}|${cfg.target}|${w}|${h}|${document.documentElement.dataset.theme}|${sessionOf(svc).loud[gi].marks.length}|${sessionOf(svc).next}`;
+    if (key && key === last.current) return;
     last.current = key;
     const p = pal(el);
     const s = sessionOf(svc);
-    ctx.clearRect(0, 0, w, h);
+    screen.clearRect(0, 0, w, h);
     const size = Math.min(w, h);
     const cx = w / 2;
     const cy = h / 2;
@@ -264,92 +285,103 @@ function Radar({ svc, gi, cfg, set }: { svc: Service; gi: number; cfg: LoudCfg; 
     const per = cfg.radarPeriod * 1000;
     const ang = (t: number) => (((t - T0) % per) / per) * Math.PI * 2;
     const [lo, hi] = range(cfg);
-    // Le fond : anneau extérieur, rayons, anneaux de l'échelle.
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = p.line2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = p.line;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R * 1.04, -Math.PI / 2 - 0.05, Math.PI * 1.5 - 0.05);
-    ctx.stroke();
-    for (let k = 0; k < 12; k++) {
-      const a = (k * Math.PI) / 6;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.sin(a) * rad(lo), cy - Math.cos(a) * rad(lo));
-      ctx.lineTo(cx + Math.sin(a) * R, cy - Math.cos(a) * R);
-      ctx.stroke();
-    }
-    for (const l of [lo, hi]) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, rad(l), 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    // Les mesures : 720 pas sur le tour ; devant l'aiguille, le tour précédent, estompé.
-    const q = cfg.radarQ;
     const N = 720;
     const done = s.done(now);
+    const paint = (l: Layer, draw: (ctx: CanvasRenderingContext2D) => void) => {
+      if (!smooth) return draw(screen);
+      l.paint(w, h, `${done}|${fixed}`, draw);
+      l.put(screen, 0, 0, [0, 0, w, h]);
+    };
+    // Le bord du tracé, et l'aiguille (au même endroit en DEMO).
     const tNow = timeOfBlock(done + 1);
-    const a0 = ang(tNow);
-    const start = tNow - (a0 / (Math.PI * 2)) * per;
-    const pts: { a: number; r: number; old: boolean }[] = [];
-    for (let i = 0; i <= N; i++) {
-      const a = (i / N) * Math.PI * 2;
-      let t = start + (i / N) * per;
-      const old = t > tNow;
-      if (old) t -= per;
-      const v = s.series(gi, q, blockAt(t));
-      pts.push({ a, r: Number.isNaN(v) ? 0 : rad(v), old });
-    }
-    const wedge = (filter: (o: boolean) => boolean, fill: string | CanvasGradient) => {
+    const tNeedle = smooth ? Math.max(tNow, now) : tNow;
+    paint(under, (ctx) => {
+      // Le fond : anneau extérieur, rayons, anneaux de l'échelle.
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = p.line2;
       ctx.beginPath();
-      let open = false;
-      for (let i = 0; i < pts.length; i++) {
-        const pt = pts[i];
-        if (!filter(pt.old) || pt.r <= 0) {
-          if (open) {
-            ctx.lineTo(cx, cy);
-            open = false;
-          }
-          continue;
-        }
-        const x = cx + Math.sin(pt.a) * pt.r;
-        const y = cy - Math.cos(pt.a) * pt.r;
-        if (!open) {
-          ctx.moveTo(cx, cy);
-          open = true;
-        }
-        ctx.lineTo(x, y);
-      }
-      if (open) ctx.lineTo(cx, cy);
-      ctx.fillStyle = fill;
-      ctx.fill();
-    };
-    const layer = (old: boolean, k: number) => {
-      // Chaque couleur dans son anneau : sous l'échelle, jusqu'à la cible, au-dessus, hors échelle.
-      const rings: [number, number, string][] = [
-        [0, rad(lo), p.okDeep],
-        [rad(lo), rad(cfg.target), p.okFill],
-        [rad(cfg.target), rad(hi), p.warn],
-        [rad(hi), R * 1.2, p.err],
-      ];
-      ctx.save();
-      ctx.globalAlpha = k;
-      for (const [r1, r2, col] of rings) {
-        if (r2 <= r1) continue;
-        ctx.save();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = p.line;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * 1.04, -Math.PI / 2 - 0.05, Math.PI * 1.5 - 0.05);
+      ctx.stroke();
+      for (let k = 0; k < 12; k++) {
+        const a = (k * Math.PI) / 6;
         ctx.beginPath();
-        ctx.arc(cx, cy, r2, 0, Math.PI * 2);
-        if (r1 > 0) ctx.arc(cx, cy, r1, 0, Math.PI * 2, true);
-        ctx.clip();
-        wedge((o) => o === old, col);
-        ctx.restore();
+        ctx.moveTo(cx + Math.sin(a) * rad(lo), cy - Math.cos(a) * rad(lo));
+        ctx.lineTo(cx + Math.sin(a) * R, cy - Math.cos(a) * R);
+        ctx.stroke();
       }
-      ctx.restore();
-    };
-    layer(true, 0.38);
-    layer(false, 1);
+      for (const l of [lo, hi]) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad(l), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Les mesures : 720 pas sur le tour ; devant l'aiguille, le tour précédent, estompé.
+      const q = cfg.radarQ;
+      const a0 = ang(tNow);
+      const start = tNow - (a0 / (Math.PI * 2)) * per;
+      const pts: { a: number; r: number; old: boolean }[] = [];
+      for (let i = 0; i <= N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        let t = start + (i / N) * per;
+        const old = t > tNow;
+        if (old) t -= per;
+        const v = s.series(gi, q, blockAt(t));
+        pts.push({ a, r: Number.isNaN(v) ? 0 : rad(v), old });
+      }
+      const wedge = (filter: (o: boolean) => boolean, fill: string | CanvasGradient) => {
+        ctx.beginPath();
+        let open = false;
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          if (!filter(pt.old) || pt.r <= 0) {
+            if (open) {
+              ctx.lineTo(cx, cy);
+              open = false;
+            }
+            continue;
+          }
+          const x = cx + Math.sin(pt.a) * pt.r;
+          const y = cy - Math.cos(pt.a) * pt.r;
+          if (!open) {
+            ctx.moveTo(cx, cy);
+            open = true;
+          }
+          ctx.lineTo(x, y);
+        }
+        if (open) ctx.lineTo(cx, cy);
+        ctx.fillStyle = fill;
+        ctx.fill();
+      };
+      const layer = (old: boolean, k: number) => {
+        // Chaque couleur dans son anneau : sous l'échelle, jusqu'à la cible, au-dessus, hors échelle.
+        const rings: [number, number, string][] = [
+          [0, rad(lo), p.okDeep],
+          [rad(lo), rad(cfg.target), p.okFill],
+          [rad(cfg.target), rad(hi), p.warn],
+          [rad(hi), R * 1.2, p.err],
+        ];
+        ctx.save();
+        ctx.globalAlpha = k;
+        for (const [r1, r2, col] of rings) {
+          if (r2 <= r1) continue;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cx, cy, r2, 0, Math.PI * 2);
+          if (r1 > 0) ctx.arc(cx, cy, r1, 0, Math.PI * 2, true);
+          ctx.clip();
+          wedge((o) => o === old, col);
+          ctx.restore();
+        }
+        ctx.restore();
+      };
+      layer(true, 0.38);
+      layer(false, 1);
+    });
+    const ctx = screen;
+    const a0 = ang(tNeedle);
     // L'estompage juste devant l'aiguille.
     const fade = ctx.createConicGradient(a0 - Math.PI / 2, cx, cy);
     fade.addColorStop(0, alpha(p.panel, 1));
@@ -395,28 +427,30 @@ function Radar({ svc, gi, cfg, set }: { svc: Service; gi: number; cfg: LoudCfg; 
     ctx.beginPath();
     ctx.arc(cx, cy, 2.2, 0, Math.PI * 2);
     ctx.fill();
-    // Les chiffres des anneaux, en haut.
-    const r = rel(cfg);
-    ctx.font = `500 ${Math.max(10, size * 0.032)}px Inter, system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    for (const l of [hi, cfg.target, lo]) {
-      ctx.fillStyle = l === cfg.target ? p.t1 : p.t2;
-      ctx.fillText(fmtL(l, 0, r), cx, cy - rad(l) + 3);
-    }
-    // Les inscriptions de l'anneau.
-    ctx.font = `500 ${Math.max(10, size * 0.034)}px Inter, system-ui, sans-serif`;
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'center';
-    const L = s.loud[gi];
-    const [iv, iu] = fmtITime(now - timeOfBlock(L.from));
-    const rt = R * 1.04 + size * 0.022;
-    ctx.fillStyle = p.t2;
-    drawArcText(ctx, `${iv}${iu} iTime`, cx, cy, rt, ARC.itime);
-    drawArcText(ctx, fmtSpan(cfg.radarPeriod), cx, cy, rt, ARC.period);
-    drawArcText(ctx, SCALE_LABEL[cfg.scale], cx, cy, rt, ARC.scale);
-    ctx.fillStyle = p.t3;
-    drawArcText(ctx, q === 'm' ? 'MOMENTARY' : 'SHORTTERM', cx, cy, rt, ARC.q, true);
+    paint(over, (ctx) => {
+      // Les chiffres des anneaux, en haut.
+      const r = rel(cfg);
+      ctx.font = `500 ${Math.max(10, size * 0.032)}px Inter, system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      for (const l of [hi, cfg.target, lo]) {
+        ctx.fillStyle = l === cfg.target ? p.t1 : p.t2;
+        ctx.fillText(fmtL(l, 0, r), cx, cy - rad(l) + 3);
+      }
+      // Les inscriptions de l'anneau.
+      ctx.font = `500 ${Math.max(10, size * 0.034)}px Inter, system-ui, sans-serif`;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      const L = s.loud[gi];
+      const [iv, iu] = fmtITime(now - timeOfBlock(L.from));
+      const rt = R * 1.04 + size * 0.022;
+      ctx.fillStyle = p.t2;
+      drawArcText(ctx, `${iv}${iu} iTime`, cx, cy, rt, ARC.itime);
+      drawArcText(ctx, fmtSpan(cfg.radarPeriod), cx, cy, rt, ARC.period);
+      drawArcText(ctx, SCALE_LABEL[cfg.scale], cx, cy, rt, ARC.scale);
+      ctx.fillStyle = p.t3;
+      drawArcText(ctx, cfg.radarQ === 'm' ? 'MOMENTARY' : 'SHORTTERM', cx, cy, rt, ARC.q, true);
+    });
   });
   // Des boutons posés sur les inscriptions de l'anneau.
   const btn = (deg: number, label: string, onClick: (e: MouseEvent) => void, wpct = 13) => {
@@ -477,8 +511,10 @@ function Numbers({ svc, gi, cfg, set }: { svc: Service; gi: number; cfg: LoudCfg
   const r = rel(cfg);
   const [, hi] = range(cfg);
   const unit = cfg.unit;
-  const tone = (v: number) => (Number.isNaN(v) ? '' : v > hi ? 'bad' : v > cfg.target + 1 ? 'warn' : '');
-  const iTone = I === null || I === -Infinity ? '' : I - cfg.target > 0.5 || I - cfg.target < -1 ? 'warn' : '';
+  // Une source réelle : la sonie est une information, sans couleur d'alerte.
+  const info = !!svc.live;
+  const tone = (v: number) => (info || Number.isNaN(v) ? '' : v > hi ? 'bad' : v > cfg.target + 1 ? 'warn' : '');
+  const iTone = info || I === null || I === -Infinity ? '' : I - cfg.target > 0.5 || I - cfg.target < -1 ? 'warn' : '';
   const n = (v: number) => (Number.isNaN(v) ? '–' : fmtL(v, 0, r));
   const [iv, iu] = fmtITime(now - timeOfBlock(L.from));
   const unitMenu = (e: MouseEvent) => {
@@ -520,7 +556,7 @@ function Numbers({ svc, gi, cfg, set }: { svc: Service; gi: number; cfg: LoudCfg
       </div>
       <div className="au-kv">
         <span>True peak</span>
-        <b className={tp > -1 ? 'warn' : ''}>{tp > -Infinity ? `${tp.toFixed(1)} dBTP` : '–'}</b>
+        <b className={!info && tp > -1 ? 'warn' : ''}>{tp > -Infinity ? `${tp.toFixed(1)} dBTP` : '–'}</b>
       </div>
       <hr />
       <div className="au-kv">

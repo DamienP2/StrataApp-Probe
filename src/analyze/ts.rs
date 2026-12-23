@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Recent, RECENT};
+use super::health::{JOIN, RECENT};
 
 const PKT: usize = 188;
 /// Le PCR compte à 27 MHz.
@@ -49,6 +49,11 @@ pub const CHECKS: [(&str, u8); 12] = [
     ("cat", 2),
 ];
 const N: usize = CHECKS.len();
+
+/// Les contrôles de priorité 1.
+pub fn first_priority_checks() -> impl Iterator<Item = &'static str> {
+    CHECKS.iter().filter(|(_, p)| *p == 1).map(|(id, _)| *id)
+}
 
 fn idx(id: &str) -> usize {
     CHECKS
@@ -113,7 +118,6 @@ pub struct Analyzer {
     programs: BTreeMap<u16, Program>,
     counts: [u64; N],
     last_at: [Option<Instant>; N],
-    recent: Recent<N>,
     packets: u64,
     /// Le temps du flux : le PCR d'un PID choisi, cumulé (s).
     clock_pid: Option<u16>,
@@ -137,7 +141,6 @@ impl Default for Analyzer {
             programs: BTreeMap::new(),
             counts: [0; N],
             last_at: [None; N],
-            recent: Recent::default(),
             packets: 0,
             clock_pid: None,
             clock_last: None,
@@ -622,11 +625,10 @@ impl Analyzer {
             p.mbps = p.second as f64 * (PKT * 8) as f64 / secs / 1e6;
             p.second = 0;
         }
-        let recent = self.recent.push(Instant::now(), self.counts);
-        self.snapshot(&recent)
+        self.snapshot()
     }
 
-    fn snapshot(&self, recent: &[u64; N]) -> Value {
+    fn snapshot(&self) -> Value {
         let stream_of = |pid: u16| {
             self.programs
                 .values()
@@ -687,7 +689,6 @@ impl Analyzer {
                 "id": id,
                 "priority": prio,
                 "total": self.counts[i],
-                "recent": recent[i],
                 "agoS": ago(i),
             })).collect::<Vec<_>>(),
         })
@@ -806,6 +807,7 @@ pub fn watch(
         }
         connected_once = true;
         let mut framer = Framer::default();
+        let joined = Instant::now();
         let mut tick = Instant::now();
         let mut idle = Instant::now();
         let error = loop {
@@ -838,7 +840,13 @@ pub fn watch(
                 *out.lock().unwrap() = v;
                 // Au journal : une ligne par contrôle et par minute au plus (le nombre d'erreurs
                 // depuis la précédente), pas une par seconde sur un flux abîmé.
+                // Pas les erreurs du branchement, ni celles d'un relais (un multiplex refait par le
+                // Core : elles ne disent rien de la source).
                 let now = a.first_priority();
+                if !original || joined.elapsed() < JOIN {
+                    before = now;
+                    continue;
+                }
                 for (i, ((id, n), (_, b))) in now.iter().zip(&before).enumerate() {
                     if n > b {
                         pending[i] += n - b;

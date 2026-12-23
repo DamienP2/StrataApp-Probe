@@ -269,6 +269,35 @@ impl Leg {
         }
     }
 
+    /// La lecture reprend après un arrêt : ni écart entre paquets ni perte de part et d'autre.
+    pub fn resume(&mut self) {
+        self.last_ns = None;
+        self.seq.resume();
+        self.candle.clear();
+        self.row.clear();
+        (self.sec, self.sec_agg, self.sec_packets) = (0, Agg::default(), 0);
+        (self.candle_t, self.row_t, self.row_seen, self.row_lost) = (0, 0, 0, 0);
+        self.frame.clear();
+        self.prev_last = None;
+    }
+
+    fn forgive_one(&mut self) {
+        if self.row_lost > 0 {
+            self.row_lost -= 1;
+        } else if let Some(r) = self.rows.back_mut() {
+            r.2 = r.2.saturating_sub(1);
+        }
+    }
+
+    /// Les pertes vues depuis `from` (ms) sont celles de la lecture de Probe.
+    pub fn forgive(&mut self, from: i64) {
+        self.row_lost = 0;
+        for r in self.rows.iter_mut().rev().take_while(|r| r.0 >= from) {
+            r.2 = 0;
+            r.3 &= !r.1.is_empty();
+        }
+    }
+
     fn roll_second(&mut self, sec: i64) {
         if self.sec != 0 {
             let a = self.sec_agg;
@@ -311,7 +340,9 @@ impl Leg {
 
     fn roll_row(&mut self, t: i64) {
         if self.row_t != 0 {
-            let cut = self.row_seen == 0;
+            // Un flux lent (quelques paquets par seconde) a des rangées vides sans être coupé.
+            let dense = self.pps_prev.is_some_and(|p| p >= 20.0);
+            let cut = self.row_seen == 0 && dense;
             self.rows.push_back((
                 self.row_t,
                 std::mem::take(&mut self.row),
@@ -324,7 +355,7 @@ impl Leg {
             // Les rangées sans paquet jusqu'à celle-ci : coupure.
             let mut k = self.row_t + ROW_MS;
             while k < t && self.rows.len() < ROWS_KEEP + 1 && t - k < 3_000 {
-                self.rows.push_back((k, Vec::new(), 0, true));
+                self.rows.push_back((k, Vec::new(), 0, dense));
                 k += ROW_MS;
             }
             while self.rows.len() > ROWS_KEEP {
@@ -348,8 +379,11 @@ impl Leg {
         if let Some(h) = h {
             self.ssrc = Some(h.ssrc);
             self.pt = Some(h.pt);
-            if let rtp::Seq::Gap(n) = self.seq.push(h.ssrc, h.seq) {
-                lost = n as u64;
+            match self.seq.push(h.ssrc, h.seq) {
+                rtp::Seq::Gap(n) => lost = n as u64,
+                // En désordre : la perte comptée plus tôt n'en était pas une.
+                rtp::Seq::Late => self.forgive_one(),
+                _ => {}
             }
         }
         let sec = ms.div_euclid(1000);
@@ -538,6 +572,7 @@ impl Leg {
         ctx: &Ctx,
         last21: Option<&Value>,
         cloud: bool,
+        from: Option<i64>,
     ) -> Value {
         let since = now_ms - window_s * 1000;
         // La seconde en cours compte aussi (un flux arrêté ne la clôt jamais).
@@ -572,14 +607,25 @@ impl Leg {
         let series: Vec<Value> = self
             .series
             .iter()
+            .skip(tail(&self.series, from, 500, |s| s[0] as i64))
             .filter(|s| s[0] as i64 >= now_ms - 120_000)
             .map(|s| json!([s[0] as i64, s[1], s[2], s[3]]))
             .collect();
         let candles: Vec<Value> = self
             .candles
             .iter()
+            .skip(tail(&self.candles, from, 500, |c| c[0] as i64))
             .filter(|c| c[0] as i64 >= now_ms - 120_000)
-            .map(|c| json!([c[0] as i64, c[1], c[2], c[3], c[4], c[5]]))
+            .map(|c| {
+                json!([
+                    c[0] as i64,
+                    r3(c[1]),
+                    r3(c[2]),
+                    r3(c[3]),
+                    r3(c[4]),
+                    r3(c[5])
+                ])
+            })
             .collect();
         let video = matches!(self.kind, Kind::Video20 | Kind::Video22);
         let rate = self.rate(ctx);
@@ -608,7 +654,7 @@ impl Leg {
                 "troDefaultMs": tf * r.tro_lines as f64 / r.total as f64 / 1e6,
                 "absolute": ctx.locked,
                 "last": last21,
-                "series": self.series21.iter().filter(|v| v[0].as_i64().unwrap_or(0) >= now_ms - 600_000).cloned().collect::<Vec<_>>(),
+                "series": self.series21.iter().skip(tail(&self.series21, from, 2_000, |v| v[0].as_i64().unwrap_or(0))).filter(|v| v[0].as_i64().unwrap_or(0) >= now_ms - 600_000).cloned().collect::<Vec<_>>(),
             })
         };
         let h = self.hdr;
@@ -643,12 +689,27 @@ impl Leg {
             let rows: Vec<Value> = self
                 .rows
                 .iter()
+                .skip(tail(&self.rows, from, 3_500, |r| r.0))
                 .map(|(t, s, l, c)| json!({ "t": t, "samples": s.iter().map(|x| (*x as f64 * 1000.0).round() / 1000.0).collect::<Vec<_>>(), "lost": l, "cut": c }))
                 .collect();
             v["cloud"] = json!({ "nominalUs": self.pps_prev.filter(|p| *p > 0.0).map(|p| 1e6 / p), "rowMs": ROW_MS, "rows": rows, "modes": modes(&self.rows) });
         }
         v
     }
+}
+
+/// Au millième.
+fn r3(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0
+}
+
+/// Où commence ce que la lecture d'avant (`from`) n'avait pas : ce qui date de moins de `margin` ms
+/// avant elle (une rangée se clôt après son début, une perte peut s'y corriger), et toujours les
+/// trois dernières valeurs (un flux lent ou arrêté clôt la sienne bien plus tard).
+fn tail<T>(l: &VecDeque<T>, from: Option<i64>, margin: i64, at: impl Fn(&T) -> i64) -> usize {
+    let Some(from) = from else { return 0 };
+    l.partition_point(|x| at(x) < from - margin)
+        .min(l.len().saturating_sub(3))
 }
 
 /// Les modes des écarts (en écarts nominaux) sur les dernières rangées : les classes de 0,05 qui
@@ -794,6 +855,75 @@ impl PathDiff {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La suite des courbes seulement, et toujours les dernières valeurs.
+    #[test]
+    fn only_what_is_new_is_sent_again() {
+        let l: VecDeque<i64> = (0..100).map(|k| k * 100).collect();
+        assert_eq!(tail(&l, None, 500, |x| *x), 0);
+        assert_eq!(tail(&l, Some(9_000), 500, |x| *x), 85);
+        assert_eq!(tail(&l, Some(60_000), 500, |x| *x), 97);
+        assert_eq!(tail(&VecDeque::new(), Some(9), 0, |x: &i64| *x), 0);
+    }
+
+    /// Un paquet en désordre n'est pas une perte ; la reprise après un arrêt n'en est pas une non
+    /// plus, et les pertes de la lecture de Probe se retirent.
+    #[test]
+    fn rows_show_what_the_flow_lost_only() {
+        let mut l = Leg::new(
+            "a",
+            "A",
+            0,
+            "239.0.0.1:5004",
+            "audio",
+            Some("2110-30".into()),
+        );
+        let ctx = Ctx {
+            locked: false,
+            raster: None,
+            rate: None,
+            sample: 1,
+        };
+        let ip = std::net::Ipv4Addr::LOCALHOST;
+        let u = Udp {
+            src_mac: [0; 6],
+            src: ip,
+            dst: ip,
+            sport: 1,
+            dport: 2,
+            ttl: 1,
+            dscp: 0,
+            payload: 0,
+        };
+        let push = |l: &mut Leg, seq: u16, ms: i64| {
+            let mut p = vec![0x80, 0x61, (seq >> 8) as u8, seq as u8];
+            p.extend([0, 0, 0, 0, 0, 0, 0, 9]);
+            p.extend([0u8; 288]);
+            l.push(&p, 300, &u, ms as u64 * 1_000_000, ms, &ctx);
+        };
+        let lost = |l: &Leg| l.row_lost + l.rows.iter().map(|r| r.2).sum::<u64>();
+        for k in 0..2_000u16 {
+            // 1 200 et 1 201 se croisent.
+            let seq = match k {
+                1_200 => 1_201,
+                1_201 => 1_200,
+                k => k,
+            };
+            push(&mut l, seq, 10_000 + k as i64);
+        }
+        assert_eq!(lost(&l), 0);
+        // Cinq paquets manquent.
+        push(&mut l, 2_005, 12_000);
+        assert_eq!(lost(&l), 5);
+        l.forgive(11_000);
+        assert_eq!(lost(&l), 0);
+        // Arrêt, puis reprise bien plus loin.
+        l.resume();
+        push(&mut l, 9_000, 40_000);
+        push(&mut l, 9_001, 40_001);
+        assert_eq!(lost(&l), 0);
+        assert!(l.rows.iter().all(|r| !r.3));
+    }
 
     #[test]
     fn path_differential_sign_and_first_on() {

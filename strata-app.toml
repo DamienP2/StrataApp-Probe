@@ -42,9 +42,9 @@ params = [{ id = "source", name = "Source", description = "clé de la source", e
 [[api.commands]]
 id = "clear-events"
 group = "Surveillance"
-name = "Vider le journal"
-description = "Efface le journal des défauts de la source."
-http = "POST /analyze/events/clear?source={source}"
+name = "Remettre à zéro les défauts"
+description = "Efface le journal de la source et repart de zéro pour ses pertes."
+http = "POST /analyze/zero?source={source}"
 params = [{ id = "source", name = "Source", description = "clé de la source", example = "stream-in/tf1" }]
 
 [[api.commands]]
@@ -81,7 +81,7 @@ params = [{ id = "source", name = "Source", description = "clé de la source", e
 id = "instrument-flows"
 group = "État"
 name = "Mesures par flux"
-description = "Mesures LIVE par flux et par chemin : paquets, pertes (intervalle et total), débit, délai RTP, PTP."
+description = "Mesures LIVE par flux et par chemin : paquets, pertes (intervalle, 5 minutes et total), débit, délai RTP, PTP."
 http = "GET /instrument/flows?source={source}"
 params = [{ id = "source", name = "Source", description = "clé de la source", example = "2110in/cam1" }]
 

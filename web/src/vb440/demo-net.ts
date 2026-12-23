@@ -3,7 +3,7 @@
 // Tout se déduit de l'horloge simulée, des incidents de demo.ts et d'un scénario PTP à graine :
 // une perte de paquet, une coupure ou une perte PTP change toutes les vues concernées.
 import { EPOCH, SEED, T0, clock, h32, hhmmss, keyOf, vnoise } from './sim';
-import { SERVICES, cutAt, eventsOf, iatUs, incidentsUntil, lostIn, signalSince, type Essence, type Flow, type LogEvent, type Role, type Service } from './demo';
+import { SERVICES, cutAt, eventsOf, iatUs, incidentsUntil, lostIn, countedFrom, signalSince, type Essence, type Flow, type LogEvent, type Role, type Service } from './demo';
 
 const NB = '\u202f';
 const ROLES: Role[] = ['Primary', 'Secondary'];
@@ -484,7 +484,7 @@ export type PathState = 'OK' | 'Errors' | 'No signal';
 export const ERR_WINDOW = 90_000;
 export function pathState(f: Flow, t: number): PathState {
   if (cutAt(f, t)) return 'No signal';
-  return lostIn(f, t - ERR_WINDOW, t) > 0 ? 'Errors' : 'OK';
+  return lostIn(f, countedFrom(f, t - ERR_WINDOW), t) > 0 ? 'Errors' : 'OK';
 }
 export interface Alarm {
   at: number;

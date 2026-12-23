@@ -4,7 +4,7 @@
 import type { ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Badge } from '@strata/ui';
-import { GAMUT_LABEL, TRANSFER_LABEL, essenceTone, flowBps, fmtBps, type Essence, type Flow, type Service } from './demo';
+import { GAMUT_LABEL, TRANSFER_LABEL, essenceTone, flowBps, fmtBps, logTone, type Essence, type Flow, type Service } from './demo';
 import { alarmsOf, gms, ifaces, dateTime, fmtNs, journalOf, pair, pathState, protection, ptpAt, ptpDelayNs, ptpOffsetNs } from './demo-net';
 import { hhmmss, useNow } from './sim';
 import './net.css';
@@ -159,7 +159,7 @@ export function StatusView({ svc, onEvents, extra }: { svc: Service; onEvents?: 
         <table className="vb-tbl vb-st-log">
           <tbody>
             {log.map((e, i) => (
-              <tr key={`${e.at}-${i}`} className={e.kind === 'PACKET_LOSS' || e.kind === 'SIGNAL_LOSS' || e.kind === 'PTP_LOSS' ? 'bad' : e.kind === 'PATH_LOSS' || e.kind === 'PTP_MASTER' ? 'warn' : ''}>
+              <tr key={`${e.at}-${i}`} className={logTone(e, e.kind === 'PACKET_LOSS' || e.kind === 'SIGNAL_LOSS' || e.kind === 'PTP_LOSS' ? 'bad' : e.kind === 'PATH_LOSS' || e.kind === 'PTP_MASTER' ? 'warn' : '')}>
                 <td className="t num">{hhmmss(e.at)}</td>
                 <td className="src">{e.flow}</td>
                 <td className="m">{e.msg}</td>

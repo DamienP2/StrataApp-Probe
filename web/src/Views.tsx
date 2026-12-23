@@ -6,7 +6,7 @@ import { LayoutGrid, Maximize2, Volume2 } from 'lucide-react';
 import { Badge, Dot, Empty, Flag, Segmented, Vu, openContextMenu, t, type MenuEntry } from '@strata/ui';
 import { usePoll } from './poll';
 import { Receiving, SrcLogo, enc, fmt, isIdle, sgn, typeOf, useSound, type Overview, type Source, type SourceStates } from './probe/parts';
-import { causeText, durShort, gravityOf, ranked } from './probe/health';
+import { causeText, durShort, ranked, toneOf } from './probe/health';
 import { useLive } from './probe/live';
 
 export interface Settings {
@@ -82,12 +82,12 @@ export function MosaicView({ sources, states, current, onSelect, onOpen, onMove,
   const [dragged, setDragged] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
   // Les défauts d'abord, puis les alertes (la plus longue d'abord), puis dans l'ordre des sources suivies.
-  const rank = (x: Overview['sources'][number]) => ({ error: 0, warn: 1, ok: 2 })[gravityOf(x.alarms)];
+  const rank = (x: Overview['sources'][number]) => ({ error: 0, warn: 1, ok: 2 })[toneOf(x.health)];
   const longest = (x: Overview['sources'][number]) => ranked(x.alarms)[0]?.s ?? 0;
   const all = sources.map((source): Tiled => ({ picture: false, levels: [], alarms: [], watched: false, ...over?.sources.find((x) => x.source.key === source.key), source })).sort((a, b) => rank(a) - rank(b) || longest(b) - longest(a) || keys.indexOf(a.source.key) - keys.indexOf(b.source.key));
-  const faulty = all.filter((x) => x.alarms.some((a) => a.level !== 'info'));
-  const nErr = all.filter((x) => gravityOf(x.alarms) === 'error').length;
-  const nWarn = all.filter((x) => gravityOf(x.alarms) === 'warn').length;
+  const faulty = all.filter((x) => toneOf(x.health) !== 'ok');
+  const nErr = all.filter((x) => x.health === 'error').length;
+  const nWarn = all.filter((x) => x.health === 'warn').length;
   const shown = filter === 'all' ? all : faulty;
   const lively = shown.filter((x) => wanted.includes(x.source.key)).slice(0, LIVE_TILES);
   return (
@@ -198,7 +198,7 @@ function Tile({ x, state, asleep, live, listening, sound, onSelect, onOpen, drag
   const url = (hasVideo && live) || listening ? `/api/analyze/live.mp4?source=${enc(x.source.key)}&w=480` : null;
   const lv = useLive(video, url, listening ? sound : quiet);
   const al = ranked(x.alarms);
-  const g = gravityOf(al);
+  const g = toneOf(x.health);
   const bad = g === 'error';
   const warn = g === 'warn';
   const alarm = al[0];
@@ -264,7 +264,7 @@ function Tile({ x, state, asleep, live, listening, sound, onSelect, onOpen, drag
         )}
       </div>
       <footer>
-        {isIdle(state) ? <i className="dot none" /> : <Dot tone={bad ? 'bad' : warn ? 'warn' : 'ok'} />}
+        {isIdle(state) || !x.health || x.health === 'idle' ? <i className="dot none" /> : <Dot tone={bad ? 'bad' : warn ? 'warn' : 'ok'} />}
         <SrcLogo s={x.source} size={16} />
         {/* Une source d'appli : « <appli> · <flux> », l'appli tient lieu de type. */}
         <b>{x.source.label}</b>

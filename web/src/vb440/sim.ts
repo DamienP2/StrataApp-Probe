@@ -20,15 +20,25 @@ let wall = performance.now();
 let paused = q.has('paused');
 /** LIVE, REPLAY : l'heure des mesures (le serveur, la position de lecture) remplace l'horloge simulée. */
 let follow: (() => number) | null = null;
+let buffered = false;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((f) => f());
 
 export const sim = {
   now: () => (follow ? follow() : paused ? base : base + (performance.now() - wall)),
   /** Les vues suivent l'heure des mesures réelles (null : l'horloge simulée de la DEMO). */
-  follow(f: (() => number) | null) {
+  follow(f: (() => number) | null, late = false) {
     follow = f;
+    buffered = !!f && late;
     notify();
+  },
+  /** Des mesures réelles : les courbes défilent en continu (la DEMO garde ses pas). */
+  get smooth() {
+    return follow !== null;
+  },
+  /** LIVE : les mesures arrivent après leur instant, les courbes gardent un petit retard constant. */
+  get buffered() {
+    return buffered;
   },
   get paused() {
     return paused;
@@ -186,9 +196,18 @@ export function useCanvas(draw: (ctx: CanvasRenderingContext2D, w: number, h: nu
     const ro = new ResizeObserver(size);
     ro.observe(cv);
     size();
-    return onFrame((now) => {
-      if (w > 0 && h > 0) fn.current(ctx, w, h, now, cv);
+    // Hors écran : rien n'est dessiné (l'onglet caché, lui, n'a pas de battement du tout).
+    let seen = true;
+    const io = new IntersectionObserver((e) => (seen = e[e.length - 1].isIntersecting));
+    io.observe(cv);
+    const off = onFrame((now) => {
+      if (seen && w > 0 && h > 0) fn.current(ctx, w, h, now, cv);
     });
+    return () => {
+      off();
+      io.disconnect();
+      ro.disconnect();
+    };
   }, []);
   return ref;
 }

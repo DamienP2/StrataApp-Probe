@@ -58,6 +58,8 @@ export interface FlowLive {
   cutAt(t: number): boolean;
   /** Paquets reçus dans [t0, t1) (null : pas de mesure). */
   packetsIn(t0: number, t1: number): number | null;
+  /** Remis à zéro à cet instant : les pertes d'avant ne comptent plus. */
+  zeroed?: number | null;
   measures(t: number): Measure[];
   signalSince(t: number): number | null;
   /** Le débit (bit/s) et les paquets par seconde à l'instant t, null sans mesure. */
@@ -65,7 +67,7 @@ export interface FlowLive {
   pps(t: number): number | null;
   /** Le délai RTP (ms) de la seconde, null sans mesure (ou sans PTP verrouillé). */
   latencyMs(t: number): number | null;
-  /** Les pertes comptées par le Core sur ce chemin (total), null sans mesure. */
+  /** Les pertes de ce chemin (cinq dernières minutes), null sans mesure. */
   lostTotal(t: number): number | null;
   // L'analyseur passif de Probe (l'arrivée de chaque paquet) ; null : pas de mesure.
   /** La case de 80 ms qui commence à t. */
@@ -90,7 +92,7 @@ export interface SvcLive {
   events(t: number): LogEvent[];
   /** La sortie reconstruite d'une essence a perdu des paquets dans [t0, t1). */
   unrecoveredIn(e: Essence, t0: number, t1: number): number;
-  /** Les pertes non rattrapées d'une essence (total), null sans mesure. */
+  /** Les pertes non rattrapées d'une essence (cinq dernières minutes), null sans mesure. */
   unrecoveredTotal(e: Essence, t: number): number | null;
   /** Les lignes de sous-titres affichées (null : aucune). */
   captions(t: number): string[] | null;
@@ -457,7 +459,15 @@ export const flowPps = (f: Flow, t: number): number | null => (f.live ? f.live.p
 
 /** OK ou Errors : une perte dans la fenêtre de l'historique de la ligne. */
 export function flowHasErrors(f: Flow, t: number, windowMs: number): boolean {
-  return lostIn(f, t - windowMs, t) > 0 || cutAt(f, t);
+  return lostIn(f, countedFrom(f, t - windowMs), t) > 0 || cutAt(f, t);
+}
+/** À partir de quand compter les pertes d'une fenêtre : pas avant la remise à zéro. */
+export const countedFrom = (f: Flow, t0: number) => Math.max(t0, f.live?.zeroed ?? -Infinity);
+/** Un chemin en erreur : rouge, sauf si l'autre a tout rattrapé (2022-7). */
+export function flowTone(svc: Service, f: Flow, t: number, windowMs: number): 'ok' | 'warn' | 'bad' {
+  if (!flowHasErrors(f, t, windowMs)) return 'ok';
+  if (!svc.live || !svc.flows.some((x) => x !== f && x.name === f.name && x.essence === f.essence && !cutAt(x, t))) return 'bad';
+  return svc.live.unrecoveredIn(f.essence, countedFrom(f, t - windowMs), t) > 0 ? 'bad' : 'warn';
 }
 
 // ---------- L'état d'une essence, vu du moniteur ----------
@@ -470,13 +480,14 @@ export function essenceTone(svc: Service, e: Essence, path: Path, t: number): To
   if (!pick.length) return 'bad';
   const cut = pick.map((f) => cutAt(f, t));
   if (cut.every(Boolean)) return 'bad';
-  const lost = pick.map((f) => lostIn(f, t - RECENT, t) > 0);
+  const lost = pick.map((f) => lostIn(f, countedFrom(f, t - RECENT), t) > 0);
   if (path === 'Auto') {
     if (pick.length > 1 && (svc.live ? svc.live.unrecoveredIn(e, t - RECENT, t) > 0 : commonLoss(pick, t - RECENT, t))) return 'bad';
     if (pick.length === 1 && lost[0]) return 'bad';
     return lost.some(Boolean) || cut.some(Boolean) ? 'warn' : 'ok';
   }
-  return lost[0] ? 'warn' : 'ok';
+  // Un seul réseau : rien n'a rattrapé la perte.
+  return lost[0] ? (svc.live && fl.length === 1 ? 'bad' : 'warn') : 'ok';
 }
 /** Une perte au même instant sur tous les chemins : la sortie reconstruite est atteinte. */
 function commonLoss(fl: Flow[], t0: number, t1: number): boolean {
@@ -536,7 +547,12 @@ export interface LogEvent {
   flow: string;
   msg: string;
   kind: string;
+  /** La gravité dite par le serveur (LIVE). */
+  level?: 'info' | 'warn' | 'error';
 }
+
+/** La couleur d'une ligne du journal : la gravité du serveur, sinon (DEMO) selon l'événement. */
+export const logTone = (e: LogEvent, demo: '' | 'warn' | 'bad'): string => (e.level ? { info: '', warn: 'warn', error: 'bad' }[e.level] : demo);
 
 /** Le journal d'un service jusqu'à t : arrivée des flux, formats, pertes, coupures, reprises. */
 export function eventsOf(svc: Service, t: number): LogEvent[] {

@@ -27,7 +27,7 @@ use std::{
     collections::HashMap,
     net::Ipv4Addr,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
@@ -125,6 +125,8 @@ struct State {
 pub struct Monitor {
     cfg: Mutex<Config>,
     changed: AtomicBool,
+    /// Combien attendent l'état pour le lire.
+    readers: AtomicU32,
     stop: AtomicBool,
     pub done: AtomicBool,
     seen: Mutex<Instant>,
@@ -137,8 +139,9 @@ impl Monitor {
         Arc::new(Monitor {
             cfg: Mutex::new(Config::default()),
             changed: AtomicBool::new(true),
+            readers: AtomicU32::new(0),
             stop: AtomicBool::new(false),
-            done: AtomicBool::new(false),
+            done: AtomicBool::new(true),
             seen: Mutex::new(Instant::now()),
             state: Mutex::new(State {
                 legs: Vec::new(),
@@ -157,6 +160,12 @@ impl Monitor {
         })
     }
 
+    /// Ses courbes (deux minutes) disent encore quelque chose.
+    pub fn worth_keeping(&self) -> bool {
+        !self.stop.load(Ordering::Relaxed)
+            && self.seen.lock().unwrap().elapsed() < Duration::from_secs(120)
+    }
+
     pub fn touch(&self) {
         *self.seen.lock().unwrap() = Instant::now();
     }
@@ -173,8 +182,15 @@ impl Monitor {
         self.stop.store(true, Ordering::Relaxed);
     }
 
-    /// Le fil de lecture.
+    /// Le fil de lecture (démarré, ou repris après un arrêt : les courbes gardent un trou).
     pub fn spawn(self: &Arc<Self>, key: &str) {
+        self.touch();
+        {
+            let mut st = self.state.lock().unwrap();
+            st.legs.iter_mut().for_each(Leg::resume);
+            st.pairs.clear();
+        }
+        self.changed.store(true, Ordering::Relaxed);
         let me = self.clone();
         let _ = std::thread::Builder::new()
             .name(format!("pkt-{key}"))
@@ -265,11 +281,17 @@ impl Monitor {
                 std::thread::sleep(Duration::from_millis(200));
                 continue;
             };
+            // L'attente se fait sans tenir l'état : ceux qui le lisent (les courbes) passent aussitôt.
+            r.wait(50);
+            let t0 = Instant::now();
+            while self.readers.load(Ordering::Relaxed) > 0 && t0.elapsed().as_millis() < 5 {
+                std::thread::sleep(Duration::from_micros(100));
+            }
             let cfg = self.cfg.lock().unwrap().clone();
             let sample = self.state.lock().unwrap().sample;
             let ctx = self.ctx(&cfg, sample);
             let mut st = self.state.lock().unwrap();
-            let res = r.poll(50, |p| st.packet(&p, tai, &ctx));
+            let res = r.poll(0, |p| st.packet(&p, tai, &ctx));
             if let Err(e) = res {
                 st.error = Some(e);
                 drop(st);
@@ -281,7 +303,13 @@ impl Monitor {
             let now = now_ms();
             if now - st.tick >= 1000 {
                 st.tick = now;
-                st.drops += r.drops().unwrap_or(0);
+                // Des paquets que Probe n'a pas pu lire à temps (sa file pleine) : les trous de cette
+                // seconde sont les siens, pas ceux du flux.
+                let missed = r.drops().unwrap_or(0);
+                st.drops += missed;
+                if missed > 0 {
+                    st.legs.iter_mut().for_each(|l| l.forgive(now - 1_500));
+                }
                 for i in 0..st.legs.len() {
                     if let Some(v) = st.legs[i].tick21(now, &ctx) {
                         st.last21.insert(i, v);
@@ -314,10 +342,19 @@ impl Monitor {
         }
     }
 
-    /// Ce que l'analyseur mesure (`cloud` : le flux dont on veut le nuage Packet Flow).
-    pub fn snapshot(&self, window_s: i64, cloud: Option<&str>) -> Value {
+    /// L'état, pour le lire : le fil de lecture laisse la place.
+    fn look(&self) -> std::sync::MutexGuard<'_, State> {
+        self.readers.fetch_add(1, Ordering::Relaxed);
+        let g = self.state.lock().unwrap();
+        self.readers.fetch_sub(1, Ordering::Relaxed);
+        g
+    }
+
+    /// Ce que l'analyseur mesure (`cloud` : le flux dont on veut le nuage Packet Flow ; `since` :
+    /// seulement la suite des courbes).
+    pub fn snapshot(&self, window_s: i64, cloud: Option<&str>, since: Option<i64>) -> Value {
         let cfg = self.cfg.lock().unwrap().clone();
-        let st = self.state.lock().unwrap();
+        let st = self.look();
         let ctx = self.ctx(&cfg, st.sample);
         let now = now_ms();
         let legs: Vec<Value> = st
@@ -325,7 +362,7 @@ impl Monitor {
             .iter()
             .enumerate()
             .map(|(i, l)| {
-                let mut v = l.snapshot(now, window_s, &ctx, st.last21.get(&i), cloud == Some(l.flow.as_str()));
+                let mut v = l.snapshot(now, window_s, &ctx, st.last21.get(&i), cloud == Some(l.flow.as_str()), since);
                 let core = cfg.core_active.contains(&(l.flow.clone(), l.path));
                 let blind = cfg.blind.iter().find(|(p, _)| *p == l.path).map(|b| b.1.clone());
                 v["state"] = json!(if v["seen"] == true {
@@ -357,6 +394,7 @@ impl Monitor {
             "at": now,
             "since": self.started,
             "windowS": window_s,
+            "partial": since.is_some(),
             "ptpLocked": cfg.locked,
             "timestamps": st.hw.map(|h| if h { "hardware" } else { "kernel" }),
             "localDrops": st.drops,
@@ -370,7 +408,7 @@ impl Monitor {
     /// Les données (ANC, audio, ST 2110-41, JPEG XS) par flux et chemin.
     pub fn essences(&self, profile: &str) -> Value {
         let cfg = self.cfg.lock().unwrap().clone();
-        let st = self.state.lock().unwrap();
+        let st = self.look();
         let now = now_ms();
         let rate = cfg.video.frames;
         let lines = cfg
@@ -781,7 +819,7 @@ mod tests {
             }
         }
         std::thread::sleep(Duration::from_millis(1200));
-        let v = m.snapshot(60, Some("a1"));
+        let v = m.snapshot(60, Some("a1"), None);
         m.stop();
         let l = &v["legs"][0];
         assert_eq!(l["packets"], 299, "{v}");
@@ -870,7 +908,7 @@ mod tests {
             }
         }
         std::thread::sleep(Duration::from_millis(1300));
-        let v = m.snapshot(60, Some("v1"));
+        let v = m.snapshot(60, Some("v1"), None);
         let e = m.essences("TECH_SPECS");
         m.stop();
         let n = (frames * per) as u64;

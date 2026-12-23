@@ -73,6 +73,11 @@ pub struct SeqTrack {
 }
 
 impl SeqTrack {
+    /// La lecture a été interrompue : la suite repart du prochain paquet.
+    pub fn resume(&mut self) {
+        self.max = None;
+    }
+
     pub fn push(&mut self, ssrc: u32, seq: u16) -> Seq {
         self.received += 1;
         if self.ssrc.is_some_and(|s| s != ssrc) {

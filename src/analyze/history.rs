@@ -13,6 +13,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 
+use super::health::level_of;
+
 /// Dix minutes, une mesure par seconde.
 pub const SPAN: usize = 600;
 /// Les pas résumés (s) : 1 h, 6 h et 24 h en `STEPS_LEN` valeurs.
@@ -55,11 +57,11 @@ pub struct Event {
     pub args: Value,
 }
 
-/// Un défaut qui commence et finit : un événement à chaque bout, la durée à la fin.
+/// Un état qui commence et finit : un événement à chaque bout, la durée à la fin. Sa gravité est
+/// celle de son code (`health::level_of`).
 #[derive(Default)]
 struct Watch {
     since: Option<i64>,
-    level: Option<Level>,
     /// Les détails du début (repris à la fin : « silence sur 7-8 » … « revenu sur 7-8 »).
     args: Value,
 }
@@ -237,7 +239,8 @@ impl History {
         if let Some(l) = self.last {
             self.fine
                 .gap((t - l - 1).clamp(0, SPAN as i64) as usize, SPAN);
-        } else if self.ok_since.is_none() && !self.watches.values().any(|w| w.since.is_some()) {
+        }
+        if self.ok_since.is_none() && !self.faulty() {
             self.ok_since = Some(t * 1000);
         }
         self.fine.push(values, state, SPAN);
@@ -247,7 +250,28 @@ impl History {
         self.last = Some(t);
     }
 
-    pub fn event(&mut self, t: i64, level: Level, code: &'static str, args: Value) {
+    /// Un défaut (erreur ou avertissement) est en cours.
+    fn faulty(&self) -> bool {
+        self.levels().any(|l| l != Level::Info)
+    }
+
+    /// La gravité de chaque état en cours.
+    pub fn levels(&self) -> impl Iterator<Item = Level> + '_ {
+        self.watches
+            .iter()
+            .filter(|(_, w)| w.since.is_some())
+            .map(|(code, _)| level_of(code))
+    }
+
+    /// L'analyse reprend après un arrêt : ce qui était en cours alors n'est plus connu (sans
+    /// événement : l'arrêt n'est pas un défaut), les courbes gardent un trou.
+    pub fn resume(&mut self) {
+        self.watches.values_mut().for_each(|w| w.since = None);
+        self.ok_since = None;
+    }
+
+    pub fn event(&mut self, t: i64, code: &'static str, args: Value) {
+        let level = level_of(code);
         self.next_id += 1;
         self.events.push_back(Event {
             id: self.next_id,
@@ -262,22 +286,13 @@ impl History {
     }
 
     /// Un défaut suivi : `code` quand il commence, `end` (avec sa durée en s) quand il finit.
-    pub fn watch(
-        &mut self,
-        t: i64,
-        on: bool,
-        level: Level,
-        code: &'static str,
-        end: &'static str,
-        args: Value,
-    ) {
+    pub fn watch(&mut self, t: i64, on: bool, code: &'static str, end: &'static str, args: Value) {
         let w = self.watches.entry(code).or_default();
         match (on, w.since) {
             (true, None) => {
                 w.since = Some(t);
-                w.level = Some(level);
                 w.args = args.clone();
-                self.event(t, level, code, args);
+                self.event(t, code, args);
             }
             (false, Some(s)) => {
                 w.since = None;
@@ -289,8 +304,8 @@ impl History {
                     }
                     _ => a = json!({ "s": secs }),
                 }
-                self.event(t, Level::Info, end, a);
-                if !self.watches.values().any(|w| w.since.is_some()) {
+                self.event(t, end, a);
+                if level_of(code) != Level::Info && !self.faulty() {
                     self.ok_since = Some(t);
                 }
             }
@@ -307,23 +322,27 @@ impl History {
 
     /// Depuis quand (ms) la source est sans défaut ; None : un défaut est en cours.
     pub fn ok_since(&self) -> Option<i64> {
-        if self.watches.values().any(|w| w.since.is_some()) {
+        if self.faulty() {
             None
         } else {
             self.ok_since
         }
     }
 
-    /// Les défauts en cours (le plus grave d'abord) : code, niveau, depuis quand (s), détails.
+    /// Ce qui est en cours (le plus grave d'abord) : code, niveau, depuis quand (s), détails.
     pub fn active(&self, now: i64) -> Vec<Value> {
         let mut v: Vec<(&&'static str, &Watch)> = self
             .watches
             .iter()
             .filter(|(_, w)| w.since.is_some())
             .collect();
-        v.sort_by_key(|(_, w)| if w.level == Some(Level::Error) { 0 } else { 1 });
+        v.sort_by_key(|(code, _)| match level_of(code) {
+            Level::Error => 0,
+            Level::Warn => 1,
+            Level::Info => 2,
+        });
         v.into_iter()
-            .map(|(code, w)| json!({ "code": code, "level": w.level, "s": ((now - w.since.unwrap_or(now)) as f64 / 1000.0).round(), "args": w.args }))
+            .map(|(code, w)| json!({ "code": code, "level": level_of(code), "s": ((now - w.since.unwrap_or(now)) as f64 / 1000.0).round(), "args": w.args }))
             .collect()
     }
 
@@ -461,34 +480,26 @@ mod tests {
     #[test]
     fn a_fault_has_a_start_and_an_end() {
         let mut h = History::default();
-        h.watch(1_000, true, Level::Warn, "black", "blackEnd", json!({}));
-        h.watch(1_500, true, Level::Warn, "black", "blackEnd", json!({}));
-        h.watch(3_500, false, Level::Warn, "black", "blackEnd", json!({}));
+        h.watch(1_000, true, "legLoss", "legLossEnd", json!({}));
+        h.watch(1_500, true, "legLoss", "legLossEnd", json!({}));
+        h.watch(3_500, false, "legLoss", "legLossEnd", json!({}));
         h.watch(
             4_000,
             true,
-            Level::Warn,
-            "silence",
-            "silenceEnd",
+            "lost",
+            "lostEnd",
             json!({ "channels": [7, 8] }),
         );
-        h.watch(
-            5_000,
-            false,
-            Level::Warn,
-            "silence",
-            "silenceEnd",
-            json!({ "channels": [] }),
-        );
+        h.watch(5_000, false, "lost", "lostEnd", json!({ "channels": [] }));
         assert_eq!(
             h.view(10)["events"][0]["args"],
             json!({ "channels": [7, 8], "s": 1.0 })
         );
         let v = h.view(10);
         assert_eq!(v["total"], 4);
-        assert_eq!(v["events"][2]["code"], "blackEnd");
+        assert_eq!(v["events"][2]["code"], "legLossEnd");
         assert_eq!(v["events"][2]["args"]["s"], 2.5);
-        assert_eq!(v["warnings"], 2);
+        assert_eq!((&v["warnings"], &v["errors"]), (&json!(1), &json!(1)));
     }
 
     #[test]
@@ -566,8 +577,8 @@ mod tests {
     fn long_views_keep_the_events_of_their_time() {
         let mut h = History::default();
         h.sample(10_000, &[], 0);
-        h.event(5_000_000, Level::Error, "unrecovered", json!({}));
-        h.event(15_000_000, Level::Warn, "loss", json!({}));
+        h.event(5_000_000, "unrecovered", json!({}));
+        h.event(15_000_000, "ts", json!({}));
         h.sample(10_000 + 2 * 3600, &[], 0);
         let v = h.view_range(3600);
         assert_eq!(v["total"], 1);
@@ -581,26 +592,49 @@ mod tests {
         let mut h = History::default();
         h.sample(100, &[], 0);
         assert_eq!(h.ok_since(), Some(100_000));
-        h.watch(150_000, true, Level::Warn, "black", "blackEnd", json!({}));
-        h.watch(
-            151_000,
-            true,
-            Level::Error,
-            "silence",
-            "silenceEnd",
-            json!({}),
-        );
+        h.watch(150_000, true, "legLoss", "legLossEnd", json!({}));
+        h.watch(151_000, true, "lost", "lostEnd", json!({}));
         assert_eq!(h.ok_since(), None);
-        h.watch(160_000, false, Level::Warn, "black", "blackEnd", json!({}));
+        h.watch(160_000, false, "legLoss", "legLossEnd", json!({}));
         assert_eq!(h.ok_since(), None);
-        h.watch(
-            170_000,
-            false,
-            Level::Error,
-            "silence",
-            "silenceEnd",
-            json!({}),
-        );
+        h.watch(170_000, false, "lost", "lostEnd", json!({}));
         assert_eq!(h.ok_since(), Some(170_000));
+    }
+
+    #[test]
+    fn what_the_picture_shows_is_only_information() {
+        let mut h = History::default();
+        h.sample(100, &[], 0);
+        for code in [
+            "black",
+            "frozen",
+            "silence",
+            "gamut",
+            "loudness",
+            "ptpUnlocked",
+        ] {
+            h.watch(101_000, true, code, "end", json!({}));
+        }
+        assert_eq!(h.ok_since(), Some(100_000), "la source reste sans défaut");
+        assert!(h.active(102_000).iter().all(|a| a["level"] == "info"));
+        let v = h.view(10);
+        assert_eq!((&v["errors"], &v["warnings"]), (&json!(0), &json!(0)));
+    }
+
+    #[test]
+    fn a_pause_leaves_a_hole_and_is_not_a_fault() {
+        let mut h = History::default();
+        h.sample(100, &[("mbps", Some(1.0))], 0);
+        h.watch(100_500, true, "lost", "lostEnd", json!({}));
+        h.resume();
+        h.sample(160, &[("mbps", Some(2.0))], 0);
+        let v = h.view(10);
+        assert_eq!(v["length"], 61);
+        assert_eq!(v["series"]["mbps"][0], 1.0);
+        assert_eq!(v["series"]["mbps"][30], Value::Null);
+        assert_eq!(v["series"]["mbps"][60], 2.0);
+        assert_eq!(v["total"], 1, "le journal d'avant, sans rien de plus");
+        assert!(h.active(160_000).is_empty());
+        assert_eq!(h.ok_since(), Some(160_000));
     }
 }

@@ -38,6 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::analyze::health::{Ledger, Reader};
 use crate::{blocking, user::User, ApiResult, App};
 
 /// La fenêtre des jauges par défaut, et ce qu'on garde (s).
@@ -66,7 +67,6 @@ fn now_ms() -> i64 {
 #[derive(Default)]
 struct LegTrack {
     packets: CounterTrack,
-    lost: CounterTrack,
     mbps: Gauge,
     pps: Gauge,
 }
@@ -74,11 +74,6 @@ struct LegTrack {
 #[derive(Default)]
 struct FlowTrack {
     legs: [LegTrack; 2],
-    lost: CounterTrack,
-    unrecovered: CounterTrack,
-    wrong_ssrc: CounterTrack,
-    wrong_pt: CounterTrack,
-    duplicates: CounterTrack,
     delay: Gauge,
     since: Option<i64>,
 }
@@ -92,6 +87,8 @@ struct Track {
     ok_at: Option<i64>,
     prev_ok: Option<i64>,
     snap: Value,
+    /// Les pertes déjà vues (les compteurs sont ceux de la source, `Ledger`).
+    seen: Reader,
 }
 
 /// L'essence d'un flux du Core (`video`, `audio`, `anc`).
@@ -130,11 +127,25 @@ fn stats(s: Stats) -> Value {
 }
 
 impl Track {
+    /// Le suivi reprend après un arrêt : les jauges gardent un trou, les compteurs repartent de la
+    /// prochaine lecture.
+    fn resume(&mut self) {
+        self.ok_at = None;
+        self.seen = Reader::default();
+        for f in self.flows.values_mut() {
+            f.since = None;
+            f.legs
+                .iter_mut()
+                .for_each(|l| l.packets = CounterTrack::default());
+        }
+    }
+
     /// Une lecture du Core (`st` : son état de la source, None : pas de réponse), à `t` (ms).
-    /// `window_ms` : la fenêtre des jauges.
+    /// `window_ms` : la fenêtre des jauges ; `l` : les compteurs de la source, déjà à jour.
     fn read(
         &mut self,
         st: Option<&Value>,
+        l: &Ledger,
         t: i64,
         window_ms: i64,
         video_rate: Option<Value>,
@@ -149,6 +160,21 @@ impl Track {
         self.ok_at = Some(t);
         let ptp = &st["ptp"];
         let locked = ptp["locked"].as_bool().unwrap_or(false);
+        let at = Instant::now();
+        let seen = &mut self.seen;
+        let mut lossy = |id: &str, name: &str, on: bool| -> Counter {
+            if !on {
+                return Counter::default();
+            }
+            let interval = seen.next(l, id, name);
+            let (recent, total) = l.pair(at, id, name);
+            Counter {
+                interval,
+                total,
+                recent,
+                reset: false,
+            }
+        };
         let f64of = |v: &Value| v.as_f64();
         self.offset.push(t, f64of(&ptp["offsetNs"]), keep);
         self.path_delay.push(t, f64of(&ptp["pathDelayNs"]), keep);
@@ -169,6 +195,9 @@ impl Track {
             let roles = ["Primary", "Secondary"];
             let n_legs = if dual { 2 } else { 1 };
             let mut any_packets = false;
+            // La sortie : ce qu'aucun chemin n'a apporté. Sur un seul réseau aussi : le Core compte
+            // dans `lost` les paquets en désordre, qui ne manquent pas.
+            let output = lossy(&id, "unrecovered", has_io);
             for i in 0..n_legs {
                 let leg = legs_io.get(i);
                 let lt = &mut tr.legs[i];
@@ -182,15 +211,11 @@ impl Track {
                             None
                         }
                     }));
-                let lo = lt
-                    .lost
-                    .read(leg.and_then(|l| l["lost"].as_u64()).or_else(|| {
-                        if i == 0 && !dual {
-                            u("lost")
-                        } else {
-                            None
-                        }
-                    }));
+                let lo = if dual {
+                    lossy(&id, ["redLost", "blueLost"][i], has_io)
+                } else {
+                    output
+                };
                 let mbps = leg.and_then(|l| l["mbps"].as_f64()).or_else(|| {
                     if !dual {
                         io["mbps"].as_f64()
@@ -221,11 +246,6 @@ impl Track {
                     "pps": stats(lt.pps.stats(t, window_ms)),
                 }));
             }
-            let lost = tr.lost.read(u("lost"));
-            let unrec = tr.unrecovered.read(u("unrecovered"));
-            // La sortie (après 2022-7) : en redondance, ce qu'aucun chemin n'a apporté ; sinon les
-            // pertes du seul chemin.
-            let output = if dual { unrec } else { lost };
             let signal = has_io && running && any_packets;
             if signal {
                 tr.since.get_or_insert(t);
@@ -249,9 +269,9 @@ impl Track {
                 "signalSince": tr.since,
                 "paths": paths,
                 "output": counter(&output),
-                "wrongSsrc": counter(&tr.wrong_ssrc.read(u("wrongSsrc"))),
-                "wrongPt": counter(&tr.wrong_pt.read(u("wrongPt"))),
-                "duplicates": counter(&tr.duplicates.read(if dual { u("redundant") } else { None })),
+                "wrongSsrc": counter(&lossy(&id, "wrongSsrc", has_io)),
+                "wrongPt": counter(&lossy(&id, "wrongPt", has_io)),
+                "duplicates": counter(&lossy(&id, "redundant", has_io && dual)),
                 "delayUs": stats(tr.delay.stats(t, window_ms)),
                 "delayValid": locked,
                 "rate": if ess == "video" { json!(video_rate) } else { Value::Null },
@@ -296,7 +316,7 @@ pub struct Tracker {
     seen: Mutex<Instant>,
     stop: AtomicBool,
     done: AtomicBool,
-    track: Mutex<Track>,
+    track: Arc<Mutex<Track>>,
     /// La dernière tentative de lecture du Core, et son erreur.
     tried: Mutex<(i64, Option<String>)>,
     window_ms: std::sync::atomic::AtomicI64,
@@ -324,16 +344,24 @@ impl Instruments {
 
     fn tracker(&self, app: &Arc<App>, key: &str) -> Arc<Tracker> {
         let mut map = self.trackers.lock().unwrap();
-        map.retain(|_, t| !t.done.load(Ordering::Relaxed));
-        if let Some(t) = map.get(key) {
+        // Un suivi arrêté faute de regard garde ses courbes le temps qu'elles durent.
+        map.retain(|_, t| {
+            !t.done.load(Ordering::Relaxed)
+                || t.seen.lock().unwrap().elapsed() < Duration::from_secs(KEEP_S as u64)
+        });
+        let old = map.get(key).cloned();
+        if let Some(t) = old.as_ref().filter(|t| !t.done.load(Ordering::Relaxed)) {
             *t.seen.lock().unwrap() = Instant::now();
             return t.clone();
         }
+        let track = old.map(|t| t.track.clone()).unwrap_or_default();
+        track.lock().unwrap().resume();
+        let memory = app.analyzer.memory(key);
         let t = Arc::new(Tracker {
             seen: Mutex::new(Instant::now()),
             stop: AtomicBool::new(false),
             done: AtomicBool::new(false),
-            track: Mutex::new(Track::default()),
+            track,
             tried: Mutex::new((0, None)),
             window_ms: std::sync::atomic::AtomicI64::new(WINDOW_S * 1000),
         });
@@ -351,10 +379,15 @@ impl Instruments {
                     }
                     *t2.tried.lock().unwrap() = (now, st.as_ref().err().cloned());
                     let w = t2.window_ms.load(Ordering::Relaxed);
+                    let mut l = memory.ledger.lock().unwrap();
+                    if let Ok(v) = &st {
+                        l.read(started, v);
+                    }
                     t2.track
                         .lock()
                         .unwrap()
-                        .read(st.ok().as_deref(), now, w, rate);
+                        .read(st.ok().as_deref(), &l, now, w, rate);
+                    drop(l);
                     std::thread::sleep(Duration::from_secs(1).saturating_sub(started.elapsed()));
                 }
                 t2.done.store(true, Ordering::Relaxed);
@@ -385,14 +418,16 @@ impl Instruments {
         let cfg = packets::config_of(st, video_fmt(app, key), shared.as_deref());
         let m = {
             let mut map = self.monitors.lock().unwrap();
-            map.retain(|_, m| !m.done.load(Ordering::Relaxed));
-            map.entry(key.to_string())
-                .or_insert_with(|| {
-                    let m = packets::Monitor::new();
-                    m.spawn(key);
-                    m
-                })
-                .clone()
+            // Arrêté faute de regard : ses courbes (2 min) sont retrouvées à la reprise.
+            map.retain(|_, m| !m.done.load(Ordering::Relaxed) || m.worth_keeping());
+            let m = map
+                .entry(key.to_string())
+                .or_insert_with(packets::Monitor::new)
+                .clone();
+            if m.done.swap(false, Ordering::Relaxed) {
+                m.spawn(key);
+            }
+            m
         };
         m.configure(cfg);
         m.touch();
@@ -702,6 +737,8 @@ struct PacketsQuery {
     window: Option<i64>,
     /// Le flux dont on veut le nuage Packet Flow.
     cloud: Option<String>,
+    /// L'instant (`at`) de la réponse d'avant : les courbes ne donnent que la suite.
+    since: Option<i64>,
 }
 
 /// Ce que l'analyseur passif mesure d'une source (par flux et par chemin).
@@ -718,7 +755,7 @@ async fn packets_of(
         let mut v = match s2.instruments.monitor(&q.source) {
             Some(m) => {
                 m.touch();
-                m.snapshot(w, q.cloud.as_deref())
+                m.snapshot(w, q.cloud.as_deref(), q.since)
             }
             None => json!({ "provenance": "LIVE", "at": null, "legs": [], "pairs": [] }),
         };
@@ -808,6 +845,33 @@ async fn neighbors(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value
 mod tests {
     use super::*;
 
+    /// Des compteurs établis : le branchement est passé depuis longtemps.
+    struct Rig {
+        l: Ledger,
+        at: Instant,
+        t: Track,
+    }
+
+    impl Rig {
+        fn new(first: &Value) -> Rig {
+            let at = Instant::now() - Duration::from_secs(20);
+            let mut l = Ledger::default();
+            l.read(at, first);
+            Rig {
+                l,
+                at: at + Duration::from_secs(6),
+                t: Track::default(),
+            }
+        }
+
+        fn read(&mut self, st: Option<&Value>, t: i64) -> Value {
+            if let Some(st) = st {
+                self.l.read(self.at + Duration::from_millis(t as u64), st);
+            }
+            self.t.read(st, &self.l, t, 60_000, None)
+        }
+    }
+
     fn status(
         packets: [u64; 2],
         lost: [u64; 2],
@@ -829,13 +893,8 @@ mod tests {
 
     #[test]
     fn per_path_counters_are_interval_and_total() {
-        let mut t = Track::default();
-        let a = t.read(
-            Some(&status([1000, 1000], [0, 0], 0, true, Some(900.0))),
-            0,
-            60_000,
-            None,
-        );
+        let mut t = Rig::new(&status([5, 5], [0, 0], 0, true, None));
+        let a = t.read(Some(&status([1000, 1000], [0, 0], 0, true, Some(900.0))), 0);
         let f = &a["flows"][0];
         // La première lecture : des totaux, pas d'intervalle (ni débit de paquets).
         assert_eq!(f["paths"][0]["packets"]["total"], 1000);
@@ -846,8 +905,6 @@ mod tests {
         let b = t.read(
             Some(&status([2000, 1997], [0, 3], 0, true, Some(910.0))),
             1000,
-            60_000,
-            None,
         );
         assert_eq!(b["ptp"]["offsetSeries"].as_array().map(Vec::len), Some(2));
         let f = &b["flows"][0];
@@ -861,8 +918,6 @@ mod tests {
         let c = t.read(
             Some(&status([2999, 2996], [1, 4], 1, true, Some(905.0))),
             2000,
-            60_000,
-            None,
         );
         assert_eq!(c["flows"][0]["output"]["interval"], 1);
         assert_eq!(c["flows"][0]["output"]["total"], 1);
@@ -874,14 +929,9 @@ mod tests {
 
     #[test]
     fn no_core_answer_keeps_the_last_measure_with_its_time() {
-        let mut t = Track::default();
-        let a = t.read(
-            Some(&status([10, 10], [0, 0], 0, true, None)),
-            5_000,
-            60_000,
-            None,
-        );
-        let b = t.read(None, 9_000, 60_000, None);
+        let mut t = Rig::new(&status([5, 5], [0, 0], 0, true, None));
+        let a = t.read(Some(&status([10, 10], [0, 0], 0, true, None)), 5_000);
+        let b = t.read(None, 9_000);
         // Le même instant : l'interface voit une mesure qui vieillit, pas une mesure fraîche.
         assert_eq!(a["at"], 5_000);
         assert_eq!(b["at"], 5_000);
@@ -889,28 +939,13 @@ mod tests {
 
     #[test]
     fn delay_is_invalid_without_ptp_and_no_signal_is_not_zero() {
-        let mut t = Track::default();
-        t.read(
-            Some(&status([10, 10], [0, 0], 0, false, Some(900.0))),
-            0,
-            60_000,
-            None,
-        );
-        let b = t.read(
-            Some(&status([20, 20], [0, 0], 0, false, Some(900.0))),
-            1000,
-            60_000,
-            None,
-        );
+        let mut t = Rig::new(&status([5, 5], [0, 0], 0, true, None));
+        t.read(Some(&status([10, 10], [0, 0], 0, false, Some(900.0))), 0);
+        let b = t.read(Some(&status([20, 20], [0, 0], 0, false, Some(900.0))), 1000);
         assert_eq!(b["flows"][0]["delayValid"], false);
         assert!(b["flows"][0]["delayUs"]["avg"].is_null());
         // Plus rien n'arrive : pas de signal, débit de paquets mesuré à 0, délai absent.
-        let c = t.read(
-            Some(&status([20, 20], [0, 0], 0, true, Some(900.0))),
-            2000,
-            60_000,
-            None,
-        );
+        let c = t.read(Some(&status([20, 20], [0, 0], 0, true, Some(900.0))), 2000);
         let f = &c["flows"][0];
         assert_eq!(f["signal"], false);
         assert!(f["signalSince"].is_null());
@@ -921,19 +956,9 @@ mod tests {
 
     #[test]
     fn a_reopened_flow_resets_its_interval() {
-        let mut t = Track::default();
-        t.read(
-            Some(&status([5000, 5000], [0, 0], 0, true, None)),
-            0,
-            60_000,
-            None,
-        );
-        let b = t.read(
-            Some(&status([40, 40], [0, 0], 0, true, None)),
-            1000,
-            60_000,
-            None,
-        );
+        let mut t = Rig::new(&status([5, 5], [0, 0], 0, true, None));
+        t.read(Some(&status([5000, 5000], [0, 0], 0, true, None)), 0);
+        let b = t.read(Some(&status([40, 40], [0, 0], 0, true, None)), 1000);
         let p = &b["flows"][0]["paths"][0]["packets"];
         assert!(p["interval"].is_null());
         assert_eq!(p["reset"], true);

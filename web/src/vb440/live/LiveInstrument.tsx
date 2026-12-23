@@ -4,12 +4,12 @@
 // sa place. Une mesure périmée (backend coupé, Core muet) grise la vue et l'horloge de la barre
 // du haut donne son âge ; jamais de chiffres DEMO.
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, RotateCcw } from 'lucide-react';
 import { Segmented, SubTabs, openContextMenu, t } from '@strata/ui';
 import { usePoll } from '../../poll';
 import { useLive } from '../../probe/live';
 import { useGrade } from '../../probe/grade';
-import { TransportTab, gravityOf, ranked, type Gravity } from '../../probe/health';
+import { TransportTab, gravityOf, toneOf, type Gravity } from '../../probe/health';
 import { badgeOf, enc, isIdle, nameOf, sourceGroups, usePlayedLevels, type History, type Source, type SourceStates, type State } from '../../probe/parts';
 import { SUBS, TABS, type Sub, type Tab } from '../DemoInstrument';
 import { FlowsView } from '../Flows';
@@ -29,7 +29,7 @@ import type { Path } from '../demo';
 import { setZone, sim } from '../sim';
 import { capability, useCapabilities, type Runtime } from './capability';
 import { LiveContext, type LiveCtx } from './context';
-import { STALE_MS, ageOf, record, recordedSnaps, replayPos, replaySnap, setStaleness, snapAge, useLivePoll, useMode, usePlayer, useTick, type Snap } from './feed';
+import { STALE_MS, ageOf, record, recordedSnaps, replayPos, replaySnap, setStaleness, snapAge, useLivePoll, useMode, usePlayer, useTick, zero, type Snap } from './feed';
 import { LiveCapture } from './LiveCapture';
 import { logOf, useLog } from './log';
 import { grabVideo } from './LiveMedia';
@@ -51,15 +51,14 @@ const pickSub = (v: string | null): Sub => (SUBS.some(([k]) => k === v) ? (v as 
 const ipSource = (s: Source) => s.kind === '2110';
 const NOT_IP: Record<string, string> = { sdi: 'SDI input: no IP flow', ndi: 'NDI: no ST 2110 flow', stream: 'Network stream: see Network › Flows', pattern: 'Test pattern: no IP flow', mxl: 'App flow: no IP flow', audio: 'No ST 2110 flow' };
 
-/** Le voyant de chaque onglet (comme l'ancienne sonde) : les alarmes en cours qui le concernent. */
+/** Le voyant de chaque onglet : l'état de la source, ou les alarmes en cours qui le concernent. */
 const TAB_CODES: Partial<Record<Tab, string[]>> = {
-  network: ['legLoss', 'lost', 'tsErrors', 'ptpUnlocked', 'flowDown'],
-  video: ['frozen', 'black', 'noPicture', 'gamut'],
-  audio: ['silence', 'noSound', 'clip', 'loudness', 'lipsync'],
+  network: ['legLoss', 'lost', 'tsErrors', 'resent', 'flowDown', 'dataDown'],
+  video: ['noPicture', 'missing'],
+  audio: ['noSound'],
 };
 function tabTone(st: State | null, tab: Tab): Gravity {
-  const al = ranked(st?.alarms);
-  return gravityOf(tab === 'status' ? al : al.filter((a) => TAB_CODES[tab]?.includes(a.code)));
+  return tab === 'status' ? toneOf(st?.health) : gravityOf(st?.alarms?.filter((a) => TAB_CODES[tab]?.includes(a.code)));
 }
 
 /** Aucune source sur le serveur : la vue garde sa disposition, sans valeur. */
@@ -86,8 +85,8 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
   const [tab, setTab] = useState<Tab>(pickTab(q.get('tab')));
   const [sub, setSub] = useState<Sub>(pickSub(q.get('sub')));
   const tick = useTick(500);
-  // Les mesures par flux et par chemin (1 s), l'analyse de Probe (image, son, données), la machine.
-  const flows = useLivePoll<Snap>(live ? `/api/instrument/flows?source=${enc(src.key)}` : null, 1000, snapAge);
+  // Les mesures par flux et par chemin (une par seconde, lues dès qu'elles sont faites), l'analyse de Probe (image, son, données), la machine.
+  const flows = useLivePoll<Snap>(live ? `/api/instrument/flows?source=${enc(src.key)}` : null, 500, snapAge);
   const state = useLivePoll<State>(live ? `/api/analyze/state?source=${enc(src.key)}` : null, 250);
   const h5 = usePoll<History>(live ? `/api/analyze/history?source=${enc(src.key)}&range=300` : null, 2000);
   const runtime = usePoll<Runtime>(live ? '/api/instrument/runtime' : null, 10000);
@@ -129,7 +128,7 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
   useEffect(() => setStaleness({ stale: ctx.stale, age: ctx.age, error: coreError }), [ctx.stale, ctx.age, coreError]);
   // Les vues suivent l'heure des mesures, dans le fuseau du serveur ; le PTP mesuré.
   useEffect(() => {
-    sim.follow(mode === 'replay' ? replayPos : serverNow);
+    sim.follow(mode === 'replay' ? replayPos : serverNow, mode !== 'replay');
     setZone(liveClock);
     return () => {
       sim.follow(null);
@@ -148,12 +147,12 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
   const playing = liveMedia.state === 'playing';
   const played = usePlayedLevels(video, state.data, playing);
   const st = live ? state.data : null;
-  const levels = st?.soundless ? [] : (played ?? st?.audio?.levels ?? []);
+  const levels = useMemo(() => (st?.soundless ? [] : (st?.audio?.levels ?? [])), [st]);
   const log = useMemo(() => (live ? logOf(logH, src) : []), [live, logH, src]);
   const pk = live && packets.data?.source === src.key ? packets.data : null;
   const ess = live && essences.data?.source === src.key ? essences.data : null;
   const svc = useMemo(
-    () => liveService({ src, snap: ctx.snap, snaps: ctx.snaps, st, log, levels, now: ctx.end, pk, ess, widgets: widgetSvcs, type: srcIn ? badgeOf(src, types) : undefined }),
+    () => liveService({ src, snap: ctx.snap, snaps: ctx.snaps, st, log, levels, played: st?.soundless ? undefined : played, now: ctx.end, pk, ess, widgets: widgetSvcs, type: srcIn ? badgeOf(src, types) : undefined }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [src, ctx.snap, ctx.snaps, st, log, levels, ctx.end, pk, ess, widgetSvcs, srcIn && badgeOf(src, types)],
   );
@@ -225,6 +224,11 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
               onChange={setPaths}
               options={(['Auto', 'Primary', 'Secondary'] as Path[]).map((p) => ({ value: p, label: p, disabled: !svc.redundant && p !== 'Primary' }))}
             />
+            {live && (
+              <button type="button" className="vb-zero" title={t('Reset')} aria-label={t('Reset')} onClick={() => zero(src.key)}>
+                <RotateCcw size={14} />
+              </button>
+            )}
           </div>
           <nav className="vb-tabs" role="tablist">
             {TABS.map(([id, label]) => (

@@ -19,6 +19,8 @@ export interface Frame {
 
 /** Une trame toutes les 80 ms : assez pour les instruments, et la même pour tous. */
 export const GRAB_MS = 80;
+/** Une source réelle : à la cadence des images. */
+const LIVE_MS = 40;
 
 type GL = WebGL2RenderingContext | WebGLRenderingContext;
 let ctx: { gl: GL; cv: HTMLCanvasElement; float: boolean; U: Record<string, WebGLUniformLocation | null>; fbo: Map<string, WebGLFramebuffer> } | null | undefined;
@@ -99,7 +101,7 @@ export function provideFrames(id: string, provide: Provider): () => void {
 export function grab(svc: Service, path: Path, t: number, w = 768): Frame | null {
   const live = providers.get(svc.id);
   if (live) {
-    const at = Math.floor(t / GRAB_MS) * GRAB_MS;
+    const at = Math.floor(t / LIVE_MS) * LIVE_MS;
     const key = `${svc.id}|live|${w}|${at}`;
     if (cache.has(key)) return cache.get(key)!;
     const f = live(w);

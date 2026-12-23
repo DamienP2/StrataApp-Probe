@@ -5,7 +5,7 @@
 // mesures et son menu : source des mesures, enregistrement, profil.
 import { getPref, setPref, setPrefUser } from './prefs';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Bell, BellOff, LayoutGrid, Monitor, Wrench } from 'lucide-react';
+import { AlertTriangle, Bell, BellOff, LayoutGrid, Monitor, RotateCcw, Wrench } from 'lucide-react';
 import { UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
@@ -20,7 +20,8 @@ import { setLiveTimeZone } from './vb440/live/parts';
 import { useServerTime } from './clock';
 import { MosaicView, type Settings } from './Views';
 import { badgeOf, familiesOf, familyOf, isIdle, nameOf, senderOf, type Overview, type Source, type SourceStates } from './probe/parts';
-import { gravityOf } from './probe/health';
+import { toneOf } from './probe/health';
+import { zero } from './vb440/live/feed';
 
 export type View = 'probe' | 'mosaic';
 
@@ -114,7 +115,7 @@ function Main({ me }: { me: Me }) {
   // Le menu d'une source : son type, son alarme au Core.
   const srcMenu = (s: Source): MenuEntry[] => {
     const on = alarmed.includes(s.key);
-    return [{ note: `${s.label} · ${badgeOf(s, types)}` }, { label: t('Alarm to the Core'), icon: on ? <Bell size={14} /> : <BellOff size={14} />, side: on ? t('On') : t('Off'), disabled: settings?.coreAlerts === false, onClick: () => setAlarm(s.key, !on) }];
+    return [{ note: `${s.label} · ${badgeOf(s, types)}` }, { label: t('Alarm to the Core'), icon: on ? <Bell size={14} /> : <BellOff size={14} />, side: on ? t('On') : t('Off'), disabled: settings?.coreAlerts === false, onClick: () => setAlarm(s.key, !on) }, { label: t('Reset'), icon: <RotateCcw size={14} />, onClick: () => zero(s.key) }];
   };
   const [dragged, setDragged] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -130,7 +131,7 @@ function Main({ me }: { me: Me }) {
   const demo = view === 'probe' && mode === 'demo';
   // Le voyant des sources déjà analysées, dans la barre du bas (aucune ne l'est pour ça).
   const ov = usePoll<Overview>(view === 'probe' && ordered.length ? '/api/analyze/overview' : null, 2000);
-  const gravity = (k: string) => gravityOf(ov?.sources.find((x) => x.source.key === k)?.alarms);
+  const gravity = (k: string) => toneOf(ov?.sources.find((x) => x.source.key === k)?.health);
   const open = (k: string) => {
     setKey(k);
     try {

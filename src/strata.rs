@@ -53,7 +53,14 @@ fn doc(s: &App, fr: bool) -> Value {
             "icon": "activity",
             "description": w(fr, "The watched sources are analysed all the time: their alarms are raised even when nobody is looking.", "Les sources suivies sont analysées en permanence : leurs alarmes partent même quand personne ne regarde."),
             "cards": [{
-                "title": w(fr, "Alarm thresholds", "Seuils d’alarme"),
+                "title": w(fr, "Alarms", "Alarmes"),
+                "icon": "activity",
+                "fields": [
+                    { "key": "coreAlerts", "type": "switch", "label": w(fr, "The alarms of the watched sources sent to the Core (e-mail, webhook, SNMP)", "Les alarmes des sources suivies envoyées au Core (e-mail, webhook, SNMP)"), "value": c.core_alerts },
+                ],
+            }, {
+                // Des informations du journal : aucune ne change l'état de la source.
+                "title": w(fr, "Event log", "Journal"),
                 "icon": "activity",
                 "fields": [
                     { "key": "silenceS", "type": "select", "label": w(fr, "Silence (under −60 dBFS)", "Silence (sous −60 dBFS)"), "value": c.silence_s.to_string(), "options": after(fr, &[5, 10, 20, 30, 60], "s") },
@@ -63,7 +70,6 @@ fn doc(s: &App, fr: bool) -> Value {
                       "options": lip },
                     { "key": "loudness", "type": "select", "label": w(fr, "Loudness", "Sonie"), "value": c.loudness,
                       "options": [{ "value": "r128", "label": "EBU R128 (−23 LUFS ±1)" }, { "value": "a85", "label": "ATSC A/85 (−24 LKFS ±2)" }] },
-                    { "key": "coreAlerts", "type": "switch", "label": w(fr, "The alarms of the watched sources sent to the Core (e-mail, webhook, SNMP)", "Les alarmes des sources suivies envoyées au Core (e-mail, webhook, SNMP)"), "value": c.core_alerts },
                 ],
             }],
         },

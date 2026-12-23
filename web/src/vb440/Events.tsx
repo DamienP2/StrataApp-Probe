@@ -1,7 +1,7 @@
 // Network › Events (R05) : le journal du service, le plus récent en haut, par jour ; l'heure n'est
 // écrite qu'une fois par seconde. Une arrivée ne déplace pas la lecture en cours.
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { eventsOf, onIncidents, type Service } from './demo';
+import { eventsOf, logTone, onIncidents, type Service } from './demo';
 import { clock, hhmmss, useNow } from './sim';
 
 export function EventsView({ svc }: { svc: Service }) {
@@ -47,7 +47,7 @@ export function EventsView({ svc }: { svc: Service }) {
                     <td colSpan={4}>{d}</td>
                   </tr>
                 )}
-                <tr className={e.kind === 'PACKET_LOSS' || e.kind === 'SIGNAL_LOSS' ? 'bad' : e.kind === 'PATH_LOSS' ? 'warn' : ''}>
+                <tr className={logTone(e, e.kind === 'PACKET_LOSS' || e.kind === 'SIGNAL_LOSS' ? 'bad' : e.kind === 'PATH_LOSS' ? 'warn' : '')}>
                   <td className="t">{showT ? hhmmss(e.at) : ''}</td>
                   <td className="f">{e.flow}</td>
                   <td className="m">{e.msg}</td>

@@ -17,7 +17,9 @@ export const STALE_MS = 3000;
 
 export interface Counter {
   interval: number | null;
+  /** Depuis l'ouverture du flux ou la remise à zéro, et sur les cinq dernières minutes (pertes). */
   total: number | null;
+  recent?: number | null;
   reset?: boolean;
 }
 export interface Stats {
@@ -95,6 +97,9 @@ export interface Snap {
   flows: FlowMeas[];
   notMeasured?: Record<string, string>;
 }
+
+/** Remet à zéro les compteurs et les événements d'une source (ceux de Probe ; le Core garde les siens). */
+export const zero = (source: string) => void api('POST', `/api/analyze/zero?source=${encodeURIComponent(source)}`).catch(() => undefined);
 
 // ---------- La source choisie ----------
 
@@ -189,7 +194,10 @@ export function record(s: Snap) {
   if (l.length && l[l.length - 1].at === s.at) return;
   l.push(s);
   if (l.length > KEEP) l.splice(0, l.length - KEEP);
+  // Les dernières sources regardées gardent leurs courbes.
+  rec.delete(s.source);
   rec.set(s.source, l);
+  while (rec.size > 16) rec.delete(rec.keys().next().value!);
 }
 export const recorded = (source: string) => rec.get(source)?.length ?? 0;
 /** Les mesures LIVE gardées d'une source (les courbes). */

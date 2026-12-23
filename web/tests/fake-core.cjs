@@ -144,6 +144,7 @@ function sender(flows) {
 function fakeCore({ many = 0, empty = false } = {}) {
   const t0 = Date.now();
   let extraLost = 0;
+  let gone = 0;
   const flows = [
     { id: 'cam1', name: 'CAM 1', standard: '2110-20', essence: 'video', red: '239.0.20.53:50020', blue: '239.1.20.53:50020', pps: 259_000, mbps: 2600 },
     { id: 'cam1a', name: 'CAM 1 A', standard: '2110-30', essence: 'audio', red: '239.0.20.55:50040', blue: '239.1.20.55:50040', pps: 1000, mbps: 9.6 },
@@ -193,6 +194,7 @@ function fakeCore({ many = 0, empty = false } = {}) {
         flows: flows.map((f) => {
           const n = Math.floor(s * f.pps);
           const lostB = f.id === 'cam1' ? extraLost : 0;
+          const both = f.id === 'cam1' ? gone : 0;
           return {
             id: f.id,
             name: f.name,
@@ -200,7 +202,7 @@ function fakeCore({ many = 0, empty = false } = {}) {
             essence: f.essence,
             red: f.red,
             blue: f.blue,
-            io: { state: 'running', format: f.essence === 'video' ? '1080p50' : null, packets: n, lost: lostB, unrecovered: 0, legs: [{ packets: n, lost: 0, mbps: f.mbps }, { packets: n - lostB, lost: lostB, mbps: f.mbps }], rtpLateUs: 1233.4, mbps: f.mbps, pps: f.pps, wrongSsrc: 0, wrongPt: 0, redundant: n },
+            io: { state: 'running', format: f.essence === 'video' ? '1080p50' : null, packets: n, lost: lostB + both, unrecovered: both, legs: [{ packets: n, lost: both, mbps: f.mbps }, { packets: n - lostB, lost: lostB, mbps: f.mbps }], rtpLateUs: 1233.4, mbps: f.mbps, pps: f.pps, wrongSsrc: 0, wrongPt: 0, redundant: n },
           };
         }),
       },
@@ -262,6 +264,8 @@ function fakeCore({ many = 0, empty = false } = {}) {
   return {
     server,
     loss: (n = 3) => (extraLost += n),
+    /** Perdus sur les deux réseaux. */
+    lose: (n = 3) => ((extraLost += n), (gone += n)),
     fill: () => (empty = false),
     total: () => sources.length,
     reads: () => [...reads.keys()],

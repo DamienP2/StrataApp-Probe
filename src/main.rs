@@ -49,7 +49,8 @@ pub struct Settings {
     pub pinned: Vec<String>,
     /// Les sources surveillées en continu, dont les alarmes partent au Core.
     pub alarms: Vec<String>,
-    /// Les seuils d'alarme : un défaut est une alarme quand il a duré ce temps (s).
+    /// Le journal : une information (silence, image figée, noir) y entre après ce temps (s). Aucune ne
+    /// change l'état de la source.
     pub silence_s: u32,
     pub frozen_s: u32,
     pub black_s: u32,

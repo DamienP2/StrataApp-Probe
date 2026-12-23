@@ -5,9 +5,10 @@
 import { useRef, useState } from 'react';
 import { Badge, SubTabs } from '@strata/ui';
 import { iatUs, type Essence, type Flow, type Service } from './demo';
-import { ROW_MS, dateTime, firstOn, fmtCount, label, pair, pathDiffUs, pfRow, pfScale, protection } from './demo-net';
+import { ROW_MS, dateTime, firstOn, fmtCount, label, pair, pathDiffUs, pfRow, pfScale, protection, type PfRow } from './demo-net';
 import { usePal, type Pal } from './netcharts';
-import { T0, cssPx, hhmmss, useCanvas, useNow } from './sim';
+import { LAG, edge } from './scroll';
+import { T0, cssPx, hhmmss, sim, useCanvas, useNow } from './sim';
 import './net.css';
 
 const NB = '\u202f';
@@ -18,7 +19,15 @@ const FONT = 'Inter, system-ui, sans-serif';
 function Cloud({ svc, f, side }: { svc: Service; f: Flow; side: 'left' | 'right' }) {
   const pal = usePal();
   const last = useRef('');
+  const pitch = useRef({ px: 4, k: '' });
+  const [reel] = useState(() => new Reel());
   const ref = useCanvas((ctx, w, h, now, el) => {
+    if (sim.smooth) {
+      const k = `${w}|${document.documentElement.dataset.theme}`;
+      if (pitch.current.k !== k) pitch.current = { px: cssPx(el, '--pf-pitch', 4), k };
+      draw(ctx, w, h, edge(now, LAG.packet), svc, f, side, pal(el), pitch.current.px, reel);
+      return;
+    }
     const k = `${Math.floor(now / 50)}|${w}|${h}|${document.documentElement.dataset.theme}`;
     if (k === last.current) return;
     last.current = k;
@@ -27,9 +36,40 @@ function Cloud({ svc, f, side }: { svc: Service; f: Flow; side: 'left' | 'right'
   return <canvas ref={ref} className="vb-pf-cloud" role="img" aria-label={`${f.role} packet flow`} title={svc.live?.reason ?? undefined} />;
 }
 
+/** Le nuage d'une source réelle, qui défile à la cadence de l'écran : chaque rangée n'est dessinée
+ *  qu'une fois, à sa place dans un rouleau hors écran, reposé à chaque image à sa position. */
+class Reel {
+  private cv = document.createElement('canvas');
+  private key = '';
+  private done: (PfRow | null)[] = [];
+  private at: number[] = [];
+  /** Le contexte du rouleau, vidé si la taille, l'échelle ou les couleurs ont changé. */
+  open(w: number, rowPx: number, slots: number, key: string): CanvasRenderingContext2D {
+    const k = `${key}|${w}|${rowPx}|${slots}`;
+    if (k !== this.key) {
+      this.key = k;
+      this.cv.width = w;
+      this.cv.height = rowPx * slots;
+      this.done = new Array(slots).fill(null);
+      this.at = new Array(slots).fill(-1);
+    }
+    return this.cv.getContext('2d')!;
+  }
+  /** La rangée `r` est à dessiner (nouvelle, ou sa mesure a changé). */
+  stale(slot: number, r: number, row: PfRow): boolean {
+    if (this.at[slot] === r && this.done[slot] === row) return false;
+    this.at[slot] = r;
+    this.done[slot] = row;
+    return true;
+  }
+  get canvas() {
+    return this.cv;
+  }
+}
+
 const TIME_W = 34;
 const HEAD = 22;
-function draw(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, svc: Service, f: Flow, side: 'left' | 'right', pal: Pal, pitch: number) {
+function draw(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, svc: Service, f: Flow, side: 'left' | 'right', pal: Pal, pitch: number, reel?: Reel) {
   ctx.clearRect(0, 0, w, h);
   const x0 = side === 'left' ? TIME_W : 0;
   const x1 = side === 'left' ? w : w - 10;
@@ -64,17 +104,17 @@ function draw(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, 
   ctx.rect(x0, top, x1 - x0, h - top);
   ctx.clip();
   const marks: number[] = [];
-  for (let k = 1; k <= rows; k++) {
-    const r = rowNow - k;
-    const y = top + (k - 1 + frac) * pitch;
-    const row = pfRow(svc, f, r);
-    const rh = Math.max(1, pitch - 1);
-    if (row.cut) {
-      ctx.fillStyle = pal.errSoft;
-      ctx.fillRect(x0, y, x1 - x0, pitch);
-      marks.push(y);
-      continue;
-    }
+  const rh = Math.max(1, pitch - 1);
+  /** La trace rouge d'une rangée où il a manqué des paquets. */
+  const lossMark = (row: PfRow, y: number) => {
+    const gap = (row.lost + 1) * n;
+    const x = Math.min(px(gap), x1 - 8);
+    ctx.fillStyle = pal.err;
+    ctx.fillRect(px(0), y + rh / 2 - 0.5, x - px(0), 1);
+    ctx.fillRect(x - 3, y - 1, 7, rh + 2);
+    marks.push(y);
+  };
+  const dots = (ctx: CanvasRenderingContext2D, row: PfRow, y: number) => {
     let mx = 0;
     for (const s of row.samples) mx = Math.max(mx, s);
     ctx.fillStyle = pal.line;
@@ -90,15 +130,58 @@ function draw(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, 
         ctx.fillStyle = pal.core;
         ctx.fillRect(px(m * n) - core / 2, y, core, rh);
       }
-    if (row.lost) {
-      const gap = (row.lost + 1) * n;
-      const x = Math.min(px(gap), x1 - 8);
-      ctx.fillStyle = pal.err;
-      ctx.fillRect(px(0), y + rh / 2 - 0.5, x - px(0), 1);
-      ctx.fillRect(x - 3, y - 1, 7, rh + 2);
-      marks.push(y);
+  };
+  if (reel) {
+    // La densité réelle du canevas ; une rangée fait un nombre entier de pixels de l'écran.
+    const dpr = ctx.getTransform().a;
+    const rowPx = Math.max(1, Math.round(pitch * dpr));
+    const slots = rows + 2;
+    const off = reel.open(Math.ceil(w * dpr), rowPx, slots, `${f.id}|${pal.well}|${n}|${max}|${f.pps >= 400}`);
+    // Le rouleau est une boucle, dans l'ordre de l'écran : la plus récente au-dessus.
+    const slotOf = (r: number) => ((-r % slots) + slots) % slots;
+    const lost: [PfRow, number][] = [];
+    for (let k = 1; k <= rows; k++) {
+      const r = rowNow - k;
+      const row = pfRow(svc, f, r);
+      const slot = slotOf(r);
+      const y = top + (k - 1 + frac) * pitch;
+      if (reel.stale(slot, r, row)) {
+        off.setTransform(1, 0, 0, 1, 0, 0);
+        off.clearRect(0, slot * rowPx, w * dpr, rowPx);
+        off.save();
+        off.beginPath();
+        off.rect(0, slot * rowPx, w * dpr, rowPx);
+        off.clip();
+        off.setTransform(dpr, 0, 0, rowPx / pitch, 0, slot * rowPx);
+        if (row.cut) {
+          off.fillStyle = pal.errSoft;
+          off.fillRect(x0, 0, x1 - x0, pitch);
+        } else dots(off, row, 0);
+        off.restore();
+      }
+      if (row.cut) marks.push(y);
+      else if (row.lost) lost.push([row, y]);
     }
-  }
+    const first = slotOf(rowNow - 1);
+    const head = Math.min(rows, slots - first);
+    const y0 = top + frac * pitch;
+    const W = Math.ceil(w * dpr);
+    ctx.drawImage(reel.canvas, 0, first * rowPx, W, head * rowPx, 0, y0, W / dpr, head * pitch);
+    if (rows > head) ctx.drawImage(reel.canvas, 0, 0, W, (rows - head) * rowPx, 0, y0 + head * pitch, W / dpr, (rows - head) * pitch);
+    for (const [row, y] of lost) lossMark(row, y);
+  } else
+    for (let k = 1; k <= rows; k++) {
+      const row = pfRow(svc, f, rowNow - k);
+      const y = top + (k - 1 + frac) * pitch;
+      if (row.cut) {
+        ctx.fillStyle = pal.errSoft;
+        ctx.fillRect(x0, y, x1 - x0, pitch);
+        marks.push(y);
+        continue;
+      }
+      dots(ctx, row, y);
+      if (row.lost) lossMark(row, y);
+    }
   ctx.restore();
   // Les heures (toutes les 5 s) et les pertes, sur le bord intérieur.
   const tx = side === 'left' ? x0 : x1;

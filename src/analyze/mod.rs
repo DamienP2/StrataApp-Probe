@@ -10,12 +10,14 @@
 //! - Surveillée en continu (`watch`) : la session ne s'arrête plus, son historique et son journal
 //!   continuent sans personne devant (jusqu'au redémarrage de Probe ou à l'arrêt).
 pub mod audio;
+pub mod health;
 pub mod history;
 pub mod live;
 pub mod ts;
 pub mod video;
 
-use history::{History, Level};
+use health::{Flowing, Ledger};
+use history::History;
 
 use axum::{
     extract::{Query, State},
@@ -47,10 +49,14 @@ struct Session {
     seen: Mutex<Instant>,
     snap: Mutex<Value>,
     reset: AtomicBool,
+    /// Les compteurs viennent d'être remis à zéro : leurs alarmes tenues tombent.
+    zeroed: AtomicBool,
     /// Les canaux de la sonie demandés (0 = le premier) ; None : 1-2 (ou 1).
     group: Mutex<Option<Vec<usize>>>,
     done: AtomicBool,
-    history: Mutex<History>,
+    memory: Arc<Memory>,
+    /// Rien à juger : en veille, coupée, débranchée, réception qui part.
+    idle: AtomicBool,
     /// Surveillée en continu : pas d'arrêt faute de regard.
     pinned: AtomicBool,
     /// Les niveaux des dernières secondes, par tranches de 20 ms datées (vumètres calés sur le son
@@ -62,12 +68,51 @@ struct Session {
     ts: Mutex<Value>,
 }
 
+/// Ce qui reste d'une source quand son analyse s'arrête faute de regard : ses courbes, son journal
+/// et ses compteurs, retrouvés à la reprise.
+#[derive(Default)]
+pub struct Memory {
+    pub history: Mutex<History>,
+    pub ledger: Mutex<Ledger>,
+}
+
+/// Les sources gardées en mémoire (moins de 1 Mo chacune), et combien de temps.
+const KEPT_SOURCES: usize = 64;
+const KEPT_FOR: Duration = Duration::from_secs(86_400);
+
+#[derive(Default)]
+struct Memories(HashMap<String, (Instant, Arc<Memory>)>);
+
+impl Memories {
+    fn of(&mut self, key: &str, at: Instant) -> Arc<Memory> {
+        // Une source encore analysée (ou lue) n'est jamais oubliée.
+        let free = |m: &Arc<Memory>| Arc::strong_count(m) == 1;
+        self.0.retain(|k, (t, m)| {
+            k == key || !free(m) || at.saturating_duration_since(*t) < KEPT_FOR
+        });
+        while self.0.len() >= KEPT_SOURCES && !self.0.contains_key(key) {
+            let oldest = self.0.iter().filter(|(_, (_, m))| free(m));
+            let Some(k) = oldest.min_by_key(|(_, (t, _))| *t).map(|(k, _)| k.clone()) else {
+                break;
+            };
+            self.0.remove(&k);
+        }
+        let e = self
+            .0
+            .entry(key.to_string())
+            .or_insert_with(|| (at, Arc::default()));
+        e.0 = at;
+        e.1.clone()
+    }
+}
+
 /// Les tranches de niveaux gardées (6 s).
 const KEPT_FRAMES: usize = 300;
 
 #[derive(Default)]
 pub struct Analyzer {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    memories: Mutex<Memories>,
     /// L'image et le son en temps réel (MP4 fragmenté pour le navigateur).
     pub monitors: live::Monitors,
     /// Les canaux en solo de chaque source (le reste : le mixage).
@@ -78,16 +123,11 @@ pub struct Analyzer {
 fn alarm_text(code: &str, label: &str) -> (String, String) {
     let what = match code {
         "noPicture" => "pas d'image",
-        "black" => "image noire",
-        "frozen" => "image figée",
-        "gamut" => "image hors gamut",
         "noSound" => "pas de son",
-        "silence" => "silence",
-        "clip" => "son saturé",
-        "loudness" => "sonie hors cible",
-        "lipsync" => "décalage son / image",
+        "missing" => "images manquantes",
+        "resent" => "paquets SRT redemandés",
+        "dataDown" => "données ST 2110 absentes",
         "flowDown" => "flux ST 2110 absent",
-        "ptpUnlocked" => "PTP non verrouillé",
         "legLoss" => "paquets manquants sur un réseau (2022-7)",
         "lost" => "paquets perdus",
         "tsErrors" => "erreurs TR 101 290",
@@ -122,7 +162,11 @@ pub fn alert_round(app: &Arc<App>, sent: &mut HashMap<String, String>, ours: &mu
                 keep.push(key.clone());
                 // La clé d'une alarme au Core : 64 caractères au plus.
                 let short = strata_mxl::flow_id(key).simple().to_string();
-                for a in session.history.lock().unwrap().active(t) {
+                // Rien à dire d'une source en veille ou qui démarre.
+                if session.idle.load(Ordering::Relaxed) {
+                    continue;
+                }
+                for a in session.memory.history.lock().unwrap().active(t) {
                     if a["level"] == "info" {
                         continue;
                     }
@@ -177,6 +221,11 @@ pub fn alert_round(app: &Arc<App>, sent: &mut HashMap<String, String>, ours: &mu
 }
 
 impl Analyzer {
+    /// Les courbes, le journal et les compteurs d'une source.
+    pub fn memory(&self, key: &str) -> Arc<Memory> {
+        self.memories.lock().unwrap().of(key, Instant::now())
+    }
+
     fn session(&self, src: Source, mxl: Arc<Mxl>, app: Arc<App>) -> Arc<Session> {
         let mut map = self.sessions.lock().unwrap();
         map.retain(|_, s| !s.done.load(Ordering::Relaxed));
@@ -193,9 +242,11 @@ impl Analyzer {
             seen: Mutex::new(Instant::now()),
             snap: Mutex::new(json!({ "starting": true })),
             reset: AtomicBool::new(false),
+            zeroed: AtomicBool::new(false),
             group: Mutex::new(None),
             done: AtomicBool::new(false),
-            history: Mutex::new(History::default()),
+            memory: self.memory(&src.key),
+            idle: AtomicBool::new(true),
             pinned: AtomicBool::new(false),
             frames: Mutex::new(VecDeque::new()),
             status: Mutex::new(Arc::new(Value::Null)),
@@ -215,9 +266,8 @@ impl Analyzer {
                 .name(format!("ts-{}", src.key))
                 .spawn(move || {
                     ts::watch(&addr, original, &s3.stop, &s3.ts, |check, n| {
-                        s3.history.lock().unwrap().event(
+                        s3.memory.history.lock().unwrap().event(
                             now_ms(),
-                            Level::Warn,
                             "ts",
                             json!({ "check": check, "n": n }),
                         );
@@ -408,123 +458,78 @@ fn without_sound(
     }
 }
 
-/// Le suivi IP d'un flux ST 2110 (les compteurs de la seconde d'avant).
-struct IpTrack {
-    id: String,
-    name: String,
-    lost: Option<u64>,
-    unrecovered: Option<u64>,
-    /// En 2022-7, par réseau (rouge, bleu) : paquets manquants, paquets reçus.
-    legs_lost: [Option<u64>; 2],
-    legs_in: [Option<u64>; 2],
-    recent: Recent<6>,
-}
-
 /// Une perte reste en alarme ce temps après la dernière vue : des paquets perdus de loin en loin
 /// font une alarme qui dure, pas une qui va et vient chaque seconde.
 const HOLD: Duration = Duration::from_secs(10);
 
-/// L'écart d'un compteur cumulé depuis la lecture précédente (0 s'il est reparti de zéro).
-fn delta(prev: &mut Option<u64>, now: Option<u64>) -> u64 {
-    let d = match (*prev, now) {
-        (Some(p), Some(n)) => n.saturating_sub(p),
-        _ => 0,
-    };
-    *prev = now;
-    d
+/// Une réception qui part a ce temps pour donner sa première image ou son premier son.
+const STARTING: Duration = Duration::from_secs(20);
+
+/// Vu il y a moins de `HOLD`.
+fn held(at: Option<Instant>) -> bool {
+    at.is_some_and(|x| x.elapsed() < HOLD)
 }
 
-/// Les réseaux d'une seconde en 2022-7 : ceux à qui il a manqué des paquets, ou qui n'ont rien
-/// reçu quand l'autre recevait.
-fn faulty_legs(missing: [u64; 2], received: [u64; 2]) -> [bool; 2] {
-    std::array::from_fn(|i| missing[i] > 0 || (received[i] == 0 && received[1 - i] > 0))
+/// La source n'est pas à juger : coupée, débranchée, en veille, une appli qui n'écrit rien (un
+/// player au noir), ou une réception qui part. `flowing` : quelque chose s'écrit en ce moment ;
+/// `received` : quelque chose a déjà été reçu depuis le début de l'analyse.
+fn inactive(
+    src: &Source,
+    now: Option<&crate::core::Now>,
+    status: &Value,
+    flowing: bool,
+    received: bool,
+    since: Duration,
+) -> bool {
+    if now.is_some_and(|n| n.cut() || n.disconnected)
+        || status["source"]["disconnected"] == true
+        || (src.way == "app" && !flowing)
+    {
+        return true;
+    }
+    let state = now.map_or("", |n| n.state.as_str());
+    let starting = matches!(state, "warming" | "standby") || status["settling"] == true;
+    !flowing
+        && ((state == "standby" && !received)
+            || (!received && since < if starting { STARTING } else { WARM }))
 }
 
-/// La fenêtre des pertes affichées : les compteurs du Core courent depuis l'ouverture du flux, et
-/// les pertes du branchement y resteraient pour toujours.
-const RECENT: Duration = Duration::from_secs(300);
+/// Laisse aux lecteurs le temps de s'ouvrir avant de crier à l'absence.
+const WARM: Duration = Duration::from_secs(5);
 
-/// Les pertes d'un flux sur les dernières minutes (`RECENT`), d'après ses compteurs cumulés :
-/// manquants, perdus pour de bon, manquants du réseau rouge, du bleu, paquets reçus du rouge,
-/// du bleu.
+/// Les images de l'écrivain regardées une à une derrière la tête.
 #[derive(Default)]
-struct Recent<const N: usize> {
-    samples: VecDeque<(Instant, [u64; N])>,
+struct Pictures {
+    seen: Option<u64>,
+    looked: Option<Instant>,
 }
 
-impl<const N: usize> Recent<N> {
-    /// Les compteurs lus à `at` ; rend ce qui s'y est ajouté dans la fenêtre.
-    fn push(&mut self, at: Instant, now: [u64; N]) -> [u64; N] {
-        // Un compteur revenu en arrière : le flux a été rouvert, on repart de là.
-        if self
-            .samples
-            .back()
-            .is_some_and(|(_, last)| now.iter().zip(last).any(|(n, l)| n < l))
-        {
-            self.samples.clear();
+impl Pictures {
+    /// Une nouvelle tête : (images manquantes, images que Probe n'a pas pu regarder à temps).
+    /// `resumed` : le flux d'une appli reprend après un arrêt voulu, le vide n'est pas un trou.
+    fn look(
+        &mut self,
+        at: Instant,
+        head: u64,
+        r: &strata_mxl::VideoReader,
+        resumed: bool,
+    ) -> (u64, u64) {
+        if resumed {
+            self.seen = None;
         }
-        self.samples.push_back((at, now));
-        // La référence : la dernière lecture d'avant la fenêtre (ou la première tout court).
-        while self.samples.len() > 1 && at.duration_since(self.samples[1].0) >= RECENT {
-            self.samples.pop_front();
+        let before = self.looked.replace(at);
+        let (next, empty, missed) = empty_pictures(self.seen, head, r);
+        self.seen = next;
+        // Sorties de l'anneau avant d'être regardées. Probe avait regardé il y a moins longtemps
+        // que l'anneau ne dure : c'est l'écrivain qui a sauté, pas la sonde qui était en retard.
+        let (num, den) = r.grain_rate();
+        let ring = Duration::from_secs_f64(r.ring_grains() as f64 * den as f64 / num as f64);
+        let probe_late = before.is_none_or(|b| at.duration_since(b) >= ring / 2);
+        if probe_late {
+            (empty, missed)
+        } else {
+            (empty + missed, 0)
         }
-        let base = self.samples[0].1;
-        std::array::from_fn(|i| now[i] - base[i])
-    }
-}
-
-/// Les paquets perdus d'une seconde, comme le Core les compte : en 2022-7, seulement ceux
-/// qu'aucun des deux réseaux n'a apportés (`u`). Ceux qui manquent sur un réseau sont rattrapés
-/// par l'autre ; sur un réseau qui ne reçoit rien, MTL les compte même tous un par un.
-/// Sans 2022-7, les trous dans la suite des paquets (`d`) sont des pertes.
-fn lost_in(io: &Value, d: u64, u: u64) -> u64 {
-    if redundant(io) {
-        u
-    } else {
-        d.max(u)
-    }
-}
-
-/// Un flux reçu sur les deux réseaux (SMPTE 2022-7).
-fn redundant(io: &Value) -> bool {
-    io["legs"].as_array().is_some_and(|l| l.len() >= 2)
-}
-
-/// Ajoute à l'état d'une source les pertes récentes de chacun de ses flux (`io.recent`).
-/// Rien pour une source qui n'est pas en IP : écrire `ip` lui en créerait un, et l'interface la
-/// prendrait pour un flux ST 2110.
-fn note_recent(st: &mut Value, ips: &mut [IpTrack], at: Instant) {
-    let Some(ip) = st.get_mut("ip").filter(|ip| ip.is_object()) else {
-        return;
-    };
-    ip["recentS"] = json!(RECENT.as_secs());
-    let Some(flows) = ip["flows"].as_array_mut() else {
-        return;
-    };
-    for f in flows {
-        let Some(track) = ips.iter_mut().find(|t| f["id"] == t.id.as_str()) else {
-            continue;
-        };
-        let io = &mut f["io"];
-        if io.is_null() {
-            continue;
-        }
-        let n = |v: &Value| v.as_u64().unwrap_or(0);
-        let now = [
-            n(&io["lost"]),
-            n(&io["unrecovered"]),
-            n(&io["legs"][0]["lost"]),
-            n(&io["legs"][1]["lost"]),
-            n(&io["legs"][0]["packets"]),
-            n(&io["legs"][1]["packets"]),
-        ];
-        let [lost, unrecovered, red, blue, red_in, blue_in] = track.recent.push(at, now);
-        io["recent"] = json!({
-            "lost": lost,
-            "unrecovered": unrecovered,
-            "legs": [red, blue],
-            "legPackets": [red_in, blue_in],
-        });
     }
 }
 
@@ -545,8 +550,12 @@ fn empty_pictures(
     let empty = (from..=top)
         .step_by(step as usize)
         .filter(|i| r.avail(*i) == strata_mxl::sync::Avail::Missing)
-        .count() as u64;
-    (Some(top), empty, missed)
+        .collect::<Vec<u64>>();
+    // Un grain écrasé pendant qu'on le regardait se lit comme un vide : sorti de l'anneau depuis,
+    // on ne sait pas ce qu'il portait.
+    let floor = r.head().and_then(|h| r.oldest(h)).unwrap_or(0);
+    let (gone, empty): (Vec<u64>, Vec<u64>) = empty.into_iter().partition(|i| *i < floor);
+    (Some(top), empty.len() as u64, missed + gone.len() as u64)
 }
 
 /// Les images à regarder (premier grain de la première et de la dernière) quand la tête est à
@@ -584,19 +593,19 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
     let mut sampled = Instant::now();
     let mut last_format: Option<String> = None;
     let started = Instant::now();
-    // Les flux ST 2110 de la source (leur état vient du Core, chaque seconde).
-    let mut ips: Vec<IpTrack> = Vec::new();
+    let mut counters = health::Reader::default();
     let video_flow = src
         .video
         .as_deref()
         .and_then(|n| n.strip_prefix("2110/"))
         .map(str::to_string);
-    s.history.lock().unwrap().event(
-        now_ms(),
-        Level::Info,
-        "started",
-        json!({ "source": src.label }),
-    );
+    {
+        let mut h = s.memory.history.lock().unwrap();
+        h.resume();
+        if h.last.is_none() {
+            h.event(now_ms(), "started", json!({ "source": src.label }));
+        }
+    }
     let vid = src.video.as_deref().map(flow_of);
     let aids: Vec<strata_mxl::Uuid> = src.audio.iter().map(|a| flow_of(a)).collect();
     let did = src.data.as_deref().map(flow_of);
@@ -613,11 +622,14 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
     let mut frame = Vec::new();
     let (mut last_sig, mut still_since): (Option<video::Signature>, Option<Instant>) = (None, None);
     let (mut last_head, mut was_flash) = (None, false);
-    // Les images que l'écrivain a laissées vides (un grain sauté : ce qu'une sortie du Core
-    // répète), regardées une à une derrière la tête ; celles que la sonde n'a pas pu regarder
-    // (elle a pris plus de retard que l'anneau du flux) ; les sauts de la lecture du son.
-    let mut seen_to: Option<u64> = None;
-    let (mut holes, mut unseen, mut jumps) = (0u64, 0u64, 0u64);
+    let mut pictures = Pictures::default();
+    // La continuité de l'image et du son (de chaque flux audio), jugée sur ce qui s'écrit.
+    let mut image = Flowing::new(started);
+    let mut sounds: Vec<Flowing> = aids.iter().map(|_| Flowing::new(started)).collect();
+    let mut holes: VecDeque<(Instant, u64)> = VecDeque::new();
+    let (mut starved_seen, mut starved): (Option<Instant>, u64) = (None, 0);
+    // Depuis quand la source devrait donner quelque chose.
+    let mut expected = started;
     let mut flashes: VecDeque<u64> = VecDeque::new();
     // Les éclairs vus (candidats) : un éclair ne compte que s'il revient une seconde après le
     // précédent, comme celui de la mire (une image réelle n'a pas ce rythme).
@@ -631,6 +643,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
     let mut lip: VecDeque<f64> = VecDeque::new();
     let mut lip_seen: Option<Instant> = None;
     // Depuis quand un défaut dure (une alarme quand il a duré le seuil des réglages).
+    let mut dark = false;
     let mut black_from: Option<Instant> = None;
     let mut silent_from: Option<Instant> = None;
     let mut loud_from: Option<Instant> = None;
@@ -638,10 +651,11 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
     // (perdus), dans le transport (TR 101 290).
     let mut leg_seen: [Option<Instant>; 2] = [None; 2];
     let mut lost_seen: Option<Instant> = None;
+    let mut resent_seen: Option<Instant> = None;
     let mut ts_seen: Option<Instant> = None;
-    // Les compteurs cumulés d'un flux réseau : SRT (manquants, jetés), TR 101 290 (priorité 1).
-    let (mut srt_lost, mut srt_dropped, mut ts_errors): (Option<u64>, Option<u64>, Option<u64>) =
-        (None, None, None);
+    // Les flux que le Core dit arrêtés, deux lectures de suite (il le dit au moindre à-coup).
+    let mut down_before: Vec<String> = Vec::new();
+    let mut opened = checked;
     let (mut tc, mut captions, mut afd, mut scte): (
         Option<String>,
         Option<Instant>,
@@ -666,35 +680,26 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             // L'état de la source (réception IP, PTP, flux réseau, timecode) ; le demander garde
             // reçue une source à la demande (NDI, AES67).
             if let Ok(st) = app.core.status(&src.key) {
-                let mut st = Arc::unwrap_or_clone(st);
-                if ips.is_empty() {
-                    ips = st["ip"]["flows"]
-                        .as_array()
-                        .map(|l| {
-                            l.iter()
-                                .map(|f| IpTrack {
-                                    id: f["id"].as_str().unwrap_or("").to_string(),
-                                    name: f["name"].as_str().unwrap_or("").to_string(),
-                                    lost: None,
-                                    unrecovered: None,
-                                    legs_lost: [None; 2],
-                                    legs_in: [None; 2],
-                                    recent: Recent::default(),
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                }
-                note_recent(&mut st, &mut ips, checked);
-                *s.status.lock().unwrap() = Arc::new(st);
+                s.memory.ledger.lock().unwrap().read(checked, &st);
+                *s.status.lock().unwrap() = st;
             }
+        }
+        // Les lecteurs, revus chaque seconde ; plus souvent quand un flux semble arrêté : recréé par
+        // son écrivain, l'ancien lecteur n'en voit plus rien, ce n'est pas une coupure.
+        let quiet = Duration::from_millis(150);
+        let seek = image.ever && image.still(Instant::now()) >= quiet
+            || sounds
+                .iter()
+                .any(|f| f.ever && f.still(Instant::now()) >= quiet);
+        if opened.elapsed() >= Duration::from_millis(if seek { 100 } else { 1000 }) {
+            opened = Instant::now();
             if let Some(id) = vid {
                 if !mxl.is_active(id) {
                     vr = None;
                 } else if vr.as_ref().is_none_or(|r| mxl.stale(id, r.stamp)) {
                     drop(vr.take());
                     vr = mxl.video_reader(id).ok();
-                    seen_to = None;
+                    pictures.seen = None;
                 }
             }
             for (i, id) in aids.iter().enumerate() {
@@ -730,6 +735,11 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 m.set_group(g);
             }
         }
+        if s.zeroed.swap(false, Ordering::Relaxed) {
+            (lost_seen, resent_seen, ts_seen, starved_seen) = (None, None, None, None);
+            leg_seen = [None; 2];
+            holes.clear();
+        }
         if s.reset.swap(false, Ordering::Relaxed) {
             if let Some(m) = meter.as_mut() {
                 m.reset();
@@ -737,16 +747,27 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             lip.clear();
             per_channel.iter_mut().for_each(|o| *o = None);
         }
+        image.look(Instant::now(), vr.as_ref().and_then(|r| r.head()));
+        for (f, r) in sounds.iter_mut().zip(&ars) {
+            f.look(Instant::now(), r.as_ref().and_then(|r| r.written()));
+        }
         // L'image : l'éclair de la mire de calage à chaque image, les scopes 5 fois par seconde.
         if let Some(r) = vr.as_ref() {
             let v = r.video;
             let period = Duration::from_secs_f64(v.rate.1.max(1) as f64 / v.rate.0.max(1) as f64);
             let head = r.head();
             if let Some(h) = head.filter(|_| head != last_head) {
-                let (next, empty, missed) = empty_pictures(seen_to, h, r);
-                seen_to = next;
-                holes += empty;
-                unseen += missed;
+                let at = Instant::now();
+                let resumed = src.way == "app" && s.idle.load(Ordering::Relaxed);
+                let (empty, unseen) = pictures.look(at, h, r, resumed);
+                if empty + unseen > 0 {
+                    let mut l = s.memory.ledger.lock().unwrap();
+                    l.add(at, "pictures", empty);
+                    l.add(at, "unseen", unseen);
+                }
+                if empty > 0 {
+                    holes.push_back((at, empty));
+                }
             }
             if head != last_head {
                 last_head = head;
@@ -811,13 +832,22 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
         // Le son : tous les flux lus ensemble, du même instant (calés par leurs horodatages).
         if let Some(m) = meter.as_mut() {
             let readers: Vec<&strata_mxl::AudioReader> = ars.iter().flatten().collect();
-            let written = readers.iter().filter_map(|r| r.written()).min();
+            // Le plus en retard des flux qui avancent : un flux arrêté n'arrête pas les autres (il se
+            // lit comme du silence).
+            let heads: Vec<u64> = readers.iter().filter_map(|r| r.written()).collect();
+            let top = heads.iter().max().copied().unwrap_or(0);
+            let written = heads.into_iter().filter(|h| top - h <= 19_200).min();
             if let Some(w) = written {
                 let p = *pos.get_or_insert(w.saturating_sub(4_800));
                 // Plus de 400 ms de retard (l'anneau en garde 500) : on repart 100 ms derrière
                 // ce qui est écrit ; le son sauté n'est pas mesuré.
                 let p = if w.saturating_sub(p) > 19_200 {
-                    jumps += 1;
+                    // Le retard de la lecture de Probe, pas un trou du flux.
+                    s.memory
+                        .ledger
+                        .lock()
+                        .unwrap()
+                        .add(Instant::now(), "jumps", 1);
                     w.saturating_sub(4_800)
                 } else {
                     p
@@ -826,13 +856,14 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 if n >= 240 {
                     let total = m.channels;
                     let mut chunk = vec![0f32; n * total];
-                    let mut ok = true;
+                    let mut ok = false;
                     let mut base = 0;
                     for r in &readers {
                         if !r.read_at(p, n, &mut buf) {
-                            ok = false;
-                            break;
+                            base += r.channels;
+                            continue;
                         }
+                        ok = true;
                         for k in 0..n {
                             for c in 0..r.channels {
                                 chunk[k * total + base + c] = buf[k * r.channels + c];
@@ -961,7 +992,6 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 "video": scopes,
                 "frozen": frozen,
                 "soundless": soundless,
-                "fluidity": { "holes": holes, "skipped": unseen, "underruns": jumps },
                 "audio": meter.as_ref().filter(|_| !soundless).map(|m| json!({
                     "levels": levels,
                     "loudness": m.loudness(),
@@ -991,13 +1021,65 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
         // L'historique et le journal, chaque seconde.
         if sampled.elapsed() >= Duration::from_secs(1) {
             sampled = Instant::now();
+            let at = sampled;
             let t = now_ms();
-            let mut h = s.history.lock().unwrap();
+            let status = s.status.lock().unwrap().clone();
+            let ts = s.ts.lock().unwrap().clone();
+            // Le flux d'origine seul dit l'état du transport (le relais du Core le refait).
+            let original = ts["original"] == true;
+            let step = {
+                let mut l = s.memory.ledger.lock().unwrap();
+                if original {
+                    l.read_ts(at, &ts);
+                }
+                counters.second(&l, &status)
+            };
+            let list = app.core.sources().ok();
+            let now = list.as_ref().and_then(|l| l.now.get(&src.key));
+            let set = app.settings();
+            // Ce qui s'écrit, quel qu'en soit le contenu.
+            let (cut, sound_cuts) = (
+                image.take_cut(at),
+                sounds
+                    .iter_mut()
+                    .map(|f| f.take_cut(at))
+                    .collect::<Vec<_>>(),
+            );
+            let going = |f: &Flowing, open: bool| open && f.ever && !f.stopped(at);
+            let image_on = going(&image, vr.is_some());
+            let flowing = image_on || sounds.iter().zip(&ars).any(|(f, r)| going(f, r.is_some()));
+            let received = image.ever || sounds.iter().any(|f| f.ever);
+            let since = at.saturating_duration_since(expected);
+            let idle = inactive(src, now, &status, flowing, received, since);
+            s.idle.store(idle, Ordering::Relaxed);
+            if idle {
+                holes.clear();
+                starved_seen = None;
+                if src.way != "app" && !flowing {
+                    // Elle repartira de rien.
+                    if received || now.is_some_and(|n| n.cut() || n.disconnected) {
+                        expected = at;
+                    }
+                    image.ever = false;
+                    sounds.iter_mut().for_each(|f| f.ever = false);
+                }
+            }
+            let warm = since >= WARM;
+            // Un flux attendu : déjà reçu, ou qui aurait dû arriver.
+            let due = |f: &Flowing| f.ever || (src.way != "app" && warm);
+            // Une appli arrête son image et son son l'un après l'autre : un seul des deux qui reste
+            // arrêté est une coupure, pas l'instant entre les deux.
+            let broken = |f: &Flowing, cut: bool| {
+                due(f)
+                    && if src.way == "app" {
+                        f.still(at) >= Duration::from_secs(2)
+                    } else {
+                        cut
+                    }
+            };
             let mut state = 0u32;
             let mut values: Vec<(&'static str, Option<f32>)> = Vec::new();
-            // Laisse aux lecteurs le temps de s'ouvrir avant de crier à l'absence.
-            let warm = started.elapsed() >= Duration::from_secs(3);
-            let set = app.settings();
+            let mut h = s.memory.history.lock().unwrap();
             let lasted = |from: &mut Option<Instant>, on: bool, secs: u32| -> bool {
                 if !on {
                     *from = None;
@@ -1008,62 +1090,82 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             let format = vr.as_ref().map(|r| crate::media::format_name(&r.video));
             if let Some(f) = &format {
                 if last_format.as_ref().is_some_and(|l| l != f) {
-                    h.event(
-                        t,
-                        Level::Info,
-                        "format",
-                        json!({ "from": last_format, "to": f }),
-                    );
+                    h.event(t, "format", json!({ "from": last_format, "to": f }));
                 }
                 last_format = Some(f.clone());
             }
             if src.video.is_some() {
-                let none = scopes.is_none();
-                let black_now = scopes.as_ref().is_some_and(|v| v.black);
+                let none = !idle && broken(&image, cut);
+                h.watch(t, none, "noPicture", "noPictureEnd", json!({}));
+                // Les images que l'écrivain a sautées. L'horloge d'une source qui n'est pas celle du
+                // serveur en fait sauter une de loin en loin : une seule n'est pas un trou.
+                while holes.front().is_some_and(|(x, _)| x.elapsed() >= HOLD) {
+                    holes.pop_front();
+                }
+                let n: u64 = holes.iter().map(|(_, n)| n).sum();
+                let locked = matches!(src.kind.as_str(), "2110" | "mxl" | "pattern");
+                if step.starved() && !idle {
+                    starved_seen = Some(at);
+                    starved = step.repeated;
+                }
+                let gap = n >= if locked { 1 } else { 2 };
+                let missing = !idle && (gap || held(starved_seen));
+                let args = json!({ "n": if gap { n } else { starved } });
+                h.watch(t, missing, "missing", "missingEnd", args.clone());
+                h.refresh("missing", args);
+                // Ce que montre l'image : des informations.
+                // Une seconde sans image lue ne change rien à ce que montrait la dernière.
+                dark = scopes.as_ref().map_or(dark, |v| v.black) && !none;
+                let black_now = dark;
                 let black = lasted(&mut black_from, black_now, set.black_s);
                 let frozen = !black_now
+                    && !none
                     && still_since
                         .is_some_and(|t| t.elapsed() >= Duration::from_secs(set.frozen_s as u64));
                 let gamut = scopes.as_ref().map_or(0.0, |v| v.gamut);
-                if warm {
-                    h.watch(
-                        t,
-                        none,
-                        Level::Error,
-                        "noPicture",
-                        "noPictureEnd",
-                        json!({}),
-                    );
-                }
-                h.watch(t, black, Level::Warn, "black", "blackEnd", json!({}));
-                h.watch(t, frozen, Level::Warn, "frozen", "frozenEnd", json!({}));
+                h.watch(t, black, "black", "blackEnd", json!({}));
+                h.watch(t, frozen, "frozen", "frozenEnd", json!({}));
                 h.watch(
                     t,
                     gamut > 1.0,
-                    Level::Warn,
                     "gamut",
                     "gamutEnd",
                     json!({ "pct": (gamut * 10.0).round() / 10.0 }),
                 );
-                state |= if none && warm { history::NO_PICTURE } else { 0 }
-                    | if black { history::BLACK } else { 0 }
+                state |= if none || missing {
+                    history::NO_PICTURE
+                } else {
+                    0
+                } | if black { history::BLACK } else { 0 }
                     | if frozen { history::FROZEN } else { 0 };
                 values.push(("luma", scopes.as_ref().map(|v| v.luma)));
             }
             if !src.audio.is_empty() {
-                let status = s.status.lock().unwrap().clone();
-                soundless = without_sound(
-                    src,
-                    &status,
-                    meter.is_some(),
-                    read_at.map(|t| t.elapsed()),
-                    heard_at.map(|t| t.elapsed()),
-                );
-                // Pas de son du tout : rien à surveiller (les alarmes en cours se terminent).
-                let none = meter.is_none() && !soundless;
-                if warm {
-                    h.watch(t, none, Level::Error, "noSound", "noSoundEnd", json!({}));
-                }
+                // Une appli dont le son s'arrête alors que son image continue : une coupure, pas une
+                // source sans son.
+                let halved = src.way == "app"
+                    && image_on
+                    && heard_at.is_some()
+                    && sounds
+                        .iter()
+                        .zip(&ars)
+                        .any(|(f, r)| r.is_some() && f.ever && f.stopped(at));
+                soundless = !halved
+                    && without_sound(
+                        src,
+                        &status,
+                        meter.is_some(),
+                        read_at.map(|t| t.elapsed()),
+                        heard_at.map(|t| t.elapsed()),
+                    );
+                let none = !idle
+                    && !soundless
+                    && sounds
+                        .iter()
+                        .zip(&sound_cuts)
+                        .any(|(f, cut)| broken(f, *cut));
+                h.watch(t, none, "noSound", "noSoundEnd", json!({}));
+                // Ce qu'on entend : des informations.
                 let silent: Vec<usize> = sec
                     .silent
                     .iter()
@@ -1071,23 +1173,20 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                     .filter(|(_, x)| **x)
                     .map(|(i, _)| i + 1)
                     .collect();
-                // Le silence du programme : tous les canaux muets. Un canal vide à côté d'autres
-                // qui jouent (les canaux 3-4 inutilisés d'une source à 4 canaux) n'est pas une
-                // alerte ; il se voit sur ses vumètres.
+                // Le silence du programme : tous les canaux muets.
                 let all_silent =
                     !soundless && !sec.silent.is_empty() && silent.len() == sec.silent.len();
                 let silent_long = lasted(&mut silent_from, all_silent, set.silence_s);
                 h.watch(
                     t,
                     silent_long,
-                    Level::Warn,
                     "silence",
                     "silenceEnd",
                     json!({ "channels": silent }),
                 );
                 let clip = sec.clip && !soundless;
-                h.watch(t, clip, Level::Warn, "clip", "clipEnd", json!({}));
-                state |= if none && warm { history::NO_SOUND } else { 0 }
+                h.watch(t, clip, "clip", "clipEnd", json!({}));
+                state |= if none { history::NO_SOUND } else { 0 }
                     | if all_silent { history::SILENCE } else { 0 }
                     | if clip { history::CLIP } else { 0 };
                 let l = meter.as_ref().filter(|_| !soundless).map(|m| m.loudness());
@@ -1099,7 +1198,6 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 h.watch(
                     t,
                     loud_out,
-                    Level::Warn,
                     "loudness",
                     "loudnessEnd",
                     json!({ "lufs": st.map(|x| (x * 10.0).round() / 10.0), "target": target }),
@@ -1129,7 +1227,6 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 h.watch(
                     t,
                     out,
-                    Level::Warn,
                     "lipsync",
                     "lipsyncEnd",
                     json!({ "ms": off.map(|o| (o * 10.0).round() / 10.0) }),
@@ -1137,64 +1234,42 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 state |= if out { history::LIP } else { 0 };
                 values.push(("lip", off.map(|o| o as f32)));
             }
-            if !ips.is_empty() {
-                let st = s.status.lock().unwrap().clone();
-                let flows = st["ip"]["flows"].as_array().cloned().unwrap_or_default();
-                let mut lost_s = 0u64;
-                let mut down: Vec<String> = Vec::new();
-                // En 2022-7, par réseau : manquants, reçus, débit (Mb/s) de la seconde.
-                let (mut miss, mut got) = ([0u64; 2], [0u64; 2]);
+            // Le transport : ce qui a manqué pour de bon, et ce qui a été rattrapé.
+            let empty = Vec::new();
+            let flows = status["ip"]["flows"].as_array().unwrap_or(&empty);
+            let is_ip = !flows.is_empty();
+            for (flow, n) in &step.unrecovered {
+                h.event(t, "unrecovered", json!({ "flow": flow, "n": n }));
+            }
+            let mut down: Vec<String> = Vec::new();
+            let mut data_down: Vec<String> = Vec::new();
+            if is_ip {
+                // En 2022-7, le débit de chaque réseau (Mb/s).
                 let mut leg_mbps: [Option<f64>; 2] = [None; 2];
                 let mut mbps: Option<f64> = None;
                 let mut dual = false;
-                for f in ips.iter_mut() {
-                    let Some(io) = flows
-                        .iter()
-                        .find(|x| x["id"] == f.id.as_str())
-                        .map(|x| &x["io"])
-                    else {
-                        continue;
-                    };
-                    if io.is_null() {
-                        continue;
-                    }
+                for f in flows.iter().filter(|f| f["io"].is_object()) {
+                    let io = &f["io"];
                     if io["state"] != "running" {
-                        down.push(f.name.clone());
+                        let name = f["name"].as_str().unwrap_or("").to_string();
+                        if crate::instrument::essence(f) == "anc" {
+                            data_down.push(name);
+                        } else {
+                            down.push(name);
+                        }
                     }
-                    let (lost, unrec) = (
-                        io["lost"].as_u64().unwrap_or(0),
-                        io["unrecovered"].as_u64().unwrap_or(0),
-                    );
-                    let d = f.lost.map_or(0, |p| lost.saturating_sub(p));
-                    let u = f.unrecovered.map_or(0, |p| unrec.saturating_sub(p));
-                    if u > 0 {
-                        h.event(
-                            t,
-                            Level::Error,
-                            "unrecovered",
-                            json!({ "flow": f.name, "n": u }),
-                        );
-                    } else if d > 0 && !redundant(io) {
-                        h.event(t, Level::Warn, "loss", json!({ "flow": f.name, "n": d }));
-                    }
-                    lost_s += lost_in(io, d, u);
-                    f.lost = Some(lost);
-                    f.unrecovered = Some(unrec);
                     if let Some(m) = io["mbps"].as_f64() {
                         *mbps.get_or_insert(0.0) += m;
                     }
-                    if redundant(io) {
+                    if health::redundant(io) {
                         dual = true;
-                        for i in 0..2 {
-                            let leg = &io["legs"][i];
-                            miss[i] += delta(&mut f.legs_lost[i], leg["lost"].as_u64());
-                            got[i] += delta(&mut f.legs_in[i], leg["packets"].as_u64());
-                            if let Some(m) = leg["mbps"].as_f64() {
-                                *leg_mbps[i].get_or_insert(0.0) += m;
+                        for (i, sum) in leg_mbps.iter_mut().enumerate() {
+                            if let Some(m) = io["legs"][i]["mbps"].as_f64() {
+                                *sum.get_or_insert(0.0) += m;
                             }
                         }
                     }
-                    if Some(&f.id) == video_flow.as_ref()
+                    if f["id"].as_str() == video_flow.as_deref()
                         || (video_flow.is_none() && values.iter().all(|(k, _)| *k != "late"))
                     {
                         values.push((
@@ -1203,58 +1278,29 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                         ));
                     }
                 }
+                // L'horloge : montrée à part, elle ne dit rien de l'arrivée du flux.
+                let ptp = &status["ptp"];
+                let locked = ptp["locked"].as_bool().unwrap_or(false);
                 if warm {
                     h.watch(
                         t,
-                        !down.is_empty(),
-                        Level::Error,
-                        "flowDown",
-                        "flowDownEnd",
-                        json!({ "flows": down }),
+                        !locked,
+                        "ptpUnlocked",
+                        "ptpUnlockedEnd",
+                        json!({ "state": ptp["portState"] }),
                     );
                 }
-                let ptp = &st["ptp"];
-                let locked = ptp["locked"].as_bool().unwrap_or(false);
-                h.watch(
-                    t,
-                    !locked,
-                    Level::Error,
-                    "ptpUnlocked",
-                    "ptpUnlockedEnd",
-                    json!({ "state": ptp["portState"] }),
-                );
-                let bad = faulty_legs(miss, got);
-                for i in 0..2 {
-                    if bad[i] {
-                        leg_seen[i] = Some(Instant::now());
+                for (seen, bad) in leg_seen.iter_mut().zip(step.faulty) {
+                    if bad {
+                        *seen = Some(at);
                     }
                 }
-                let legs: Vec<&str> = ["A", "B"]
-                    .into_iter()
-                    .zip(leg_seen)
-                    .filter(|(_, at)| dual && at.is_some_and(|x| x.elapsed() < HOLD))
-                    .map(|(l, _)| l)
-                    .collect();
-                h.watch(
-                    t,
-                    !legs.is_empty(),
-                    Level::Warn,
-                    "legLoss",
-                    "legLossEnd",
-                    json!({ "legs": legs }),
-                );
-                h.refresh("legLoss", json!({ "legs": legs }));
-                if lost_s > 0 {
-                    lost_seen = Some(Instant::now());
-                }
-                state |= if lost_s > 0 { history::LOST } else { 0 }
-                    | if bad.contains(&true) && dual {
-                        history::LOSS
-                    } else {
-                        0
-                    }
-                    | if !locked { history::PTP } else { 0 };
-                values.push(("loss", Some(lost_s as f32)));
+                state |= if step.faulty.contains(&true) {
+                    history::LOSS
+                } else {
+                    0
+                } | if !locked { history::PTP } else { 0 };
+                values.push(("loss", Some(step.lost() as f32)));
                 values.push(("ptp", ptp["offsetNs"].as_f64().map(|x| x as f32)));
                 // Le débit du flux : en 2022-7, celui du réseau qui en reçoit le plus (les deux
                 // portent le même flux) ; sinon, ce que le Core reçoit.
@@ -1266,68 +1312,87 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                         .enumerate()
                     {
                         values.push((m, leg_mbps[i].map(|x| x as f32)));
-                        values.push((l, Some(miss[i] as f32)));
+                        values.push((l, Some(step.missing[i] as f32)));
                     }
                 }
             }
             // Un flux réseau : le lien SRT (débit, aller-retour, paquets redemandés et jetés), le
             // transport (débit, erreurs TR 101 290 de priorité 1).
             if src.kind == "stream" {
-                let st = s.status.lock().unwrap().clone();
-                let ts = s.ts.lock().unwrap().clone();
-                let srt = &st["stream"]["srt"];
+                let srt = &status["stream"]["srt"];
                 let f = |v: &Value| v.as_f64().map(|x| x as f32);
                 if srt.is_object() {
-                    let dropped = delta(&mut srt_dropped, srt["dropped"].as_u64());
                     values.push(("mbps", f(&srt["rateMbps"])));
                     values.push(("rtt", f(&srt["rttMs"])));
-                    values.push((
-                        "missing",
-                        Some(delta(&mut srt_lost, srt["lost"].as_u64()) as f32),
-                    ));
-                    values.push(("loss", Some(dropped as f32)));
-                    if dropped > 0 {
-                        lost_seen = Some(Instant::now());
-                        state |= history::LOST;
-                    }
+                    values.push(("missing", Some((step.resent + step.dropped) as f32)));
+                    values.push(("loss", Some(step.dropped as f32)));
                 } else if ts["connected"] == true {
                     values.push(("mbps", f(&ts["mbps"])));
                 }
-                if ts["connected"] == true {
-                    let p1: u64 = ts["checks"]
-                        .as_array()
-                        .map(|l| {
-                            l.iter()
-                                .filter(|c| c["priority"] == 1)
-                                .filter_map(|c| c["total"].as_u64())
-                                .sum()
-                        })
-                        .unwrap_or(0);
-                    let n = delta(&mut ts_errors, Some(p1));
-                    values.push(("ts", Some(n as f32)));
-                    if n > 0 {
-                        ts_seen = Some(Instant::now());
-                        state |= history::LOSS;
-                    }
+                if original && ts["connected"] == true {
+                    values.push(("ts", Some(step.ts as f32)));
                 }
-                h.watch(
-                    t,
-                    ts_seen.is_some_and(|x| x.elapsed() < HOLD),
-                    Level::Warn,
-                    "tsErrors",
-                    "tsErrorsEnd",
-                    json!({}),
-                );
+                if step.resent > 0 {
+                    resent_seen = Some(at);
+                    state |= history::LOSS;
+                }
+                if step.ts > 0 {
+                    ts_seen = Some(at);
+                    state |= history::LOSS;
+                }
             }
-            if !ips.is_empty() || src.kind == "stream" {
-                h.watch(
-                    t,
-                    lost_seen.is_some_and(|x| x.elapsed() < HOLD),
-                    Level::Error,
-                    "lost",
-                    "lostEnd",
-                    json!({}),
-                );
+            // Une source que le Core reçoit lui-même (flux réseau, NDI) et qui ne lui donne plus rien.
+            for x in [&status["stream"], &status["receiver"]] {
+                if x.is_object() && src.way != "app" && x["state"] != "running" {
+                    down.push(src.label.clone());
+                }
+            }
+            if step.lost() > 0 {
+                lost_seen = Some(at);
+                state |= history::LOST;
+            }
+            // Deux lectures de suite : le Core dit un flux arrêté au moindre à-coup.
+            let names = [&down[..], &data_down[..]].concat();
+            let twice = |l: &[String]| -> Vec<String> {
+                l.iter()
+                    .filter(|n| down_before.contains(n))
+                    .cloned()
+                    .collect()
+            };
+            let (down, data_down) = (twice(&down), twice(&data_down));
+            down_before = names;
+            let on = !idle && (received || warm);
+            let legs: Vec<&str> = ["A", "B"]
+                .into_iter()
+                .zip(leg_seen)
+                .filter(|(_, x)| held(*x))
+                .map(|(l, _)| l)
+                .collect();
+            for (code, end, now, args) in [
+                (
+                    "flowDown",
+                    "flowDownEnd",
+                    !down.is_empty(),
+                    json!({ "flows": down }),
+                ),
+                (
+                    "dataDown",
+                    "dataDownEnd",
+                    !data_down.is_empty(),
+                    json!({ "flows": data_down }),
+                ),
+                (
+                    "legLoss",
+                    "legLossEnd",
+                    !legs.is_empty(),
+                    json!({ "legs": legs }),
+                ),
+                ("lost", "lostEnd", held(lost_seen), json!({})),
+                ("resent", "resentEnd", held(resent_seen), json!({})),
+                ("tsErrors", "tsErrorsEnd", held(ts_seen), json!({})),
+            ] {
+                h.watch(t, on && now, code, end, args.clone());
+                h.refresh(code, args);
             }
             h.sample(t / 1000, &values, state);
             sec = Second::default();
@@ -1350,7 +1415,9 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/analyze/overview", get(overview))
         .route("/api/analyze/watch", post(watch))
         .route("/api/pins", put(set_pins))
-        .route("/api/analyze/events/clear", post(clear_events))
+        .route("/api/analyze/zero", post(zero))
+        // L'ancienne adresse, connue de l'API montrée par le Core.
+        .route("/api/analyze/events/clear", post(zero))
 }
 
 #[derive(Deserialize)]
@@ -1447,7 +1514,14 @@ async fn state(
         // (réception, flux réseau et son EPG, réseau IP, timecode) reste montré.
         let Some(mxl) = s2.mxl() else {
             let st = s2.core.status(&src.key).map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
-            return Ok(core_only(&src, &st));
+            let mut st = Value::clone(&st);
+            let memory = s2.analyzer.memory(&src.key);
+            let mut l = memory.ledger.lock().unwrap();
+            l.read(Instant::now(), &st);
+            l.note(Instant::now(), &mut st);
+            let mut v = core_only(&src, &st);
+            v["zeroed"] = json!(l.zeroed);
+            return Ok(v);
         };
         let session = s2.analyzer.session(src.clone(), mxl, s2.clone());
         let g = channels_of(&q.loud);
@@ -1456,17 +1530,27 @@ async fn state(
         }
         let mut v = session.snap.lock().unwrap().clone();
         {
-            let h = session.history.lock().unwrap();
+            let h = session.memory.history.lock().unwrap();
+            let idle = session.idle.load(Ordering::Relaxed);
             v["alarms"] = json!(h.active(now_ms()));
-            v["okSince"] = json!(h.ok_since());
+            v["okSince"] = json!(h.ok_since().filter(|_| !idle));
+            v["health"] = json!(health::of(idle, &h));
         }
-        let ts = session.ts.lock().unwrap().clone();
+        let at = Instant::now();
+        let mut ts = session.ts.lock().unwrap().clone();
+        let mut st = Value::clone(&session.status.lock().unwrap());
+        {
+            let l = session.memory.ledger.lock().unwrap();
+            l.note_ts(at, &mut ts);
+            l.note(at, &mut st);
+            v["fluidity"] = l.probe(at);
+            v["zeroed"] = json!(l.zeroed);
+        }
         if !ts.is_null() {
             v["ts"] = ts;
         }
         // Ce que dit le Core : la réception (NDI, AES67), le flux réseau, le réseau IP, le
         // timecode d'une entrée SDI.
-        let st = session.status.lock().unwrap().clone();
         for k in ["receiver", "stream", "ip"] {
             if !st[k].is_null() {
                 v[k] = st[k].clone();
@@ -1519,7 +1603,16 @@ async fn state(
 
 /// L'état d'une source sans analyse (pas de MXL) : ce que le Core en dit.
 fn core_only(src: &Source, st: &Value) -> Value {
-    let mut v = json!({ "source": src, "alarms": [], "soundless": src.audio.is_empty(), "noAnalysis": true });
+    let alarms = health::without_analysis(st);
+    let idle = st["settling"] == true || st["source"]["disconnected"] == true;
+    let level = alarms.iter().map(|c| health::level_of(c));
+    let mut v = json!({
+        "source": src,
+        "health": health::verdict(idle, level),
+        "alarms": alarms.iter().map(|c| json!({ "code": c, "level": health::level_of(c), "s": 0, "args": {} })).collect::<Vec<_>>(),
+        "soundless": src.audio.is_empty(),
+        "noAnalysis": true,
+    });
     for k in ["receiver", "stream", "ip"] {
         if !st[k].is_null() {
             v[k] = st[k].clone();
@@ -1552,7 +1645,7 @@ async fn history_of(
         let src = find(&s2, &q.source)?;
         let session = s2.analyzer.session(src, mxl(&s2)?, s2.clone());
         let mut v = {
-            let h = session.history.lock().unwrap();
+            let h = session.memory.history.lock().unwrap();
             match q.range {
                 Some(r) => h.view_range(r),
                 None => h.view(500),
@@ -1578,9 +1671,8 @@ async fn watch(
         let on = q.on == "1";
         let session = s2.analyzer.session(src.clone(), mxl(&s2)?, s2.clone());
         session.pinned.store(on, Ordering::Relaxed);
-        session.history.lock().unwrap().event(
+        session.memory.history.lock().unwrap().event(
             now_ms(),
-            Level::Info,
             if on { "watchOn" } else { "watchOff" },
             json!({ "user": user }),
         );
@@ -1629,7 +1721,9 @@ async fn set_pins(
     Ok(Json(json!({ "pinned": v.pinned, "alarms": v.alarms })))
 }
 
-async fn clear_events(
+/// Remet à zéro les compteurs d'une source et vide son journal ; ceux du Core continuent (Probe
+/// garde sa référence).
+async fn zero(
     State(s): State<Arc<App>>,
     _me: User,
     Query(q): Query<Pick>,
@@ -1637,12 +1731,12 @@ async fn clear_events(
     let s2 = s.clone();
     blocking(move || {
         let src = find(&s2, &q.source)?;
-        s2.analyzer
-            .session(src, mxl(&s2)?, s2.clone())
-            .history
-            .lock()
-            .unwrap()
-            .clear_events();
+        let memory = s2.analyzer.memory(&src.key);
+        memory.ledger.lock().unwrap().zero(now_ms());
+        memory.history.lock().unwrap().clear_events();
+        if let Some(x) = s2.analyzer.sessions.lock().unwrap().get(&src.key) {
+            x.zeroed.store(true, Ordering::Relaxed);
+        }
         Ok::<_, (StatusCode, String)>(())
     })
     .await??;
@@ -1774,7 +1868,7 @@ async fn overview(
                 .map(|src| {
                     let st = s2.core.status(&src.key).map(|v| (*v).clone()).unwrap_or(Value::Null);
                     let format = [&st["stream"]["format"], &st["receiver"]["format"]].into_iter().find(|f| f.is_string()).cloned().unwrap_or(Value::Null);
-                    json!({ "source": src, "format": format, "picture": false, "levels": [], "timecode": st["timecode"], "alarms": [], "watched": false, "settling": st["settling"] == true, "disconnected": st["source"]["disconnected"] == true })
+                    json!({ "source": src, "format": format, "picture": false, "levels": [], "timecode": st["timecode"], "alarms": [], "health": "idle", "watched": false, "settling": st["settling"] == true, "disconnected": st["source"]["disconnected"] == true })
                 })
                 .collect();
             return Ok(json!({ "sources": list }));
@@ -1806,6 +1900,7 @@ async fn overview(
                     .as_array()
                     .map(|l| l.iter().map(|x| x["peak"].clone()).collect())
                     .unwrap_or_default();
+                let h = session.memory.history.lock().unwrap();
                 json!({
                     "source": src,
                     "format": snap["format"],
@@ -1814,7 +1909,8 @@ async fn overview(
                     "integrated": snap["audio"]["loudness"]["integrated"],
                     "timecode": tc,
                     "lipsync": snap["lipsync"]["offset"],
-                    "alarms": session.history.lock().unwrap().active(t),
+                    "alarms": h.active(t),
+                    "health": health::of(session.idle.load(Ordering::Relaxed), &h),
                     "watched": session.pinned.load(Ordering::Relaxed),
                     "settling": st["settling"] == true,
                     "disconnected": st["source"]["disconnected"] == true,
@@ -1842,6 +1938,7 @@ pub(crate) fn glance(s: &Arc<App>, key: &str) -> Result<Value, (StatusCode, Stri
         .as_array()
         .map(|l| l.iter().map(|x| x["peak"].clone()).collect())
         .unwrap_or_default();
+    let h = session.memory.history.lock().unwrap();
     Ok(json!({
         "source": src.key,
         "label": src.label,
@@ -1850,7 +1947,8 @@ pub(crate) fn glance(s: &Arc<App>, key: &str) -> Result<Value, (StatusCode, Stri
         "levels": levels,
         "integrated": snap["audio"]["loudness"]["integrated"],
         "timecode": tc,
-        "alarms": session.history.lock().unwrap().active(now_ms()),
+        "alarms": h.active(now_ms()),
+        "health": health::of(session.idle.load(Ordering::Relaxed), &h),
     }))
 }
 
@@ -2013,39 +2111,131 @@ mod tests {
         }
     }
 
-    /// Les pertes du branchement sortent de l'affichage une fois la fenêtre passée ; un flux
-    /// rouvert (compteurs revenus à zéro) repart sans compter à l'envers.
+    use super::*;
+
+    /// Ce qui n'est pas à juger, et ce qui l'est : une appli qui n'écrit plus (un player au noir)
+    /// est inactive ; une entrée reçue puis perdue est en défaut, même si le Core la relance.
     #[test]
-    fn losses_are_counted_over_the_last_minutes() {
-        use super::{Recent, RECENT};
-        use std::time::{Duration, Instant};
-        let t0 = Instant::now();
-        let at = |s: u64| t0 + Duration::from_secs(s);
-        let mut r = Recent::<4>::default();
-        // Déjà 1805 paquets perdus au branchement quand on commence à regarder : pas comptés.
-        assert_eq!(r.push(at(0), [1805, 0, 1805, 0]), [0; 4]);
-        assert_eq!(r.push(at(1), [1805, 0, 1805, 0]), [0; 4]);
-        // Une perte : là tant qu'elle est dans la fenêtre.
-        assert_eq!(r.push(at(10), [1812, 2, 1810, 2]), [7, 2, 5, 2]);
-        assert_eq!(
-            r.push(at(10 + RECENT.as_secs() - 1), [1812, 2, 1810, 2]),
-            [7, 2, 5, 2]
-        );
-        assert_eq!(
-            r.push(at(10 + RECENT.as_secs() + 1), [1812, 2, 1810, 2]),
-            [0; 4]
-        );
-        // Le flux rouvert : ses compteurs repartent de zéro.
-        assert_eq!(r.push(at(400), [3, 0, 3, 0]), [0; 4]);
-        assert_eq!(r.push(at(401), [4, 0, 4, 0]), [1, 0, 1, 0]);
-        // La mémoire ne grossit pas : une lecture par seconde sur la fenêtre, pas plus.
-        for s in 402..2000 {
-            r.push(at(s), [4, 0, 4, 0]);
-        }
-        assert!(r.samples.len() <= RECENT.as_secs() as usize + 2);
+    fn idle_sources_are_not_faulty() {
+        let src = |way: &str| Source {
+            way: way.into(),
+            ..Source::default()
+        };
+        let now = |state: &str| crate::core::Now {
+            state: state.into(),
+            ..Default::default()
+        };
+        let (none, s) = (Value::Null, Duration::from_secs);
+        let (app, input) = (src("app"), src("in"));
+        assert!(inactive(
+            &app,
+            Some(&now("active")),
+            &none,
+            false,
+            true,
+            s(60)
+        ));
+        assert!(!inactive(
+            &app,
+            Some(&now("active")),
+            &none,
+            true,
+            true,
+            s(60)
+        ));
+        assert!(inactive(
+            &input,
+            Some(&now("off")),
+            &none,
+            false,
+            true,
+            s(60)
+        ));
+        assert!(inactive(
+            &input,
+            Some(&now("standby")),
+            &none,
+            false,
+            false,
+            s(60)
+        ));
+        // Elle part : le temps de sa première image.
+        assert!(inactive(
+            &input,
+            Some(&now("active")),
+            &none,
+            false,
+            false,
+            s(2)
+        ));
+        assert!(inactive(
+            &input,
+            Some(&now("warming")),
+            &none,
+            false,
+            false,
+            s(12)
+        ));
+        assert!(!inactive(
+            &input,
+            Some(&now("warming")),
+            &none,
+            false,
+            false,
+            s(30)
+        ));
+        assert!(!inactive(
+            &input,
+            Some(&now("active")),
+            &none,
+            false,
+            false,
+            s(6)
+        ));
+        let settling = json!({ "settling": true });
+        assert!(inactive(&input, None, &settling, false, false, s(12)));
+        assert!(!inactive(&input, None, &settling, false, true, s(12)));
+        let unplugged = json!({ "source": { "disconnected": true } });
+        assert!(inactive(&input, None, &unplugged, false, true, s(60)));
     }
 
-    use super::*;
+    /// Une source quittée puis retrouvée garde ses courbes, son journal et ses compteurs ; la
+    /// mémoire reste bornée, une source encore lue n'est pas oubliée.
+    #[test]
+    fn a_source_finds_its_memory_again() {
+        let t0 = Instant::now();
+        let mut m = Memories::default();
+        let a = m.of("a", t0);
+        a.history
+            .lock()
+            .unwrap()
+            .sample(100, &[("mbps", Some(5.0))], 0);
+        a.history
+            .lock()
+            .unwrap()
+            .event(100_000, "started", json!({}));
+        a.ledger.lock().unwrap().add(t0, "pictures", 3);
+        drop(a);
+        let a = m.of("a", t0 + Duration::from_secs(60));
+        {
+            let mut h = a.history.lock().unwrap();
+            h.resume();
+            h.sample(160, &[("mbps", Some(6.0))], 0);
+            let v = h.view(10);
+            assert_eq!((&v["length"], &v["total"]), (&json!(61), &json!(1)));
+            assert_eq!(v["series"]["mbps"][0], 5.0);
+            assert_eq!(v["series"]["mbps"][30], Value::Null);
+            assert_eq!(a.ledger.lock().unwrap().probe(t0)["holes"], 3);
+        }
+        for i in 0..200u64 {
+            m.of(&format!("s{i}"), t0 + Duration::from_secs(61 + i));
+        }
+        assert!(m.0.len() <= KEPT_SOURCES);
+        assert!(m.0.contains_key("a"), "encore lue");
+        drop(a);
+        m.of("z", t0 + KEPT_FOR + Duration::from_secs(400));
+        assert_eq!(m.0.len(), 1);
+    }
 
     #[test]
     fn empty_pictures_are_looked_for_between_the_last_seen_and_the_head() {
@@ -2074,68 +2264,6 @@ mod tests {
             pictures_to_check(Some(5_000), 40, 1, 30),
             (Some((40, 40)), 0)
         );
-    }
-
-    #[test]
-    fn counters_give_the_losses_of_each_second() {
-        let mut p = None;
-        assert_eq!(delta(&mut p, Some(40)), 0);
-        assert_eq!(delta(&mut p, Some(55)), 15);
-        // Reparti de zéro (le flux rouvert) : rien de compté, on repart de là.
-        assert_eq!(delta(&mut p, Some(3)), 0);
-        assert_eq!(delta(&mut p, Some(5)), 2);
-        assert_eq!(delta(&mut p, None), 0);
-        assert_eq!(delta(&mut p, Some(9)), 0);
-    }
-
-    #[test]
-    fn a_leg_is_faulty_when_it_misses_packets_or_gets_none() {
-        assert_eq!(faulty_legs([0, 0], [900, 900]), [false, false]);
-        assert_eq!(faulty_legs([0, 12], [900, 888]), [false, true]);
-        // Rien sur le bleu quand le rouge reçoit : le bleu est en défaut.
-        assert_eq!(faulty_legs([0, 0], [900, 0]), [false, true]);
-        // Rien nulle part : pas un réseau plus que l'autre (le flux est coupé, une autre alarme).
-        assert_eq!(faulty_legs([0, 0], [0, 0]), [false, false]);
-    }
-
-    /// Une source qui n'est pas en IP (mire, SDI, NDI…) n'a pas de bloc `ip` : les pertes récentes
-    /// ne lui en créent pas (l'interface la prendrait pour un flux ST 2110 et planterait).
-    #[test]
-    fn recent_losses_leave_other_sources_alone() {
-        let at = std::time::Instant::now();
-        let mut st = json!({ "frames": [] });
-        note_recent(&mut st, &mut [], at);
-        assert!(st.get("ip").is_none(), "{st}");
-        let mut st = json!({ "ip": null });
-        note_recent(&mut st, &mut [], at);
-        assert!(st["ip"].is_null(), "{st}");
-        // Une source IP : la fenêtre et les pertes de chaque flux.
-        let mut st = json!({ "ip": { "flows": [{ "id": "v", "io": { "lost": 3, "unrecovered": 0, "legs": [] } }] } });
-        let mut ips = [IpTrack {
-            id: "v".into(),
-            name: "v".into(),
-            lost: None,
-            unrecovered: None,
-            legs_lost: [None; 2],
-            legs_in: [None; 2],
-            recent: Recent::default(),
-        }];
-        note_recent(&mut st, &mut ips, at);
-        assert_eq!(st["ip"]["recentS"], json!(RECENT.as_secs()));
-        assert!(st["ip"]["flows"][0]["io"]["recent"].is_object(), "{st}");
-    }
-
-    /// En 2022-7, les paquets qui manquent sur un réseau et que l'autre apporte ne sont pas des
-    /// pertes (le Core n'en signale pas) ; un réseau qui ne reçoit rien non plus.
-    #[test]
-    fn only_packets_lost_on_both_networks_count() {
-        let both =
-            json!({ "legs": [{ "packets": 9000, "lost": 0 }, { "packets": 0, "lost": 9000 }] });
-        assert_eq!(lost_in(&both, 9000, 0), 0);
-        assert_eq!(lost_in(&both, 9000, 3), 3);
-        let one = json!({ "legs": [{ "packets": 9000, "lost": 4 }] });
-        assert_eq!(lost_in(&one, 4, 0), 4);
-        assert_eq!(lost_in(&one, 4, 6), 6);
     }
 
     #[test]

@@ -8,13 +8,16 @@ import { api } from '../api';
 import { useScopes, type WaveMode } from './scopes';
 import {
   BITS, Phase, SrtPanel, Spectrum, TransportPanels, enc, eventText, fmt, groups, hms, hm, list, sgn,
-  deadLeg, lostOf, silentChannels,
-  type Alarm, type History, type Source, type State,
+  Count, deadLeg, lostOf, silentChannels,
+  type Alarm, type Health, type History, type Source, type State,
 } from './parts';
 
 // ---------- Gravité et cause ----------
 
 export type Gravity = 'ok' | 'warn' | 'error';
+
+/** L'état d'une source, tel que le serveur le donne. */
+export const toneOf = (h: Health | undefined): Gravity => (h === 'warn' || h === 'error' ? h : 'ok');
 
 export const gravityOf = (al: Alarm[] | undefined): Gravity => ((al ?? []).some((a) => a.level === 'error') ? 'error' : (al ?? []).some((a) => a.level === 'warn') ? 'warn' : 'ok');
 
@@ -35,12 +38,14 @@ export function causeText(a: Alarm): string {
     case 'black': return t('Black');
     case 'noPicture': return t('No picture');
     case 'gamut': return t('Out of gamut');
-    case 'legLoss': return t('Loss {legs}', { legs: list(g.legs) });
+    case 'legLoss': return t('Loss {legs}', { legs: list(g.legs) }).trim();
     case 'lost': return t('Packets lost');
     case 'tsErrors': return 'TR 101 290';
     case 'loudness': return t('Loudness {lu} LU', { lu: sgn((g.lufs as number) - TARGET) });
     case 'lipsync': return t('AV sync {ms} ms', { ms: sgn(g.ms as number) });
-    case 'ptpUnlocked': return t('PTP unlocked');
+    case 'missing': return t('Pictures missing');
+    case 'resent': return t('Packets sent again');
+    case 'dataDown': return t('Data down');
     case 'flowDown': return t('Flow down');
     default: return a.code;
   }
@@ -75,7 +80,7 @@ export function legStates(st: State | null): Gravity[] | null {
 /** Le bandeau en tête de la sonde. */
 export function StatusBanner({ st }: { st: State | null }) {
   const al = ranked(st?.alarms);
-  const g = gravityOf(al);
+  const g = toneOf(st?.health);
   const main = al[0];
   const now = Date.now();
   const okSince = st?.okSince;
@@ -174,14 +179,12 @@ export function KeyMeasures({ src, st, h5 }: { src: Source; st: State | null; h5
   const sound = src.audio.length > 0 && !st?.soundless;
   if (sound) {
     const off = lo?.integrated != null ? lo.integrated - TARGET : null;
-    const tone: Gravity = off != null && Math.abs(off) > 1 ? 'warn' : 'ok';
-    rows.push(<Measure key="loud" label={t('Loudness I')} value={fmt(lo?.integrated)} unit="LUFS" tone={tone} note={off != null && Math.abs(off) > 1 ? `${sgn(off)} LU` : null} spark={<Spark values={s.shortTerm ?? []} lo={-36} hi={-12} band={[TARGET - 1, TARGET + 1]} tone={tone} />} />);
+    rows.push(<Measure key="loud" label={t('Loudness I')} value={fmt(lo?.integrated)} unit="LUFS" note={off != null && Math.abs(off) > 1 ? `${sgn(off)} LU` : null} spark={<Spark values={s.shortTerm ?? []} lo={-36} hi={-12} band={[TARGET - 1, TARGET + 1]} />} />);
   }
   if (src.video && sound) {
     const lip = st?.lipsync;
     const on = !!lip?.detected && lip.offset != null;
-    const tone: Gravity = on && Math.abs(lip!.offset!) > 5 ? 'warn' : 'ok';
-    rows.push(<Measure key="av" label={t('AV sync')} value={on ? sgn(lip!.offset) : '—'} unit="ms" tone={tone} spark={on ? <Spark values={s.lip ?? []} lo={-20} hi={20} band={[-5, 5]} tone={tone} /> : null} />);
+    rows.push(<Measure key="av" label={t('AV sync')} value={on ? sgn(lip!.offset) : '—'} unit="ms" spark={on ? <Spark values={s.lip ?? []} lo={-20} hi={20} band={[-5, 5]} /> : null} />);
   }
   const ip = st?.ip;
   if (ip) {
@@ -199,13 +202,12 @@ export function KeyMeasures({ src, st, h5 }: { src: Source; st: State | null; h5
   const srt = st?.stream?.srt;
   if (srt) {
     const recent = srt.history.slice(-300);
-    const lost = recent.reduce((n, x) => n + x.dropped, 0);
-    const resent = recent.reduce((n, x) => n + x.lost, 0);
+    const lost = srt.recent?.dropped ?? 0;
+    const resent = srt.recent?.retransmitted ?? 0;
     const tone: Gravity = lost > 0 ? 'error' : 'ok';
     rows.push(<Measure key="loss" label={t('Lost · 5 min')} value={lost.toLocaleString()} unit={t('packets')} tone={tone} note={resent ? t('{n} sent again', { n: resent.toLocaleString() }) : null} spark={<Spark values={recent.map((x) => x.lost)} lo={0} bars tone={tone} />} />);
     rows.push(<Measure key="rate" label={t('Bit rate')} value={fmt(srt.rateMbps, 1)} unit="Mb/s" spark={<Spark values={recent.map((x) => x.mbps)} lo={0} hi={Math.max(12, ...recent.map((x) => x.mbps))} />} />);
-    const rt: Gravity = srt.rttMs * 4 > srt.latencyMs ? 'warn' : 'ok';
-    rows.push(<Measure key="rtt" label={t('Round trip')} value={fmt(srt.rttMs, 0)} unit="ms" tone={rt} spark={<Spark values={recent.map((x) => x.rttMs)} lo={0} />} />);
+    rows.push(<Measure key="rtt" label={t('Round trip')} value={fmt(srt.rttMs, 0)} unit="ms" spark={<Spark values={recent.map((x) => x.rttMs)} lo={0} />} />);
   }
   // Un flux réseau sans lien SRT : le débit du transport.
   if (!srt && st?.ts?.connected && st.ts.mbps != null) {
@@ -213,7 +215,7 @@ export function KeyMeasures({ src, st, h5 }: { src: Source; st: State | null; h5
   }
   if (st?.receiver && src.video) {
     const r = st.receiver;
-    rows.push(<Measure key="rep" label={t('Repeated pictures')} value={r.repeated.toLocaleString()} tone={r.repeated ? 'warn' : 'ok'} />);
+    rows.push(<Measure key="rep" label={t('Repeated pictures')} value={(r.recent?.repeated ?? 0).toLocaleString()} />);
   }
   return (
     <div className="pb-measures" aria-label={t('Key measures')}>
@@ -308,15 +310,17 @@ function VideoBlock({ src, st, video, on }: { src: Source; st: State | null; vid
             {fmt(v?.luma)} <small>%</small>
           </dd>
           <dt>{t('Out of gamut')}</dt>
-          <dd className={(v?.gamut ?? 0) > 1 ? 'warn' : ''}>
+          <dd>
             {fmt(v?.gamut)} <small>%</small>
           </dd>
           <dt>{t('Frozen')}</dt>
-          <dd className={frozen ? 'error' : ''}>{frozen ? durLong(frozen) : t('no')}</dd>
+          <dd>{frozen ? durLong(frozen) : t('no')}</dd>
           <dt>{t('Black')}</dt>
-          <dd className={v?.black ? 'error' : ''}>{v?.black ? t('yes') : t('no')}</dd>
+          <dd>{v?.black ? t('yes') : t('no')}</dd>
           <dt>{t('Empty pictures')}</dt>
-          <dd className={st?.fluidity?.holes ? 'warn' : ''}>{(st?.fluidity?.holes ?? 0).toLocaleString()}</dd>
+          <dd className={st?.alarms?.some((a) => a.code === 'missing') ? 'error' : ''}>
+            <Count recent={st?.fluidity?.recent?.holes ?? 0} total={st?.fluidity?.holes} />
+          </dd>
         </dl>
       </div>
     </section>
@@ -333,13 +337,12 @@ export function AudioBlock({ src, st, h5, levels, solo, onSolo, loud, setLoud }:
     );
   const lo = st?.audio?.loudness;
   const n = levels.length;
-  const off = lo?.integrated != null ? lo.integrated - TARGET : null;
   const lip = st?.lipsync;
   const lipOn = !!lip?.detected && lip.offset != null;
-  const row = (label: string, v: number | null | undefined, unit: string, bad?: boolean, big?: boolean) => (
+  const row = (label: string, v: number | null | undefined, unit: string, big?: boolean) => (
     <>
       <dt>{label}</dt>
-      <dd className={`${bad ? 'warn' : ''}${big ? ' big' : ''}`}>
+      <dd className={big ? 'big' : ''}>
         {fmt(v)} <small>{unit}</small>
       </dd>
     </>
@@ -366,13 +369,13 @@ export function AudioBlock({ src, st, h5, levels, solo, onSolo, loud, setLoud }:
           <dl className="pb-mlist">
             {row('M', lo?.momentary, 'LUFS')}
             {row('S', lo?.shortTerm, 'LUFS')}
-            {row('I', lo?.integrated, 'LUFS', off != null && Math.abs(off) > 1, true)}
+            {row('I', lo?.integrated, 'LUFS', true)}
             {row('LRA', lo?.lra, 'LU')}
-            {row(t('True peak'), lo?.truePeak, 'dBTP', (lo?.truePeak ?? -99) > -1)}
+            {row(t('True peak'), lo?.truePeak, 'dBTP')}
             {src.video && (
               <>
                 <dt>{t('AV sync')}</dt>
-                <dd className={lipOn && Math.abs(lip!.offset!) > 5 ? 'warn' : ''}>
+                <dd>
                   {lipOn ? sgn(lip!.offset) : '—'} <small>{lipOn ? 'ms' : ''}</small>
                 </dd>
               </>
@@ -380,7 +383,7 @@ export function AudioBlock({ src, st, h5, levels, solo, onSolo, loud, setLoud }:
           </dl>
           <div className="pb-aspark">
             <span>S · 5 min</span>
-            <Spark values={h5?.series.shortTerm ?? []} lo={-36} hi={-12} band={[TARGET - 1, TARGET + 1]} tone={off != null && Math.abs(off) > 1 ? 'warn' : 'ok'} w={220} h={40} />
+            <Spark values={h5?.series.shortTerm ?? []} lo={-36} hi={-12} band={[TARGET - 1, TARGET + 1]} w={220} h={40} />
           </div>
         </div>
       </div>
@@ -420,7 +423,9 @@ export function TransportTab({ src, st, h5 }: { src: Source; st: State | null; h
         <dt>{t('Pictures received')}</dt>
         <dd>{(r?.frames ?? 0).toLocaleString()}</dd>
         <dt>{t('Repeated pictures')}</dt>
-        <dd className={r?.repeated ? 'warn' : ''}>{(r?.repeated ?? 0).toLocaleString()}</dd>
+        <dd>
+          <Count recent={r?.recent?.repeated ?? 0} total={r?.total?.repeated} />
+        </dd>
         <dt>{t('Sound channels')}</dt>
         <dd>{r?.channels || '—'}</dd>
       </dl>
@@ -448,9 +453,10 @@ function IpTransport({ st, h5 }: { st: State; h5: History | null }) {
       )}
       <div className={`pb-legcols n${legs.length}`}>
         {legs.map((i) => {
-          const g = ls[i];
+          const g = ip.redundant ? ls[i] : gravityOf(st.alarms?.filter((a) => a.code === 'lost' || a.code === 'flowDown'));
           const mbps = ip.redundant ? legRate(ip, i) : rateOf(ip);
-          const miss = ip.flows.reduce((n, f) => n + (ip.redundant ? (f.io?.recent?.legs[i] ?? 0) : (f.io?.recent?.lost ?? 0)), 0);
+          const miss = ip.flows.reduce((n, f) => n + (ip.redundant ? (f.io?.recent?.legs[i] ?? 0) : lostOf(f.io)), 0);
+          const missTone: Gravity = !miss ? 'ok' : ip.redundant ? 'warn' : 'error';
           const lossS = ip.redundant ? (i ? s.lossB : s.lossA) : s.loss;
           const rateS = ip.redundant ? (i ? s.mbpsB : s.mbpsA) : s.mbps;
           return (
@@ -459,11 +465,11 @@ function IpTransport({ st, h5 }: { st: State; h5: History | null }) {
                 <span className={`pb-gdot ${g}`} />
                 {ip.redundant ? `${t('Leg')} ${i ? 'B' : 'A'}` : t('Network')}
                 <span className="pr-grow" />
-                <span className="pr-note mono">{g === 'error' ? t('nothing received') : g === 'warn' ? t('packets missing') : t('receiving')}</span>
+                <span className="pr-note mono">{g === 'error' ? t(!ip.redundant && st.alarms?.some((a) => a.code === 'lost') ? 'packets missing' : 'nothing received') : g === 'warn' ? t('packets missing') : t('receiving')}</span>
               </div>
               <div className="pb-legm">
                 <Measure label={t('Bit rate')} value={mbps == null ? '—' : mbps >= 1000 ? fmt(mbps / 1000, 3) : fmt(mbps, 1)} unit={mbps != null && mbps >= 1000 ? 'Gb/s' : 'Mb/s'} spark={<Spark values={rateS ?? []} lo={around(s.mbps)[0]} hi={around(s.mbps)[1]} w={160} />} />
-                <Measure label={t('Missing · 5 min')} value={miss.toLocaleString()} unit={t('packets')} tone={miss ? 'warn' : 'ok'} spark={<Spark values={lossS ?? []} lo={0} bars tone={miss ? 'warn' : 'ok'} w={160} />} />
+                <Measure label={t('Missing · 5 min')} value={miss.toLocaleString()} unit={t('packets')} tone={missTone} spark={<Spark values={lossS ?? []} lo={0} bars tone={missTone} w={160} />} />
               </div>
               <table className="pb-ftab mono">
                 <thead>
@@ -477,13 +483,15 @@ function IpTransport({ st, h5 }: { st: State; h5: History | null }) {
                 <tbody>
                   {ip.flows.map((f) => {
                     const l = f.io?.legs[i];
-                    const m = ip.redundant ? (f.io?.recent?.legs[i] ?? 0) : (f.io?.recent?.lost ?? 0);
+                    const m = ip.redundant ? (f.io?.recent?.legs[i] ?? 0) : lostOf(f.io);
                     return (
                       <tr key={f.id}>
                         <td>{t(ESS[f.essence] ?? f.essence)}</td>
                         <td className="dim">{i ? f.blue : f.red}</td>
                         <td>{fmt(ip.redundant ? l?.mbps : f.io?.mbps, 1)}</td>
-                        <td className={m ? 'a' : 'dim'}>{m.toLocaleString()}</td>
+                        <td className={m ? (ip.redundant ? 'a' : 'r') : 'dim'}>
+                          <Count recent={m} total={ip.redundant ? f.io?.total?.legs[i] : f.io?.total?.unrecovered} />
+                        </td>
                       </tr>
                     );
                   })}
@@ -510,17 +518,6 @@ function IpTransport({ st, h5 }: { st: State; h5: History | null }) {
   );
 }
 
-/** Les problèmes de chaque onglet (un voyant sur l'onglet). */
-export function tabGravity(st: State | null): Record<'signal' | 'transport' | 'data', Gravity> {
-  const al = ranked(st?.alarms);
-  const of = (codes: string[]) => gravityOf(al.filter((a) => codes.includes(a.code)));
-  return {
-    signal: of(['silence', 'noSound', 'clip', 'frozen', 'black', 'noPicture', 'gamut', 'loudness', 'lipsync']),
-    transport: of(['legLoss', 'lost', 'tsErrors', 'ptpUnlocked', 'flowDown']),
-    data: 'ok',
-  };
-}
-
 // ---------- Onglet Historique : la frise ----------
 
 const RANGES: [number, string][] = [
@@ -529,13 +526,13 @@ const RANGES: [number, string][] = [
   [24 * 3600, '24 h'],
 ];
 
-const LANES: [string, number, number][] = [
-  // nom, bits rouges (défaut), bits orange (alerte)
-  ['Picture', BITS.noPicture, BITS.black | BITS.frozen],
-  ['Sound', BITS.noSound, BITS.silence | BITS.clip | BITS.loud],
-  ['AV', 0, BITS.lip],
-  ['Network', BITS.lost, BITS.loss],
-  ['PTP', BITS.ptp, 0],
+const LANES: [string, number, number, number][] = [
+  // nom, bits rouges (défaut), bits orange (alerte), bits neutres (information)
+  ['Picture', BITS.noPicture, 0, BITS.black | BITS.frozen],
+  ['Sound', BITS.noSound, 0, BITS.silence | BITS.clip | BITS.loud],
+  ['AV', 0, 0, BITS.lip],
+  ['Network', BITS.lost, BITS.loss, 0],
+  ['PTP', 0, 0, BITS.ptp],
 ];
 
 export function HistoryTab({ src, hist, range, setRange }: { src: Source; hist: (History & { step?: number }) | null; range: number; setRange: (r: number) => void }) {
@@ -551,12 +548,12 @@ export function HistoryTab({ src, hist, range, setRange }: { src: Source; hist: 
   const states = hist?.states ?? [];
   const net = ['loss', 'lossA', 'missing', 'mbps'].some((k) => (s[k] ?? []).some((v) => v != null));
   const ptp = (s.ptp ?? []).some((v) => v != null);
-  const runs = (red: number, amber: number) => {
+  const runs = (red: number, amber: number, grey: number) => {
     const out: { x: number; w: number; c: string }[] = [];
     let c0 = '';
     let x0 = 0;
     states.forEach((v, i) => {
-      const c = v & red ? 'error' : v & amber ? 'warn' : '';
+      const c = v & red ? 'error' : v & amber ? 'warn' : v & grey ? 'info' : '';
       if (c !== c0) {
         if (c0) out.push({ x: x0, w: i - x0, c: c0 });
         c0 = c;
@@ -627,12 +624,12 @@ export function HistoryTab({ src, hist, range, setRange }: { src: Source; hist: 
       </div>,
     ],
     ...LANES.filter(([name]) => (name === 'PTP' ? ptp : name === 'Network' ? net : name === 'Picture' ? !!src.video : name === 'Sound' ? src.audio.length > 0 : name === 'AV' ? !!src.video && src.audio.length > 0 : true)).map(
-      ([name, red, amber]) =>
+      ([name, red, amber, grey]) =>
         [
           t(name),
           <svg key={name} viewBox={`0 0 ${n} 10`} preserveAspectRatio="none" className="pb-tl-lane" aria-hidden="true">
             <rect width={n} height="10" className="bg" />
-            {runs(red, amber).map((r) => (
+            {runs(red, amber, grey).map((r) => (
               <rect key={r.x} x={r.x} width={Math.max(r.w, n / 250)} height="10" className={r.c} />
             ))}
           </svg>,

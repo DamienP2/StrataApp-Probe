@@ -209,7 +209,7 @@ export function AvSyncView({ svc, path }: { svc: Service; path: Path }) {
     ctx.setLineDash([]);
     const rows0 = avRows(s, t, false);
     rows0.forEach((r, i) => {
-      ctx.strokeStyle = Math.abs((r.marker ?? r.rtp ?? 0) as number) >= 20 ? warn : t1;
+      ctx.strokeStyle = !s.live && Math.abs((r.marker ?? r.rtp ?? 0) as number) >= 20 ? warn : t1;
       ctx.globalAlpha = 0.85;
       ctx.lineWidth = 1.3;
       ctx.beginPath();
@@ -257,7 +257,7 @@ export function AvSyncView({ svc, path }: { svc: Service; path: Path }) {
                   const off = r.marker ?? r.rtp;
                   const beep = hasMarkers(s) && r.marker !== null && (((now - T0 - r.marker) % 1000) + 1000) % 1000 < 120;
                   return (
-                    <tr key={`${s.id}-${r.name}`} className={off !== null && Math.abs(off) >= 20 ? 'warn' : ''}>
+                    <tr key={`${s.id}-${r.name}`} className={!s.live && off !== null && Math.abs(off) >= 20 ? 'warn' : ''}>
                       <td className="g">
                         <i className={`beep${beep ? ' on' : ''}`} />
                         {r.name}

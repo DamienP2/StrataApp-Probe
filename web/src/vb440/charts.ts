@@ -3,7 +3,8 @@
 // droite) et le graphe Packet IAT (une bougie par case de 80 ms). La géométrie vient des variables
 // CSS de .vb (relues au redimensionnement), les valeurs du modèle DEMO.
 import { BIN_MS, candle, cutAt, iatUs, lostIn, secPeak, type Flow } from './demo';
-import { T0, clock } from './sim';
+import { LAG, Layer, edge } from './scroll';
+import { T0, clock, sim } from './sim';
 
 export interface Geo {
   gutter: number;
@@ -175,27 +176,8 @@ function yAxis(ctx: CanvasRenderingContext2D, g: Geo, x: number, ticks: [number,
 
 const secIdx = (t: number) => Math.floor((t - T0) / 1000);
 
-/** Le graphe IAT / Drops (hauteur : graphe + bande des heures). */
-export function drawIatDrops(ctx: CanvasRenderingContext2D, w: number, h: number, live: number, f: Flow, g: Geo) {
-  // Le graphe avance d'une barre par seconde ; la seconde en cours est dans la colonne de droite.
-  const now = Math.floor((live - T0) / 1000) * 1000 + T0;
-  const ch = h - g.axisH;
-  const x0 = g.gutter;
-  const x1 = w - g.axisW;
-  const i0 = x1 + g.instGap;
-  const i1 = i0 + g.instW;
-  const { step1, div, unit } = scales(f);
-  const top = step1 * 3;
-  const y = (v: number) => g.c1Base - (Math.min(v, top * 1.22) / top) * (g.c1Base - g.c1Top);
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = g.col.well;
-  ctx.fillRect(x0, 0, x1 - x0, ch);
-  ctx.fillRect(i0, 0, i1 - i0, ch);
-  // Les barres des secondes écoulées.
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x0, 0, x1 - x0, ch);
-  ctx.clip();
+/** Les secondes finies à `now` et avant, la dernière au bord droit `x1`. */
+function dropBars(ctx: CanvasRenderingContext2D, x0: number, x1: number, ch: number, now: number, f: Flow, g: Geo, y: (v: number) => number) {
   const last = secIdx(now) - 1;
   const n = Math.ceil((x1 - x0) / g.c1PxPerS) + 1;
   ctx.fillStyle = g.col.base;
@@ -222,9 +204,42 @@ export function drawIatDrops(ctx: CanvasRenderingContext2D, w: number, h: number
     }
   }
   vgrid(ctx, g, x0, x1, 0, ch, now, g.c1PxPerS, 15);
-  ctx.restore();
+}
+
+/** Le graphe IAT / Drops (hauteur : graphe + bande des heures). `layer` : le calque qui défile. */
+export function drawIatDrops(ctx: CanvasRenderingContext2D, w: number, h: number, live: number, f: Flow, g: Geo, layer: Layer) {
+  // DEMO : le graphe avance d'une barre par seconde ; la seconde en cours est dans la colonne de
+  // droite. Une source réelle défile en continu.
+  const now = sim.smooth ? edge(live, LAG.second) : Math.floor((live - T0) / 1000) * 1000 + T0;
+  const ch = h - g.axisH;
+  const x0 = g.gutter;
+  const x1 = w - g.axisW;
+  const i0 = x1 + g.instGap;
+  const i1 = i0 + g.instW;
+  const { step1, div, unit } = scales(f);
+  const top = step1 * 3;
+  const y = (v: number) => g.c1Base - (Math.min(v, top * 1.22) / top) * (g.c1Base - g.c1Top);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = g.col.well;
+  ctx.fillRect(x0, 0, x1 - x0, ch);
+  ctx.fillRect(i0, 0, i1 - i0, ch);
+  // Les barres des secondes écoulées.
+  if (sim.smooth) {
+    // La seconde qui entre par la droite est au bout du calque, décalé de ce qui lui reste à entrer.
+    const end = T0 + (secIdx(now) + 1) * 1000;
+    const lw = x1 - x0 + g.c1PxPerS;
+    layer.paint(lw, ch, `${end}|${Math.floor(live / 250)}|${step1}|${f.id}|${g.col.well}`, (c) => dropBars(c, 0, lw, ch, end, f, g, y));
+    layer.put(ctx, x1 - lw + ((end - now) / 1000) * g.c1PxPerS, 0, [x0, 0, x1 - x0, ch]);
+  } else {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, 0, x1 - x0, ch);
+    ctx.clip();
+    dropBars(ctx, x0, x1, ch, now, f, g, y);
+    ctx.restore();
+  }
   // L'instant (la seconde en cours).
-  const cur = secIdx(now);
+  const cur = secIdx(sim.smooth ? live : now) - (sim.buffered ? 1 : 0);
   const v = secPeak(f, cur, live);
   ctx.fillStyle = g.col.base;
   ctx.fillRect(i0, g.c1Base, i1 - i0, g.c1Band);
@@ -251,30 +266,8 @@ export function drawIatDrops(ctx: CanvasRenderingContext2D, w: number, h: number
   timeAxis(ctx, g, ch + g.axisH / 2 + 1, x0, x1, now, g.c1PxPerS, 15);
 }
 
-/** Le graphe Packet IAT : une bougie par case de 80 ms (min–max, cœur de la distribution, médiane). */
-export function drawPacketIat(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, f: Flow, g: Geo) {
-  const ch = h - g.axisH;
-  const x0 = g.gutter;
-  const x1 = w - g.axisW + g.instGap + g.instW;
-  const { step2, div, unit } = scales(f);
-  const top = step2 * 7;
-  const yb = ch - 0.5;
-  const y = (v: number) => yb - (Math.min(v, top * 1.02) / top) * (yb - g.c2Top);
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = g.col.well;
-  ctx.fillRect(x0, 0, x1 - x0, ch);
-  ctx.fillStyle = g.col.grid;
-  const ticks: [number, number][] = [];
-  for (let k = 0; k <= 7; k++) {
-    const yy = y(k * step2);
-    ticks.push([k * step2, yy]);
-    if (k) ctx.fillRect(x0, Math.round(yy * 2) / 2 - 0.5, x1 - x0, 1);
-  }
-  vgrid(ctx, g, x0, x1, 0, ch, now, g.c2PxPerS, 5);
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x0, 0, x1 - x0, ch);
-  ctx.clip();
+/** Les bougies finies avant `now` (le bord droit `x1`). */
+function candles(ctx: CanvasRenderingContext2D, x0: number, x1: number, now: number, f: Flow, g: Geo, y: (v: number) => number) {
   const binPx = (BIN_MS / 1000) * g.c2PxPerS;
   const last = Math.floor((now - T0) / BIN_MS) - 1;
   const n = Math.ceil((x1 - x0) / binPx) + 1;
@@ -295,13 +288,73 @@ export function drawPacketIat(ctx: CanvasRenderingContext2D, w: number, h: numbe
     ctx.fillStyle = g.col.median;
     ctx.fillRect(l, y(c.med) - 0.5, cw, 1);
   }
-  ctx.restore();
+}
+
+/** Le graphe Packet IAT : une bougie par case de 80 ms (min–max, cœur de la distribution, médiane). */
+export function drawPacketIat(ctx: CanvasRenderingContext2D, w: number, h: number, live: number, f: Flow, g: Geo, layer: Layer) {
+  const now = edge(live, LAG.packet);
+  const ch = h - g.axisH;
+  const x0 = g.gutter;
+  const x1 = w - g.axisW + g.instGap + g.instW;
+  const { step2, div, unit } = scales(f);
+  const top = step2 * 7;
+  const yb = ch - 0.5;
+  const y = (v: number) => yb - (Math.min(v, top * 1.02) / top) * (yb - g.c2Top);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = g.col.well;
+  ctx.fillRect(x0, 0, x1 - x0, ch);
+  ctx.fillStyle = g.col.grid;
+  const ticks: [number, number][] = [];
+  for (let k = 0; k <= 7; k++) {
+    const yy = y(k * step2);
+    ticks.push([k * step2, yy]);
+    if (k) ctx.fillRect(x0, Math.round(yy * 2) / 2 - 0.5, x1 - x0, 1);
+  }
+  vgrid(ctx, g, x0, x1, 0, ch, now, g.c2PxPerS, 5);
+  const binPx = (BIN_MS / 1000) * g.c2PxPerS;
+  if (sim.smooth) {
+    const end = T0 + Math.floor((now - T0) / BIN_MS) * BIN_MS;
+    const lw = x1 - x0 + binPx;
+    layer.paint(lw, ch, `${end}|${step2}|${f.id}|${g.col.well}`, (c) => candles(c, 0, lw, end, f, g, y));
+    layer.put(ctx, x1 - lw - ((now - end) / 1000) * g.c2PxPerS, 0, [x0, 0, x1 - x0, ch]);
+  } else {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, 0, x1 - x0, ch);
+    ctx.clip();
+    candles(ctx, x0, x1, now, f, g, y);
+    ctx.restore();
+  }
   yAxis(ctx, g, x1, ticks, div, `Packet IAT (${unit})`, w, ch * 0.5);
   timeAxis(ctx, g, ch + g.axisH / 2 + 1, x0, x1, now, g.c2PxPerS, 5);
 }
 
+/** Les `seconds` secondes finies à `now` et avant, à partir de la gauche. */
+function sparkBars(ctx: CanvasRenderingContext2D, now: number, seconds: number, bw: number, f: Flow, g: Geo, y: (v: number) => number) {
+  const yb = g.sparkTop + g.sparkBars;
+  const bandY = yb + g.sparkGap;
+  const last = secIdx(now) - 1;
+  for (let k = 0; k < seconds; k++) {
+    const s = last - (seconds - 1 - k);
+    const x = k * bw;
+    const v = secPeak(f, s);
+    if (v !== null) {
+      ctx.fillStyle = g.col.bar;
+      ctx.fillRect(x, y(v), bw, yb - y(v));
+      ctx.fillStyle = g.col['bar-edge'];
+      ctx.fillRect(x, y(v), 0.5, yb - y(v));
+    }
+    const t1 = T0 + (s + 1) * 1000;
+    // Une perte, ou aucun paquet (en LIVE : une seconde mesurée sans paquet).
+    if (lostIn(f, t1 - 1000, t1) || (v === null && (!f.live || f.live.packetsIn(t1 - 1000, t1) === 0))) {
+      ctx.fillStyle = g.col.drop;
+      ctx.fillRect(x, bandY, bw, g.sparkBand);
+    }
+  }
+}
+
 /** La bande d'historique d'une ligne : les mêmes secondes que le graphe IAT / Drops, tassées. */
-export function drawSpark(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, f: Flow, g: Geo, seconds: number) {
+export function drawSpark(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, f: Flow, g: Geo, seconds: number, layer: Layer) {
   ctx.clearRect(0, 0, w, h);
   const mainW = w - g.instGap - g.sparkInst;
   const iw = w - mainW - g.instGap;
@@ -321,25 +374,14 @@ export function drawSpark(ctx: CanvasRenderingContext2D, w: number, h: number, n
     ctx.fillRect(x0, bandY, ww, g.sparkBand);
   }
   const bw = mainW / seconds;
-  const last = secIdx(now) - 1;
-  for (let k = 0; k < seconds; k++) {
-    const s = last - (seconds - 1 - k);
-    const x = k * bw;
-    const v = secPeak(f, s);
-    if (v !== null) {
-      ctx.fillStyle = g.col.bar;
-      ctx.fillRect(x, y(v), bw, yb - y(v));
-      ctx.fillStyle = g.col['bar-edge'];
-      ctx.fillRect(x, y(v), 0.5, yb - y(v));
-    }
-    const t1 = T0 + (s + 1) * 1000;
-    // Une perte, ou aucun paquet (en LIVE : une seconde mesurée sans paquet).
-    if (lostIn(f, t1 - 1000, t1) || (v === null && (!f.live || f.live.packetsIn(t1 - 1000, t1) === 0))) {
-      ctx.fillStyle = g.col.drop;
-      ctx.fillRect(x, bandY, bw, g.sparkBand);
-    }
-  }
-  const cur = secIdx(now);
+  if (sim.smooth) {
+    const at = edge(now, LAG.second);
+    const end = T0 + (secIdx(at) + 1) * 1000;
+    const lw = mainW + bw;
+    layer.paint(lw, h, `${end}|${Math.floor(now / 250)}|${step1}|${f.id}|${g.col.well}`, (c) => sparkBars(c, end, seconds + 1, bw, f, g, y));
+    layer.put(ctx, mainW - lw + ((end - at) / 1000) * bw, 0, [0, 0, mainW, h]);
+  } else sparkBars(ctx, now, seconds, bw, f, g, y);
+  const cur = secIdx(now) - (sim.buffered ? 1 : 0);
   const v = secPeak(f, cur, now);
   if (v !== null) {
     ctx.fillStyle = g.col.bar;

@@ -6,6 +6,7 @@ import { api } from './api';
 
 export function useServerTime(): { now: () => number; tz: string | undefined } {
   const offset = useRef(0);
+  const slew = useRef<{ at: number; used: number | null }>({ at: 0, used: null });
   const [tz, setTz] = useState<string | undefined>(undefined);
   // L'écart avec le serveur et son fuseau : au départ, puis chaque minute.
   useEffect(() => {
@@ -29,6 +30,16 @@ export function useServerTime(): { now: () => number; tz: string | undefined } {
       clearInterval(id);
     };
   }, []);
-  const now = useCallback(() => Date.now() + offset.current, []);
+  // Un écart corrigé de quelques millisecondes se rattrape en douceur (2 %) : les courbes qui
+  // défilent sur cette heure ne sautent pas.
+  const now = useCallback(() => {
+    const t = Date.now();
+    const s = slew.current;
+    const d = offset.current - (s.used ?? 0);
+    const step = Math.max(0, t - s.at) * 0.02;
+    s.used = s.used === null || Math.abs(d) > 2000 ? offset.current : s.used + Math.max(-step, Math.min(step, d));
+    s.at = t;
+    return t + s.used;
+  }, []);
   return { now, tz };
 }

@@ -12,7 +12,7 @@
   --pr-dim2: var(--text-3);
   --pr-g: var(--ok);
   --pr-a: var(--warn);
-  --pr-r: var(--err);
+  --pr-r: var(--live);
   --pr-acc: var(--accent-2);
   flex: 1;
   border: 0;

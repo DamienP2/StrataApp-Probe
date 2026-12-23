@@ -1,7 +1,8 @@
 // Les tracés de Timing (graphes empilés sur un axe de temps commun, comme R04) et de Packet Flow
 // (nuages de paquets, R02), au canevas, aux couleurs des jetons Strata (clair ou sombre).
 import { useRef } from 'react';
-import { clock } from './sim';
+import { Layer, StableScale } from './scroll';
+import { clock, sim } from './sim';
 
 export interface Pal {
   well: string;
@@ -97,8 +98,16 @@ export interface StackPanel {
 export const AXIS_W = 74;
 export const GUTTER = 12;
 
+/** Ce qu'un graphe qui défile garde d'une image à l'autre (`key` : les données ont pu changer). */
+export interface Scroll {
+  layer: Layer;
+  scale: StableScale;
+  key: string;
+  vals?: { key: string; v: (number | null)[][] };
+}
+
 /** Un graphe de la pile : fond, grille, valeurs (une par pas), axe droit gradué et titre vertical. */
-export function drawPanel(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, windowMs: number, step: number, p: StackPanel, pal: Pal) {
+export function drawPanel(ctx: CanvasRenderingContext2D, w: number, h: number, now: number, windowMs: number, step: number, p: StackPanel, pal: Pal, sc?: Scroll) {
   const x0 = GUTTER;
   const x1 = w - AXIS_W;
   const top = 6;
@@ -106,13 +115,20 @@ export function drawPanel(ctx: CanvasRenderingContext2D, w: number, h: number, n
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = pal.well;
   ctx.fillRect(x0, 0, x1 - x0, h);
-  const tEnd = Math.floor(now / step) * step;
-  const n = Math.round(windowMs / step);
-  const vals = p.series.map((s) => {
-    const a: (number | null)[] = [];
-    for (let k = n; k >= 0; k--) a.push(s.at(tEnd - k * step));
-    return a;
-  });
+  // Une source réelle défile : la ligne sort du bord droit jusqu'au pas suivant.
+  const smooth = sim.smooth && !!sc;
+  const tEnd = (smooth ? Math.ceil(now / step) : Math.floor(now / step)) * step;
+  const n = Math.round(windowMs / step) + (smooth ? 1 : 0);
+  const vk = `${tEnd}|${windowMs}|${sc?.key}`;
+  const vals =
+    smooth && sc.vals?.key === vk
+      ? sc.vals.v
+      : p.series.map((s) => {
+          const a: (number | null)[] = [];
+          for (let k = n; k >= 0; k--) a.push(s.at(tEnd - k * step));
+          return a;
+        });
+  if (smooth) sc.vals = { key: vk, v: vals };
   let lo = Infinity;
   let hi = -Infinity;
   for (const a of vals) for (const v of a) if (v !== null) ((lo = Math.min(lo, v)), (hi = Math.max(hi, v)));
@@ -122,10 +138,11 @@ export function drawPanel(ctx: CanvasRenderingContext2D, w: number, h: number, n
   if (p.min !== undefined) lo = p.min;
   if (p.max !== undefined) hi = Math.max(hi, p.max);
   if (hi - lo < 1e-9) ((hi += 1), (lo -= 1));
-  const st = nice((hi - lo) / 4);
+  let st = nice((hi - lo) / 4);
   lo = Math.floor(lo / st) * st;
   hi = Math.ceil(hi / st) * st;
   if (hi === lo) hi = lo + st;
+  if (smooth) ({ lo, hi, st } = sc.scale.fit(now, `${p.title}|${windowMs}`, { lo, hi, st }));
   const y = (v: number) => bot - ((v - lo) / (hi - lo)) * (bot - top);
   // Grille horizontale et graduations.
   ctx.font = `400 10px ${FONT}`;
@@ -152,33 +169,43 @@ export function drawPanel(ctx: CanvasRenderingContext2D, w: number, h: number, n
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  // Tracés : un trait fin par série, interrompu quand la mesure manque.
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x0, 0, x1 - x0, h);
-  ctx.clip();
-  ctx.lineWidth = 1.25;
-  ctx.lineJoin = 'round';
-  p.series.forEach((s, i) => {
-    ctx.strokeStyle = pal.series[s.color % pal.series.length];
-    ctx.setLineDash(s.dashed ? [4, 3] : []);
-    ctx.beginPath();
-    let pen = false;
-    vals[i].forEach((v, k) => {
-      const x = x1 - ((n - k) * step * (x1 - x0)) / windowMs;
-      if (v === null) {
-        pen = false;
-        return;
-      }
-      const yy = Math.min(bot + 4, Math.max(top - 4, y(v)));
-      if (pen) ctx.lineTo(x, yy);
-      else ctx.moveTo(x, yy);
-      pen = true;
+  // Tracés : un trait fin par série, interrompu quand la mesure manque ; `right` : l'abscisse de tEnd.
+  const pw = x1 - x0;
+  const trace = (c: CanvasRenderingContext2D, right: number) => {
+    c.lineWidth = 1.25;
+    c.lineJoin = 'round';
+    p.series.forEach((s, i) => {
+      c.strokeStyle = pal.series[s.color % pal.series.length];
+      c.setLineDash(s.dashed ? [4, 3] : []);
+      c.beginPath();
+      let pen = false;
+      vals[i].forEach((v, k) => {
+        const x = right - ((n - k) * step * pw) / windowMs;
+        if (v === null) {
+          pen = false;
+          return;
+        }
+        const yy = Math.min(bot + 4, Math.max(top - 4, y(v)));
+        if (pen) c.lineTo(x, yy);
+        else c.moveTo(x, yy);
+        pen = true;
+      });
+      c.stroke();
     });
-    ctx.stroke();
-  });
-  ctx.setLineDash([]);
-  ctx.restore();
+    c.setLineDash([]);
+  };
+  if (smooth) {
+    const lw = pw + (step * pw) / windowMs;
+    sc.layer.paint(lw, h, `${tEnd}|${lo}|${hi}|${sc.key}|${pal.well}`, (c) => trace(c, lw));
+    sc.layer.put(ctx, x1 - lw + ((tEnd - now) / windowMs) * pw, 0, [x0, 0, pw, h]);
+  } else {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, 0, pw, h);
+    ctx.clip();
+    trace(ctx, x1);
+    ctx.restore();
+  }
   // Titre vertical à droite.
   ctx.save();
   ctx.translate(w - 11, h / 2);

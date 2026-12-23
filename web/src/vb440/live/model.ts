@@ -5,15 +5,15 @@
 // mesure ne donne pas reste « – ».
 import { causeText, ranked } from '../../probe/health';
 import type { Source, State } from '../../probe/parts';
-import { fmtBps, fmtDur, fmtIat, fmtPps, type Candle, type Essence, type Flow, type FlowLive, type LogEvent, type Measure, type Role, type Service, type SvcLive } from '../demo';
+import { fmtBps, fmtDur, fmtIat, fmtPps, type Essence, type Flow, type FlowLive, type LogEvent, type Measure, type Role, type Service, type SvcLive } from '../demo';
 import type { Gm, Neighbor, PtpFeed, PtpIface, PtpStatus } from '../demo-net';
 import { keyOf } from '../sim';
-import { cmaxPeakAt, firstOnOf, flowFields, latencyMsAt, legOf, pairOf, pathDiffUsOf, pfRowAt, rtpOffsetUsAt, timing21Of, troMsAt, vrxPeakAt, type LegMeas, type PacketsSnap } from './feeds/packets';
+import { BIN, cmaxPeakAt, firstOnOf, flowFields, latencyMsAt, legOf, pairOf, pathDiffUsOf, indexOf, pfRowAt, rtpOffsetUsAt, timing21Of, troMsAt, vrxPeakAt, type LegMeas, type PacketsSnap } from './feeds/packets';
 import { admOf, ancTypesOf, ed2Of, sadmItems, srLiveOf, xsSourcesOf, type EssencesSnap } from './feeds/essences';
 import { neighborRows, type NeighborsSnap } from './feeds/ptp';
 import { loadLayouts, saveLayouts, type Layout } from './feeds/canvas';
 import { moduleUrl, type WidgetService } from './feeds/widgets';
-import type { FlowMeas, PathMeas, Snap } from './feed';
+import type { Counter, FlowMeas, PathMeas, Snap } from './feed';
 import type { LogLine } from './log';
 import { LiveSession, type LiveSound } from './session';
 
@@ -39,6 +39,7 @@ class Series {
   add(p: Pt) {
     this.bySec.set(Math.floor(p.at / 1000), p);
     this.list.push(p);
+    if (this.list.length > 2000) for (const x of this.list.splice(0, 200)) this.bySec.delete(Math.floor(x.at / 1000));
   }
   /** Les points dont l'instant est dans [t0, t1). */
   each(t0: number, t1: number, f: (p: Pt) => void) {
@@ -61,6 +62,48 @@ class Series {
   }
 }
 
+/** Les séries par chemin et la sortie reconstruite par flux d'une suite de mesures : complétées à
+ *  chaque mesure, jamais reconstruites. */
+interface Lines {
+  last: number;
+  paths: Map<string, Series>;
+  output: Map<string, Series>;
+}
+const lines = new WeakMap<Snap[], Lines>();
+function linesOf(snaps: Snap[], snap: Snap | null): Lines {
+  let l = lines.get(snaps);
+  if (!l) lines.set(snaps, (l = { last: -Infinity, paths: new Map(), output: new Map() }));
+  let k = snaps.length;
+  while (k > 0 && (snaps[k - 1].at ?? -Infinity) > l.last) k--;
+  for (const s of [...snaps.slice(k), ...(snap ? [snap] : [])]) {
+    if (s.at === null || s.at <= l.last) continue;
+    l.last = s.at;
+    for (const f of s.flows) {
+      let o = l.output.get(f.id);
+      if (!o) l.output.set(f.id, (o = new Series()));
+      o.add({ at: s.at, packets: null, lost: f.output.interval, down: false });
+      for (const p of f.paths) {
+        const key = `${f.id}/${p.role}`;
+        let ser = l.paths.get(key);
+        if (!ser) l.paths.set(key, (ser = new Series()));
+        ser.add({ at: s.at, packets: p.packets.interval, lost: p.lost.interval, down: p.state === 'down' });
+      }
+    }
+  }
+  return l;
+}
+/** La dernière mesure à `t` ou avant (`snaps` rangées par instant). */
+function lastAt(snaps: Snap[], t: number): Snap | null {
+  let lo = 0;
+  let hi = snaps.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if ((snaps[m].at ?? -Infinity) <= t) lo = m + 1;
+    else hi = m;
+  }
+  return lo ? snaps[lo - 1] : null;
+}
+
 const parseFormat = (f: string | null | undefined) => {
   const m = /^(\d+)([ip])([\d.]+)/.exec(f ?? '');
   return m ? { h: Number(m[1]), scan: m[2] as 'p' | 'i', fps: Number(m[3]) } : null;
@@ -77,7 +120,9 @@ export interface LiveInput {
   snaps: Snap[];
   st: State | null;
   log: LogLine[];
+  /** Les niveaux mesurés, et ceux du son joué en ce moment (relus à chaque image). */
   levels: { peak: number; rms?: number }[];
+  played?: () => { peak: number; rms?: number }[] | null;
   /** L'heure des mesures (serveur, ou position de lecture). */
   now: number;
   /** L'analyseur passif de Probe (LIVE seulement) : paquets, essences ; `reason` s'il ne mesure pas. */
@@ -99,19 +144,10 @@ function wantCloud(flow: string) {
   cloudListeners.forEach((f) => f());
 }
 
-/** Les mesures par paquet d'un chemin, rangées pour un accès direct (graphes). */
-interface LegIndex {
-  candles: Map<number, Candle>;
-  peaks: Map<number, number>;
-}
-const BIN = 80;
-function indexLeg(l: LegMeas | null): LegIndex {
-  const candles = new Map<number, Candle>();
-  const peaks = new Map<number, number>();
-  for (const [t, min, lo, med, hi, max] of l?.iatCandles ?? []) candles.set(Math.round(t / BIN), { min, lo, med, hi, max });
-  for (const [t, , , max] of l?.iatSeries ?? []) peaks.set(Math.floor(t / 1000), max);
-  return { candles, peaks };
-}
+/** Les pertes des cinq dernières minutes, le total à côté. */
+const recent = (c: Counter): Pick<Measure, 'value' | 'dim' | 'title'> => ({ value: c.total === null ? null : String(c.recent ?? c.total), dim: c.total ? `/ ${c.total}` : undefined, title: c.total === null ? undefined : '5 min / total' });
+/** Un compteur sur les cinq dernières minutes. */
+const lately = (c: Counter | undefined): number | null => c?.recent ?? c?.total ?? null;
 
 function measuresOf(f: FlowMeas, p: PathMeas, snap: Snap, leg: LegMeas | null, why: string | null): Measure[] {
   const nm = snap.notMeasured ?? {};
@@ -128,8 +164,8 @@ function measuresOf(f: FlowMeas, p: PathMeas, snap: Snap, leg: LegMeas | null, w
     { label: 'Signal', value: f.signal && f.signalSince !== null && snap.at !== null ? fmtDur(snap.at - f.signalSince) : null },
     { label: 'IP address', value: ip || null, dim: port ? `:${port}` : undefined },
     { label: 'Interface', value: p.role, dim: p.state === 'down' ? 'down' : p.state === 'unknown' ? undefined : 'up' },
-    { label: 'Errors', value: p.lost.total === null ? null : String(p.lost.total) },
-    { label: 'Packet loss', value: p.lost.total === null ? null : String(p.lost.total) },
+    { label: 'Errors', ...recent(p.lost) },
+    { label: 'Packet loss', ...recent(p.lost) },
     { label: 'Malformed headers', value: null, title: nm.malformed ?? NOT_REPORTED },
     { label: 'Queue overflows', value: null, title: nm.overflows ?? NOT_REPORTED },
     { label: 'FEC status', value: null, title: nm.fec ?? NOT_REPORTED },
@@ -155,32 +191,14 @@ function measuresOf(f: FlowMeas, p: PathMeas, snap: Snap, leg: LegMeas | null, w
 export function liveService(i: LiveInput): Service {
   const { src, snap, st } = i;
   const id = `live:${src.key}`;
-  const snaps = [...i.snaps];
-  if (snap?.at != null && !snaps.some((s) => s.at === snap.at)) snaps.push(snap);
   const cur = (t: number): Snap | null => {
-    let best: Snap | null = null;
-    for (const s of snaps) if (s.at !== null && s.at <= t + 1000 && (!best || (s.at as number) > (best.at as number))) best = s;
-    return best ?? snap;
+    const s = lastAt(i.snaps, t + 1000);
+    return snap?.at != null && snap.at <= t + 1000 && snap.at > (s?.at ?? -Infinity) ? snap : (s ?? snap);
   };
-  // Les séries par chemin et la sortie reconstruite par flux.
-  const paths = new Map<string, Series>();
-  const output = new Map<string, Series>();
-  for (const s of snaps) {
-    if (s.at === null) continue;
-    for (const f of s.flows) {
-      const o = output.get(f.id) ?? new Series();
-      o.add({ at: s.at, packets: null, lost: f.output.interval, down: false });
-      output.set(f.id, o);
-      for (const p of f.paths) {
-        const k = `${f.id}/${p.role}`;
-        const ser = paths.get(k) ?? new Series();
-        ser.add({ at: s.at, packets: p.packets.interval, lost: p.lost.interval, down: p.state === 'down' });
-        paths.set(k, ser);
-      }
-    }
-  }
+  const { paths, output } = linesOf(i.snaps, snap);
   const flows: Flow[] = [];
   for (const f of snap?.flows ?? []) {
+    const delays = secondsOf(f.delaySeries);
     for (const p of f.paths) {
       const fid = `${f.id}/${p.role}`;
       const ser = paths.get(fid) ?? new Series();
@@ -190,9 +208,10 @@ export function liveService(i: LiveInput): Service {
       const pps = p.pps.avg ?? p.pps.last ?? (f.essence === 'video' ? 100_000 : 1000);
       const role = p.role as Role;
       const leg = legOf(i.pk ?? null, f.id, role);
-      const ix = indexLeg(leg);
+      const ix = leg ? indexOf(leg) : null;
       const why = i.pk ? (i.pk.available ? (leg?.reason ?? null) : i.pk.reason) : null;
       const live: FlowLive = {
+        zeroed: st?.zeroed,
         lostIn(t0, t1) {
           let n = 0;
           ser.each(t0, t1, (x) => (n += x.lost ?? 0));
@@ -228,14 +247,14 @@ export function liveService(i: LiveInput): Service {
           const ff = flowOf(t);
           if (!ff?.delayValid) return null;
           const s = Math.floor(t / 1000);
-          const v = ff.delaySeries?.find(([at]) => Math.floor(at / 1000) === s)?.[1];
+          const v = delays.get(s);
           return v == null ? null : v / 1000;
         },
         lostTotal(t) {
-          return pathOf(t)?.lost.total ?? null;
+          return lately(pathOf(t)?.lost);
         },
-        candle: (t) => ix.candles.get(Math.round(t / BIN)) ?? null,
-        secPeak: (t) => ix.peaks.get(Math.floor(t / 1000)) ?? null,
+        candle: (t) => ix?.candles.get(Math.round(t / BIN)) ?? null,
+        secPeak: (t) => ix?.peaks.get(Math.floor(t / 1000)) ?? null,
         t21: () => timing21Of(leg),
         vrx: (t) => vrxPeakAt(leg, t),
         cmax: (t) => cmaxPeakAt(leg, t),
@@ -245,7 +264,7 @@ export function liveService(i: LiveInput): Service {
           wantCloud(f.id);
           return pfRowAt(leg, t);
         },
-        nominalUs: () => leg?.cloud?.nominalUs ?? (leg?.pps ? 1e6 / leg.pps : null),
+        nominalUs: () => ix?.nominal ?? null,
       };
       // L'heure d'arrivée par paquet donne la latence même quand le Core ne la donne pas.
       const coreLatency = live.latencyMs;
@@ -282,25 +301,30 @@ export function liveService(i: LiveInput): Service {
   const fmt = parseFormat(vflow?.rate?.format ?? vflow?.format ?? st?.format ?? st?.stream?.format ?? st?.receiver?.format);
   const hasVideo = !!src.video || !!vflow;
   const levels = i.levels;
+  const heard = () => i.played?.() ?? levels;
   const hasAudio = src.audio.length > 0 || !!snap?.flows.some((f) => f.essence === 'audio');
   const prefix = prefixOf(src, i.type);
   const hold = holds.get(src.key) ?? [];
   holds.set(src.key, hold);
   const loud = st?.audio?.loudness;
-  sounds.set(id, { levels, momentary: loud?.momentary ?? null, shortTerm: loud?.shortTerm ?? null, integrated: loud?.integrated ?? null, lra: loud?.lra ?? null, truePeak: loud?.truePeak ?? null, phase: st?.audio?.phase ?? null });
+  sounds.set(id, {
+    get levels() {
+      return heard();
+    },
+    momentary: loud?.momentary ?? null, shortTerm: loud?.shortTerm ?? null, integrated: loud?.integrated ?? null, lra: loud?.lra ?? null, truePeak: loud?.truePeak ?? null, phase: st?.audio?.phase ?? null });
   const svcLive: SvcLive = {
     session(now) {
       return new LiveSession(svc, now, () => sounds.get(id) ?? null);
     },
     meter(ch, t) {
-      const lv = levels[ch]?.peak;
+      const lv = heard()[ch]?.peak;
       const level = lv == null || !Number.isFinite(lv) ? -Infinity : lv;
       const h = hold[ch];
       if (!h || level >= h.v || t - h.at > 2000) hold[ch] = { v: level, at: t };
       return { level, hold: hold[ch].v };
     },
     events(t) {
-      return i.log.filter((e) => e.at <= t).map<LogEvent>((e) => ({ at: e.at, flow: e.flow, msg: e.msg, kind: e.kind }));
+      return i.log.filter((e) => e.at <= t).map<LogEvent>((e) => ({ at: e.at, flow: e.flow, msg: e.msg, kind: e.kind, level: e.level }));
     },
     unrecoveredIn(e, t0, t1) {
       let n = 0;
@@ -309,8 +333,8 @@ export function liveService(i: LiveInput): Service {
     },
     unrecoveredTotal(e, t) {
       const fl = (cur(t)?.flows ?? []).filter((f) => f.essence === e);
-      if (!fl.length || fl.every((f) => f.output.total === null)) return null;
-      return fl.reduce((a, f) => a + (f.output.total ?? 0), 0);
+      if (!fl.length || fl.every((f) => lately(f.output) === null)) return null;
+      return fl.reduce((a, f) => a + (lately(f.output) ?? 0), 0);
     },
     captions() {
       return st?.data?.captions ? (st.data.ccText ?? []).slice(-2) : null;
@@ -419,21 +443,21 @@ function essenceFeeds(i: LiveInput, snap: Snap | null): Partial<SvcLive> {
 }
 const hex2 = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
 
+const secondsOf = (l: [number, number | null][] | undefined) => new Map((l ?? []).map(([at, v]) => [Math.floor(at / 1000), v]));
+
 /** Le PTP mesuré par le Core, vu comme celui de la maquette (une seule horloge : l'interface
  *  Primary ; ce que le Core ne donne pas reste « – »). */
 export function livePtp(snap: Snap | null, snaps: Snap[], nb: NeighborsSnap | null = null): PtpFeed {
-  const ptpAt = (t: number) => {
-    let best: Snap | null = null;
-    for (const s of snaps) if (s.ptp && s.at !== null && s.at <= t + 1000 && (!best || (s.at as number) > (best.at as number))) best = s;
-    return (best ?? snap)?.ptp ?? null;
-  };
+  const withPtp = snaps.filter((s) => s.ptp && s.at !== null);
+  const ptpAt = (t: number) => (lastAt(withPtp, t + 1000) ?? snap)?.ptp ?? null;
+  const points = { offsetSeries: secondsOf(snap?.ptp?.offsetSeries), pathDelaySeries: secondsOf(snap?.ptp?.pathDelaySeries) };
   const series = (key: 'offsetSeries' | 'pathDelaySeries', last: 'offsetNs' | 'pathDelayNs') => (role: Role, t: number) => {
     if (role !== 'Primary') return null;
     const p = ptpAt(t);
     if (!p?.locked) return null;
     const s = Math.floor(t / 1000);
-    const hit = (snap?.ptp?.[key] ?? []).find(([at]) => Math.floor(at / 1000) === s);
-    if (hit) return hit[1];
+    const hit = points[key].get(s);
+    if (hit !== undefined) return hit;
     return t > (snap?.at ?? 0) - 1500 ? (p[last] ?? null) : null;
   };
   const gms = new Map<string, Gm>();

@@ -170,6 +170,19 @@ async function until(f, ms = 8000) {
     core.loss(3);
     ok('Status: output recovered', await until(async () => (await page.textContent('.vb-st-ess tr[data-essence="video"]')).includes('Recovered')));
     await shot('live-status');
+    // Une seule règle : rattrapée = avertissement, perdue = erreur, remise à zéro = plus rien.
+    const health = async () => (await (await fetch(`${base}/api/analyze/state?source=2110in%2Fcam1`)).json()).health;
+    const tabDot = (name) => page.evaluate((n) => [...document.querySelectorAll('.vb-tabs button')].find((b) => b.textContent.startsWith(n))?.querySelector('.dot')?.className ?? 'none', name);
+    ok('recovered loss: a warning', (await health()) === 'warn' && (await until(async () => (await tabDot('Status')) === 'dot warn')), await tabDot('Status'));
+    core.lose(5);
+    ok('real loss: an error', (await until(async () => (await health()) === 'error')) && (await until(async () => (await tabDot('Network')) === 'dot bad')), await tabDot('Network'));
+    await page.click('.vb-tabs button:has-text("Network")');
+    ok('losses: last 5 min, total beside', await until(async () => /^\d+\/ \d+$/.test((await cell('Packet loss')) ?? '')), await cell('Packet loss'));
+    await shot('live-loss');
+    await page.click('.vb-zero');
+    ok('reset: losses gone at once', await until(async () => (await cell('Packet loss')) === '0', 4000), await cell('Packet loss'));
+    ok('reset: flow and tabs OK', await until(async () => (await page.textContent('.vb-flow[data-flow="cam1/Secondary"] .vb-badge')).includes('OK') && (await tabDot('Status')) === 'none' && (await tabDot('Network')) === 'none' && (await health()) === 'ok', 6000), `${await health()} ${await tabDot('Status')}`);
+    await page.click('.vb-tabs button:has-text("Status")');
     await page.click('.vb-tabs button:has-text("Video")');
     ok('Video without MXL: same instrument, reason on hover', ((await page.getAttribute('.vbv', 'title')) ?? '').includes('MXL is not available'));
     await page.click('.vb-tabs button:has-text("Network")');

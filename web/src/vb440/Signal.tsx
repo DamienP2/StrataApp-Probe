@@ -11,7 +11,7 @@
 import { useContext, useState, type ReactNode } from 'react';
 import { usePoll } from '../poll';
 import { EpgCard, Phase, Spectrum, enc, epgTime, fmt, sgn, type History, type Source, type State } from '../probe/parts';
-import { HistoryTab, TARGET, durLong } from '../probe/health';
+import { HistoryTab, durLong } from '../probe/health';
 import { LiveContext } from './live/context';
 import type { Service } from './demo';
 import '../core.css';
@@ -26,15 +26,25 @@ function useSource(svc: Service): { src: Source; st: State | null; live: boolean
 }
 
 type Tone = 'warn' | 'bad' | undefined;
-type Item = [string, string | null, Tone?];
+type Item = [string, string | null, Tone?, string?];
+
+/** Un compteur : les cinq dernières minutes, le total à côté ; en couleur tant que le défaut dure. */
+const count = (label: string, recent: number | null | undefined, total: number | null | undefined, tone?: Tone): Item => [label, (recent ?? 0).toLocaleString(), tone, total ? `/ ${total.toLocaleString()}` : undefined];
 
 function Grid({ items }: { items: Item[] }) {
   return (
     <div className="vb-meas vb-st-meas">
-      {items.map(([label, v, tone]) => (
+      {items.map(([label, v, tone, total]) => (
         <div key={label}>
           <label>{label}</label>
-          <div className={`v${tone ? ` ${tone}` : ''}`}>{v ?? '–'}</div>
+          <div className={`v${tone ? ` ${tone}` : ''}`}>
+            {v ?? '–'}
+            {total && (
+              <span className="dim" title="Total">
+                {total}
+              </span>
+            )}
+          </div>
         </div>
       ))}
     </div>
@@ -49,44 +59,44 @@ export function SignalSections({ svc }: { svc: Service }) {
   const v = st?.video;
   const lo = st?.audio?.loudness;
   const lip = st?.lipsync;
-  const off = lo?.integrated != null ? lo.integrated - TARGET : null;
+  const missing: Tone = st?.alarms?.some((a) => a.code === 'missing') ? 'bad' : undefined;
   const sig: Item[] = [];
   if (src.video) {
     sig.push(
       ['Format', st?.format ?? null],
       ['Luma', unit(v?.luma, '%')],
-      ['Out of gamut', unit(v?.gamut, '%'), (v?.gamut ?? 0) > 1 ? 'warn' : undefined],
-      ['Frozen', st?.video ? (st.frozen ? durLong(st.frozen) : 'No') : null, st?.frozen ? 'bad' : undefined],
-      ['Black', st?.video ? (v?.black ? 'Yes' : 'No') : null, v?.black ? 'bad' : undefined],
-      ['Empty pictures', st?.fluidity ? String(st.fluidity.holes) : null, st?.fluidity?.holes ? 'warn' : undefined],
+      ['Out of gamut', unit(v?.gamut, '%')],
+      ['Frozen', st?.video ? (st.frozen ? durLong(st.frozen) : 'No') : null],
+      ['Black', st?.video ? (v?.black ? 'Yes' : 'No') : null],
+      st?.fluidity ? count('Empty pictures', st.fluidity.recent?.holes, st.fluidity.holes, missing) : ['Empty pictures', null],
     );
   }
   if (src.audio.length) {
     const silent = (st?.audio?.silent ?? []).flatMap((x, i) => (x ? [i + 1] : []));
     sig.push(
-      ['Loudness I', unit(lo?.integrated, 'LUFS'), off != null && Math.abs(off) > 1 ? 'warn' : undefined],
+      ['Loudness I', unit(lo?.integrated, 'LUFS')],
       ['LRA', unit(lo?.lra, 'LU')],
-      ['True peak', unit(lo?.truePeak, 'dBTP'), (lo?.truePeak ?? -99) > -1 ? 'warn' : undefined],
-      ['AV sync', lip?.detected && lip.offset != null ? `${sgn(lip.offset)} ms` : null, lip?.detected && Math.abs(lip.offset ?? 0) > 5 ? 'warn' : undefined],
-      ['Silent channels', st?.soundless ? 'No sound' : st?.audio ? (silent.length ? silent.join(', ') : 'None') : null, silent.length ? 'warn' : undefined],
+      ['True peak', unit(lo?.truePeak, 'dBTP')],
+      ['AV sync', lip?.detected && lip.offset != null ? `${sgn(lip.offset)} ms` : null],
+      ['Silent channels', st?.soundless ? 'No sound' : st?.audio ? (silent.length ? silent.join(', ') : 'None') : null],
     );
   }
   const r = st?.receiver;
   const s = st?.stream;
   const input: Item[] = [];
   if (r) {
-    input.push(['State', r.state], ['Format', r.format ?? null], ['Pictures/s', fmt(r.fps, 2)], ['Received', r.frames.toLocaleString()], ['Repeated', r.repeated.toLocaleString(), r.repeated ? 'warn' : undefined], ['Channels', r.channels ? String(r.channels) : null], ['Error', r.error ?? null, r.error ? 'bad' : undefined]);
+    input.push(['State', r.state], ['Format', r.format ?? null], ['Pictures/s', fmt(r.fps, 2)], ['Received', r.frames.toLocaleString()], count('Repeated', r.recent?.repeated, r.total?.repeated), ['Channels', r.channels ? String(r.channels) : null], ['Error', r.error ?? null, r.error ? 'bad' : undefined]);
   } else if (s) {
     input.push(
       ['State', s.state],
       ['Format', s.format ?? null],
       ['Pictures/s', fmt(s.fps, 2)],
       ['Received', s.frames.toLocaleString()],
-      ['Repeated', s.repeated.toLocaleString(), s.repeated ? 'warn' : undefined],
-      ['Dropped', s.dropped.toLocaleString(), s.dropped ? 'warn' : undefined],
+      count('Repeated', s.recent?.repeated, s.total?.repeated),
+      count('Dropped', s.recent?.dropped, s.total?.dropped),
       ['Buffer', `${s.bufferMs} ms`],
       ['Decoder', s.decoder ?? null],
-      ['Restarts', String(s.restarts), s.restarts ? 'warn' : undefined],
+      count('Restarts', s.recent?.restarts, s.total?.restarts, s.recent?.restarts ? 'warn' : undefined),
       ['Bitrate', unit(st?.ts?.mbps, 'Mb/s')],
       ['Error', s.error ?? null, s.error ? 'bad' : undefined],
     );

@@ -7,7 +7,8 @@ import { ChevronDown, ChevronRight, Star } from 'lucide-react';
 import { Badge, Segmented } from '@strata/ui';
 import type { Flow, Service } from './demo';
 import { cmaxPeak, gms, ifaces, ptpDomain, ptpIsLive, ptpNeighbors, ptpReason, dateTime, type Neighbor, fmtNs, latencyMs, onPtp, ptpAt, ptpDelayNs, ptpOffsetNs, rtpOffsetUs, timing21, triggerPtp, troMs, vrxPeak } from './demo-net';
-import { drawPanel, drawTimeAxis, usePal, type StackPanel } from './netcharts';
+import { drawPanel, drawTimeAxis, usePal, type Scroll, type StackPanel } from './netcharts';
+import { LAG, Layer, Pace, StableScale, edge } from './scroll';
 import { T0, sim, useCanvas, useNow } from './sim';
 import './net.css';
 
@@ -32,7 +33,15 @@ function Stack({ panels, windowMs, step, tag, axis }: { panels: StackPanel[]; wi
 function Panel({ p, windowMs, step, tag }: { p: StackPanel; windowMs: number; step: number; tag: string }) {
   const pal = usePal();
   const last = useRef('');
-  const ref = useCanvas((ctx, w, h, now, el) => {
+  const [sc] = useState<Scroll>(() => ({ layer: new Layer(), scale: new StableScale(), key: '' }));
+  const [pace] = useState(() => new Pace());
+  const ref = useCanvas((ctx, w, h, live, el) => {
+    const now = edge(live, LAG.line);
+    if (sim.smooth) {
+      sc.key = `${Math.floor(live / 250)}|${tag}`;
+      if (pace.due(now, w / windowMs, `${sc.key}|${w}|${h}|${document.documentElement.dataset.theme}|${windowMs}`)) drawPanel(ctx, w, h, now, windowMs, step, p, pal(el), sc);
+      return;
+    }
     const k = `${Math.floor(now / step)}|${w}|${h}|${document.documentElement.dataset.theme}|${tag}|${windowMs}`;
     if (k === last.current) return;
     last.current = k;
@@ -43,7 +52,13 @@ function Panel({ p, windowMs, step, tag }: { p: StackPanel; windowMs: number; st
 function Axis({ windowMs }: { windowMs: number }) {
   const pal = usePal();
   const last = useRef('');
-  const ref = useCanvas((ctx, w, h, now, el) => {
+  const [pace] = useState(() => new Pace());
+  const ref = useCanvas((ctx, w, h, live, el) => {
+    const now = edge(live, LAG.line);
+    if (sim.smooth) {
+      if (pace.due(now, w / windowMs, `${w}|${h}|${document.documentElement.dataset.theme}|${windowMs}`)) drawTimeAxis(ctx, w, h, now, windowMs, pal(el));
+      return;
+    }
     const k = `${Math.floor(now / 1000)}|${w}|${h}|${document.documentElement.dataset.theme}|${windowMs}`;
     if (k === last.current) return;
     last.current = k;

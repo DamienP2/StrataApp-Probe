@@ -250,6 +250,21 @@ impl Ring {
         self.join = Some(s);
     }
 
+    /// Attend des paquets, au plus `ms`, sans les lire.
+    pub fn wait(&self, ms: i32) {
+        let b = unsafe { self.map.add((self.block * BLOCK) as usize) };
+        let status = unsafe { std::ptr::read_volatile(b.add(8) as *const u32) };
+        if status & TP_STATUS_USER == 0 {
+            let mut p = libc::pollfd {
+                fd: self.fd,
+                events: libc::POLLIN | libc::POLLERR,
+                revents: 0,
+            };
+            // Une erreur se retrouve à la lecture.
+            unsafe { libc::poll(&mut p, 1, ms) };
+        }
+    }
+
     /// Attend des paquets (au plus `ms`) et rend chacun à `f`. Rend le nombre de paquets lus.
     pub fn poll(&mut self, ms: i32, mut f: impl FnMut(Pkt)) -> Result<usize, String> {
         let mut n = 0;

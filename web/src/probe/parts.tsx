@@ -59,6 +59,12 @@ export interface EpgEvent {
   duration: number;
 }
 
+/** L'état d'une source, décidé par le serveur (analyze/health.rs) : l'interface ne fait que le lire. */
+export type Health = 'idle' | 'ok' | 'warn' | 'error';
+
+/** Un compteur sur les cinq dernières minutes (`recent`) et depuis l'ouverture ou la remise à zéro. */
+export type Tallies<K extends string> = Partial<Record<K, number | null>>;
+
 export interface Alarm {
   code: string;
   level: 'warn' | 'error' | 'info';
@@ -75,8 +81,9 @@ export interface IoStatus {
   unrecovered: number;
   /** Par réseau (rouge, bleu) : paquets reçus, manquants, débit de la dernière seconde (Mb/s). */
   legs: { packets: number; lost: number; mbps?: number | null }[];
-  /** Les pertes des dernières minutes (`ip.recentS`) : les compteurs ci-dessus courent depuis l'ouverture du flux. */
+  /** Les pertes des dernières minutes (`ip.recentS`), et depuis l'ouverture ou la remise à zéro : les compteurs ci-dessus sont ceux du Core. */
   recent?: { lost: number; unrecovered: number; legs: number[]; legPackets?: number[] };
+  total?: { lost: number; unrecovered: number; legs: number[] };
   rtpLateUs?: number | null;
   rtpLateMinUs?: number | null;
   rtpLateMaxUs?: number | null;
@@ -101,7 +108,7 @@ export interface State {
   source?: Source;
   format?: string | null;
   /** Ce que la sonde a compté dans le flux : images laissées vides par l'écrivain, images pas regardées (sonde en retard), sauts de la lecture du son ; `live` : le lecteur de l'image en direct. */
-  fluidity?: { holes: number; skipped: number; underruns: number; live?: { repeated: number; underruns: number; skipped: number } } | null;
+  fluidity?: { holes: number; skipped: number; underruns: number; recent?: { holes: number; skipped: number; underruns: number }; live?: { repeated: number; underruns: number; skipped: number } } | null;
   video?: { luma: number; black: boolean; gamut: number } | null;
   frozen?: number | null;
   /** La source n'a pas de son du tout (pas d'essence audio, ou vide) : ni vumètres ni alarme. */
@@ -118,6 +125,9 @@ export interface State {
   lipsync?: { offset?: number | null; detected: boolean; channels?: (number | null)[] };
   data?: { timecode?: string | null; captions: boolean; ccText?: string[]; afd?: number | null; scte104?: string | null };
   alarms?: Alarm[];
+  health?: Health;
+  /** Compteurs et événements remis à zéro : quand (ms). */
+  zeroed?: number | null;
   /** Sans défaut en cours : depuis quand (ms). */
   okSince?: number | null;
   solo?: number[];
@@ -125,8 +135,8 @@ export interface State {
   frames?: { e: number; p: number[]; m: number[] }[];
   /** L'horloge du flux joué : [temps dans le flux (s), index MXL du son à cet instant]. */
   clock?: [number, number][];
-  receiver?: { state: string; format?: string | null; frames: number; fps: number; channels: number; repeated: number; error?: string | null } | null;
-  stream?: { state: string; source: string[]; format?: string | null; frames: number; fps: number; audio: boolean; decoder?: string | null; restarts: number; error?: string | null; bufferMs: number; repeated: number; dropped: number; service?: string | null; provider?: string | null; epg?: { now?: EpgEvent | null; next?: EpgEvent | null } | null; srt?: SrtLink | null } | null;
+  receiver?: { state: string; format?: string | null; frames: number; fps: number; channels: number; repeated: number; recent?: Tallies<'repeated'>; total?: Tallies<'repeated'>; error?: string | null } | null;
+  stream?: { state: string; source: string[]; format?: string | null; frames: number; fps: number; audio: boolean; decoder?: string | null; restarts: number; error?: string | null; bufferMs: number; repeated: number; dropped: number; recent?: Tallies<'repeated' | 'dropped' | 'restarts'>; total?: Tallies<'repeated' | 'dropped' | 'restarts'>; service?: string | null; provider?: string | null; epg?: { now?: EpgEvent | null; next?: EpgEvent | null } | null; srt?: SrtLink | null } | null;
   /** Le transport d'un flux réseau (MPEG-TS), lu sur le relais du Core. */
   ts?: Transport | null;
   ip?: {
@@ -139,6 +149,7 @@ export interface State {
 }
 
 /** Le lien SRT d'une entrée que le Core reçoit lui-même (libsrt), mesuré chaque seconde. */
+export type SrtCount = 'lost' | 'retransmitted' | 'dropped' | 'belated' | 'undecrypted';
 export interface SrtLink {
   mode: 'caller' | 'listener' | 'rendezvous';
   state: 'connecting' | 'listening' | 'connected';
@@ -160,6 +171,8 @@ export interface SrtLink {
   dropped: number;
   belated: number;
   undecrypted: number;
+  recent?: Tallies<SrtCount>;
+  total?: Tallies<SrtCount>;
   history: { t: number; rttMs: number; mbps: number; lost: number; retransmitted: number; dropped: number; bufferMs: number }[];
 }
 
@@ -200,7 +213,7 @@ export interface History {
 }
 
 export interface Overview {
-  sources: { source: Source; format?: string | null; picture: boolean; levels: number[]; integrated?: number | null; timecode?: string | null; lipsync?: number | null; alarms: Alarm[]; watched: boolean; settling?: boolean; disconnected?: boolean }[];
+  sources: { source: Source; format?: string | null; picture: boolean; levels: number[]; integrated?: number | null; timecode?: string | null; lipsync?: number | null; alarms: Alarm[]; health?: Health; watched: boolean; settling?: boolean; disconnected?: boolean }[];
 }
 
 /** « Réception en cours » : une source qui part, ou dont le Core vient de reprendre la lecture.
@@ -236,13 +249,9 @@ export function deadLeg(io: IoStatus | null | undefined, i: number): boolean {
   return !!p && p[i] === 0 && p.some((n) => n > 0);
 }
 
-/** Les paquets perdus d'un flux sur les dernières minutes, comme le Core les compte : en 2022-7,
- *  seulement ceux qu'aucun des deux réseaux n'a apportés. */
-export function lostOf(io: IoStatus | null | undefined): number {
-  if (!io) return 0;
-  const unrec = io.recent?.unrecovered ?? io.unrecovered;
-  return redundant(io) ? unrec : Math.max(io.recent?.lost ?? io.lost, unrec);
-}
+/** Les paquets perdus d'un flux sur les dernières minutes : ceux qui ont vraiment manqué, une fois
+ *  les réseaux réunis (`lost` du Core compte aussi ceux qui arrivent en désordre). */
+export const lostOf = (io: IoStatus | null | undefined): number => io?.recent?.unrecovered ?? 0;
 export const KIND: Record<Source['kind'], string> = { sdi: 'SDI', '2110': 'ST 2110', audio: 'ST 2110', stream: 'Network stream', ndi: 'NDI', pattern: 'Test patterns', mxl: 'App' };
 /** Le type d'une source, tel qu'on le range dans la liste. */
 export const typeOf = (s: Source) => (s.way === 'app' ? (appOf(s) ?? t('App')) : s.key.startsWith('aes67/') ? 'AES67' : s.key.startsWith('ndi-in/') || s.kind === 'ndi' ? 'NDI' : t(KIND[s.kind]));
@@ -351,6 +360,12 @@ export function eventText(e: { code: string; args: Record<string, unknown> }): s
     tsErrors: t('TR 101 290 errors'),
     tsErrorsEnd: t('TR 101 290: no more errors'),
     unrecovered: t('{flow}: {n} packets lost', v),
+    missing: t('Pictures missing: {n}', v),
+    missingEnd: t('No more pictures missing'),
+    resent: t('Packets sent again'),
+    resentEnd: t('No more packets sent again'),
+    dataDown: t('Data not receiving: {flows}', v),
+    dataDownEnd: t('Data receiving again'),
     flowDown: t('Flows not receiving: {flows}', v),
     flowDownEnd: t('Flows receiving again'),
     ptpUnlocked: t('PTP not locked'),
@@ -391,13 +406,17 @@ export { dbPos, VU_SCALE as SCALE, VU_LED as LED };
  * (alignement EBU), et le casque de chaque canal. */
 export type Frame = { e: number; p: number[]; m: number[] };
 
+type Levels = { peak: number; rms: number }[];
 /** Les niveaux du son que le lecteur joue en ce moment : la tranche de 20 ms en cours de lecture
  *  (index MXL tiré du temps du lecteur et de l'horloge du flux donnée par le Core). Crête : cette
- *  tranche et la précédente ; RMS : les 300 dernières ms. Null : pas d'horloge (pas de son dans le flux, lecture arrêtée). */
-export function usePlayedLevels(video: React.RefObject<HTMLVideoElement | null>, st: State | null, on: boolean): { peak: number; rms: number }[] | null {
+ *  tranche et la précédente ; RMS : les 300 dernières ms. Null : pas d'horloge (pas de son dans le
+ *  flux, lecture arrêtée). Rend une fonction, lue par les vumètres à chaque image sans rendu. */
+export function usePlayedLevels(video: React.RefObject<HTMLVideoElement | null>, st: State | null, on: boolean): () => Levels | null {
   const buf = useRef<Frame[]>([]);
   const clock = useRef<[number, number][]>([]);
-  const [lv, setLv] = useState<{ peak: number; rms: number }[] | null>(null);
+  const playing = useRef(on);
+  playing.current = on;
+  const memo = useRef<{ t: number; b: Frame[]; n: number; v: Levels | null }>({ t: -1, b: [], n: 0, v: null });
   useEffect(() => {
     const f = st?.frames ?? [];
     const last = buf.current.length ? buf.current[buf.current.length - 1].e : -1;
@@ -408,46 +427,40 @@ export function usePlayedLevels(video: React.RefObject<HTMLVideoElement | null>,
     if (buf.current.length > 400) buf.current.splice(0, buf.current.length - 400);
     clock.current = st?.clock ?? [];
   }, [st]);
-  useEffect(() => {
-    if (!on) {
-      setLv(null);
-      return;
+  const [read] = useState(() => () => {
+    const v = video.current;
+    if (!v || !playing.current) return null;
+    const m = memo.current;
+    const b = buf.current;
+    const newest = b.length ? b[b.length - 1].e : 0;
+    if (m.t !== v.currentTime || m.b !== b || m.n !== newest) memo.current = { t: v.currentTime, b, n: newest, v: levelsAt(v.currentTime, clock.current, b) };
+    return memo.current.v;
+  });
+  return read;
+}
+function levelsAt(t: number, c: [number, number][], b: Frame[]): Levels | null {
+  if (!c.length || !b.length) return null;
+  let pt = c[0];
+  for (const x of c) if (x[0] <= t) pt = x;
+  const idx = pt[1] + (t - pt[0]) * 48_000;
+  // La tranche en cours de lecture : la première qui finit après l'instant joué.
+  let k = b.findIndex((f) => f.e > idx);
+  if (k < 0 && idx - b[b.length - 1].e < 9_600) k = b.length - 1;
+  // Le son joué est plus vieux que ce qu'on a (ou pas encore arrivé) : la mesure du Core.
+  if (k < 0 || b[k].e - idx > 1_920) return null;
+  const out: Levels = [];
+  for (let ch = 0; ch < b[k].p.length; ch++) {
+    const peak = Math.max(b[k].p[ch], k > 0 ? (b[k - 1].p[ch] ?? -120) : -120);
+    let sum = 0;
+    let cnt = 0;
+    for (let i = Math.max(0, k - 14); i <= k; i++) {
+      sum += b[i].m[ch] ?? 0;
+      cnt++;
     }
-    let id = 0;
-    const tick = () => {
-      id = requestAnimationFrame(tick);
-      const v = video.current;
-      const c = clock.current;
-      const b = buf.current;
-      if (!v || !c.length || !b.length) return setLv(null);
-      const t = v.currentTime;
-      let pt = c[0];
-      for (const x of c) if (x[0] <= t) pt = x;
-      const idx = pt[1] + (t - pt[0]) * 48_000;
-      // La tranche en cours de lecture : la première qui finit après l'instant joué.
-      let k = b.findIndex((f) => f.e > idx);
-      if (k < 0 && idx - b[b.length - 1].e < 9_600) k = b.length - 1;
-      // Le son joué est plus vieux que ce qu'on a (ou pas encore arrivé) : la mesure du Core.
-      if (k < 0 || b[k].e - idx > 1_920) return setLv(null);
-      const ch = b[k].p.length;
-      const out: { peak: number; rms: number }[] = [];
-      for (let c2 = 0; c2 < ch; c2++) {
-        const peak = Math.max(b[k].p[c2], k > 0 ? (b[k - 1].p[c2] ?? -120) : -120);
-        let sum = 0;
-        let cnt = 0;
-        for (let i = Math.max(0, k - 14); i <= k; i++) {
-          sum += b[i].m[c2] ?? 0;
-          cnt++;
-        }
-        const ms = sum / Math.max(1, cnt);
-        out.push({ peak, rms: ms > 1e-12 ? 10 * Math.log10(ms) : -120 });
-      }
-      setLv(out);
-    };
-    tick();
-    return () => cancelAnimationFrame(id);
-  }, [on, video]);
-  return lv;
+    const ms = sum / Math.max(1, cnt);
+    out.push({ peak, rms: ms > 1e-12 ? 10 * Math.log10(ms) : -120 });
+  }
+  return out;
 }
 
 export const TRANSFER_NAME: Record<Transfer, string> = { sdr: 'SDR', hlg: 'HLG', pq: 'PQ', slog3: 'S-Log3' };
@@ -660,9 +673,8 @@ function SrtChart({ link, label, series, unit, color, bars }: { link: SrtLink; l
 export function SrtPanel({ link }: { link: SrtLink }) {
   const on = link.state === 'connected';
   const since = link.connectedSince ? Math.max(0, Math.round((Date.now() - link.connectedSince) / 1000)) : null;
-  const recent = link.history.slice(-300);
-  const sum = (k: 'lost' | 'retransmitted' | 'dropped') => recent.reduce((a, x) => a + x[k], 0);
-  const lostPct = link.received + link.lost > 0 ? (100 * link.lost) / (link.received + link.lost) : 0;
+  const n = (k: SrtCount) => link.recent?.[k] ?? 0;
+  const count = (k: SrtCount) => <Count recent={n(k)} total={link.total?.[k]} />;
   const crypt = link.encryption ? SRT_CRYPT[link.encryption] ?? link.encryption : null;
   return (
     <section className="pr-pn pr-srt" aria-label={t('SRT link')}>
@@ -687,7 +699,7 @@ export function SrtPanel({ link }: { link: SrtLink }) {
           <span>{t('Connected for')}</span>
           <b>{since == null ? '—' : agoText(since)}</b>
           <span>{t('Connections')}</span>
-          <b className={link.connections > 1 ? 'a' : ''} title={t('Since the input started: more than one means the link has dropped')}>
+          <b title={t('Since the input started: more than one means the link has dropped')}>
             {link.connections}
           </b>
           <span>{t('Encryption')}</span>
@@ -699,7 +711,7 @@ export function SrtPanel({ link }: { link: SrtLink }) {
           <span>{t('Round trip')}</span>
           <b>{on ? `${fmt(link.rttMs, 1)} ms` : '—'}</b>
           <span>{t('Latency (negotiated)')}</span>
-          <b className={on && link.latencyMs > 0 && link.rttMs * 4 > link.latencyMs ? 'a' : ''} title={t('SRT has this much time to get a lost packet sent again: at least 4 round trips is advised')}>
+          <b title={t('SRT has this much time to get a lost packet sent again: at least 4 round trips is advised')}>
             {link.latencyMs ? `${link.latencyMs} ms` : '—'}
           </b>
           <span>{t('Held in the buffer')}</span>
@@ -713,21 +725,17 @@ export function SrtPanel({ link }: { link: SrtLink }) {
           <span>{t('Packets received')}</span>
           <b>{link.received.toLocaleString()}</b>
           <span>{t('Lost on the way')}</span>
-          <b className={link.lost ? 'a' : 'g'} title={t('{n} over the last 5 min', { n: sum('lost').toLocaleString() })}>
-            {`${link.lost.toLocaleString()} (${fmt(lostPct, 2)} %)`}
-          </b>
+          <b className={n('lost') ? 'a' : ''}>{count('lost')}</b>
           <span>{t('Sent again')}</span>
-          <b title={t('{n} over the last 5 min', { n: sum('retransmitted').toLocaleString() })}>{link.retransmitted.toLocaleString()}</b>
+          <b>{count('retransmitted')}</b>
           <span>{t('Missing (too late)')}</span>
-          <b className={link.dropped ? 'r' : 'g'} title={t('Packets still missing when their time came: the picture or the sound is damaged. {n} over the last 5 min', { n: sum('dropped').toLocaleString() })}>
-            {link.dropped.toLocaleString()}
-          </b>
+          <b className={n('dropped') ? 'r' : ''}>{count('dropped')}</b>
           <span>{t('Arrived too late')}</span>
-          <b className={link.belated ? 'a' : ''}>{link.belated.toLocaleString()}</b>
-          {link.undecrypted > 0 && (
+          <b>{count('belated')}</b>
+          {(link.undecrypted > 0 || n('undecrypted') > 0) && (
             <>
               <span>{t('Not decrypted')}</span>
-              <b className="r">{link.undecrypted.toLocaleString()}</b>
+              <b className={n('undecrypted') ? 'r' : ''}>{count('undecrypted')}</b>
             </>
           )}
         </div>
@@ -740,6 +748,16 @@ export function SrtPanel({ link }: { link: SrtLink }) {
       </div>
       {link.error && !on && <p className="pr-none">{friendly(link.error)}</p>}
     </section>
+  );
+}
+
+/** Un compteur : les cinq dernières minutes, puis le total depuis l'ouverture ou la remise à zéro. */
+export function Count({ recent, total }: { recent: number; total?: number | null }) {
+  return (
+    <>
+      {recent.toLocaleString()}
+      {!!total && <small className="pb-tot" title={t('Total')}>{`/ ${total.toLocaleString()}`}</small>}
+    </>
   );
 }
 
@@ -770,7 +788,9 @@ export function TransportPanels({ ts }: { ts: Transport }) {
   const programs = ts.programs ?? [];
   const p1 = checks.filter((c) => c.priority === 1);
   const p2 = checks.filter((c) => c.priority === 2);
-  const bad1 = p1.some((c) => c.recent > 0);
+  // Priorité 1 : un avertissement (le relais du Core est un multiplex refait, il ne dit rien de la
+  // source). Priorité 2 : une information.
+  const bad1 = ts.original !== false && p1.some((c) => c.recent > 0);
   const bad2 = p2.some((c) => c.recent > 0);
   const total = ts.mbps ?? 0;
   const min = Math.round((ts.recentS ?? 300) / 60);
@@ -787,7 +807,7 @@ export function TransportPanels({ ts }: { ts: Transport }) {
       <tbody>
         {rows.map((c) => {
           const d = TS_CHECKS[c.id];
-          const cls = c.recent > 0 ? (prio === 1 ? 'r' : 'a') : 'g';
+          const cls = c.recent > 0 ? (prio === 1 && ts.original !== false ? 'a' : 'o') : 'g';
           return (
             <tr key={c.id}>
               <td title={d ? t(d[2]) : undefined}>
@@ -796,7 +816,7 @@ export function TransportPanels({ ts }: { ts: Transport }) {
                   <span className="dim">{d?.[0]}</span> {d ? t(d[1]) : c.id}
                 </span>
               </td>
-              <td className={c.recent > 0 ? cls : 'dim'}>{c.recent.toLocaleString()}</td>
+              <td className={c.recent > 0 ? (cls === 'a' ? 'a' : '') : 'dim'}>{c.recent.toLocaleString()}</td>
               <td className={c.total > 0 ? '' : 'dim'}>{c.total.toLocaleString()}</td>
               <td className="dim">{agoText(c.agoS)}</td>
             </tr>
@@ -813,7 +833,7 @@ export function TransportPanels({ ts }: { ts: Transport }) {
             {t('ETSI TR 101 290')}
             <span className="pr-grow" />
             <span className="pr-led">
-              <i className={!ts.connected ? 'o' : bad1 ? 'r' : bad2 ? 'a' : 'g'} />
+              <i className={!ts.connected ? 'o' : bad1 ? 'a' : bad2 ? 'o' : 'g'} />
               {!ts.connected ? t('NOT READ') : bad1 ? t('PRIORITY 1 ERRORS') : bad2 ? t('PRIORITY 2 ERRORS') : t('COMPLIANT')}
             </span>
           </div>
@@ -897,7 +917,7 @@ export function TransportPanels({ ts }: { ts: Transport }) {
                       {`${fmt(share, 1)} %`}
                     </td>
                     <td>{p.packets.toLocaleString()}</td>
-                    <td className={p.cc ? 'r' : 'dim'}>{p.cc.toLocaleString()}</td>
+                    <td className={p.cc ? '' : 'dim'}>{p.cc.toLocaleString()}</td>
                     <td className={p.pcr ? 'g' : 'dim'}>{p.pcr ? '●' : '—'}</td>
                     <td className={p.scrambled ? 'a' : 'dim'}>{p.scrambled ? t('yes') : '—'}</td>
                   </tr>

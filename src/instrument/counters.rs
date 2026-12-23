@@ -13,6 +13,10 @@ use std::collections::VecDeque;
 pub struct Counter {
     pub interval: Option<u64>,
     pub total: Option<u64>,
+    /// Dans les cinq dernières minutes (les pertes ; le total est alors celui depuis l'ouverture ou
+    /// la remise à zéro, sans le branchement).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recent: Option<u64>,
     /// Le compteur est reparti de zéro (flux rouvert) : l'intervalle n'est pas connu.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reset: bool,
@@ -36,16 +40,19 @@ impl CounterTrack {
             Some(p) if n >= p => Counter {
                 interval: Some(n - p),
                 total: Some(n),
+                recent: None,
                 reset: false,
             },
             Some(_) => Counter {
                 interval: None,
                 total: Some(n),
+                recent: None,
                 reset: true,
             },
             None => Counter {
                 interval: None,
                 total: Some(n),
+                recent: None,
                 reset: false,
             },
         };
@@ -139,6 +146,7 @@ mod tests {
             Counter {
                 interval: None,
                 total: Some(10),
+                recent: None,
                 reset: false
             }
         );
