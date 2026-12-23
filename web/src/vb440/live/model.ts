@@ -86,7 +86,9 @@ function linesOf(snaps: Snap[], snap: Snap | null): Lines {
         const key = `${f.id}/${p.role}`;
         let ser = l.paths.get(key);
         if (!ser) l.paths.set(key, (ser = new Series()));
-        ser.add({ at: s.at, packets: p.packets.interval, lost: p.lost.interval, down: p.state === 'down' });
+        // Aucun paquet sans coupure dite par le serveur : le Core n'a pas encore compté cette seconde.
+        const waiting = p.packets.interval === 0 && p.state !== 'down';
+        ser.add({ at: s.at, packets: waiting ? null : p.packets.interval, lost: p.lost.interval, down: p.state === 'down' });
       }
     }
   }
@@ -220,7 +222,7 @@ export function liveService(i: LiveInput): Service {
         },
         cutAt(t) {
           const x = ser.at(t);
-          return !!x && (x.down || x.packets === 0);
+          return !!x?.down;
         },
         packetsIn(t0, t1) {
           let n: number | null = null;

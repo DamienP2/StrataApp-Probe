@@ -9,8 +9,8 @@ import type { Source, State } from '../../probe/parts';
 vi.stubGlobal('location', { search: '', href: 'http://localhost/' });
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined });
 const { liveService } = await import('./model');
-const { flowTone, logTone, measures } = await import('../demo');
-const { protection } = await import('../demo-net');
+const { cutAt, essenceTone, flowTone, logTone, measures, videoCut } = await import('../demo');
+const { pathState, protection } = await import('../demo-net');
 const { toneOf } = await import('../../probe/health');
 const { lostOf } = await import('../../probe/parts');
 const { PacketStore, legOf, indexOf } = await import('./feeds/packets');
@@ -57,6 +57,18 @@ describe('health of a source', () => {
     expect(service(s, { alarms: [...info, { code: 'missing', level: 'error', s: 2, args: { n: 4 } }], health: 'error' }).live!.alarms(T)).toHaveLength(1);
     expect(logTone({ at: 1, flow: '', msg: '', kind: 'BLACK', level: 'info' }, 'bad')).toBe('');
     expect(logTone({ at: 1, flow: '', msg: '', kind: 'PACKET_LOSS' }, 'bad')).toBe('bad');
+  });
+
+  it('a second the Core has not counted yet is no cut', () => {
+    const at = (state: 'ok' | 'down') => {
+      const s = snap(T, c(0), null, c(0));
+      Object.assign(s.flows[0].paths[0], { state, packets: c(0, 5000) });
+      const v = service(s);
+      const f = v.flows[0];
+      return [cutAt(f, T), videoCut(v, 'Primary', T), pathState(f, T), essenceTone(v, 'video', 'Primary', T), flowTone(v, f, T, 90_000)];
+    };
+    expect(at('ok')).toEqual([false, false, 'OK', 'ok', 'ok']);
+    expect(at('down')).toEqual([true, true, 'No signal', 'bad', 'bad']);
   });
 
   it('a loss made up by the other network is a warning, a real one an error', () => {
