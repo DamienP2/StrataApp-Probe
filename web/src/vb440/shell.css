@@ -344,7 +344,7 @@ body {
   background: var(--vb-row);
   border-top: 1px solid var(--vb-line);
 }
-:is(nav.vb-svcbar, .vb-svclist) button {
+:is(nav.vb-svcbar, .vb-svctypes) button {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -359,52 +359,89 @@ body {
   cursor: pointer;
   white-space: nowrap;
 }
-:is(nav.vb-svcbar, .vb-svclist) button:hover {
+:is(nav.vb-svcbar, .vb-svctypes) button:hover {
   background: var(--vb-row-hover);
   color: var(--vb-text);
 }
-:is(nav.vb-svcbar, .vb-svclist) button.on {
+:is(nav.vb-svcbar, .vb-svctypes) button.on {
   background: var(--vb-raised);
   color: var(--vb-accent-2);
   border-top-color: var(--vb-accent);
 }
 /* Le type de la source (2110, SDI, NDI, SRT…), comme dans l'ancienne barre : neutre. */
-:is(nav.vb-svcbar, .vb-svclist) button small {
+:is(nav.vb-svcbar, .vb-svctypes) button small {
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--vb-text-3);
 }
-/* Les sources défilent, en onglets à liseré ; les types restent là, en sélecteur groupé : un seul
-   liseré dans la barre, celui de la source ouverte. */
-.vb-svclist {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
+/* Les types, en onglets à liseré ; la liste de leurs sources s'ouvre au-dessus. */
 .vb-svctypes {
-  flex: none;
-  max-width: 45%;
   display: flex;
-  overflow-x: auto;
-  scrollbar-width: none;
+}
+:is(nav.vb-svcbar, .vb-svctypes) button.open {
+  background: var(--vb-row-hover);
+  color: var(--vb-text);
+}
+.vb-svclist {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  max-width: 360px;
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  margin: 0 0 6px 4px;
+  padding: 5px;
+  background: var(--vb-raised);
+  border: 1px solid var(--vb-line);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
+}
+.vb-svclist button {
+  flex: none;
+  display: flex;
   align-items: center;
+  gap: 10px;
+  height: 32px;
   padding: 0 10px;
-  border-right: 1px solid var(--vb-line);
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--vb-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.vb-svclist button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vb-svclist button small {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--vb-text-3);
+}
+.vb-svclist button:is(:hover, :focus-visible) {
+  background: var(--vb-row-hover);
+  outline: none;
+}
+.vb-svclist button.on {
+  color: var(--vb-accent-2);
 }
 /* Inactive : un point gris, le nom atténué. */
-:is(nav.vb-svcbar, .vb-svclist) button.idle > span,
-:is(nav.vb-svcbar, .vb-svclist) button.idle > small,
-:is(nav.vb-svcbar, .vb-svclist) button.idle > img {
+.vb-svclist button.idle > :not(.dot) {
   opacity: 0.55;
 }
-:is(nav.vb-svcbar, .vb-svclist) button.drag {
+.vb-svclist button.drag {
   opacity: 0.45;
 }
-:is(nav.vb-svcbar, .vb-svclist) button.over {
-  box-shadow: inset 2px 0 0 var(--vb-text-3);
+.vb-svclist button.over {
+  box-shadow: inset 0 2px 0 var(--vb-text-3);
 }
 .vb-svcbar .vb-logo {
   width: 16px;

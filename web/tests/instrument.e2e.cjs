@@ -40,6 +40,13 @@ const ok = (name, cond, extra = '') => {
   else failed++;
   console.log(`${cond ? 'ok  ' : 'FAIL'} ${name}${extra ? ` — ${extra}` : ''}`);
 };
+/** Ouvre une source par la barre du bas : son type, puis elle dans la liste. */
+const FAMILY = { '2110in': '2110', sdi: 'SDI', 'ndi-in': 'NDI', 'stream-in': 'IP', pattern: 'Mire', plugin: 'Air' };
+const tab = (page, f) => page.click(`.vb-svctypes button:has(span:text-is("${f}"))`);
+async function pick(page, key) {
+  await tab(page, FAMILY[key.split('/')[0]]);
+  await page.click(`.vb-svclist button[data-source="${key}"]`);
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(f, ms = 8000) {
   const end = Date.now() + ms;
@@ -106,7 +113,7 @@ async function until(f, ms = 8000) {
     {
       const [n, d] = await Promise.all([view(`${base}/?tab=network&sub=flows#probe`), view(`${demoBase}/?mode=demo&tab=network&sub=flows&paused#probe`)]);
       await sleep(1500);
-      ok('no source: « No source », nothing else', /^(Aucune source|No source)$/.test(((await n.textContent('.vb-svc-name')) ?? '').trim()) && (await n.$$('.vb-flow')).length === 0 && (await n.$$('.vb-svclist button')).length === 0, await n.textContent('.vb-svc-name'));
+      ok('no source: « No source », nothing else', /^(Aucune source|No source)$/.test(((await n.textContent('.vb-svc-name')) ?? '').trim()) && (await n.$$('.vb-flow')).length === 0 && (await n.$$('.vb-svcbar button')).length === 0, await n.textContent('.vb-svc-name'));
       const [rd, rn] = await Promise.all([rects(d), rects(n)]);
       const off = FRAME.filter((_, i) => (rd[i] === null) !== (rn[i] === null) || (rd[i] && ['x', 'y', 'width', 'height'].some((k) => Math.abs(rd[i][k] - rn[i][k]) > 1)));
       ok('no source: geometry of the mockup', off.length === 0, off.join(' '));
@@ -267,7 +274,7 @@ async function until(f, ms = 8000) {
     await page.click('[role="menuitem"]:has-text("LIVE")');
     await page.waitForSelector('.vb[data-provenance="LIVE"]');
     // ---------- LIVE sans données ----------
-    await page.click('.vb-svcbar button:has-text("SDI 1")');
+    await pick(page, 'sdi/0/1');
     await page.click('.vb-subhead button:has-text("Flows")');
     ok('no IP flow: no rows', await until(async () => (await page.$$('.vb-flow')).length === 0));
     ok('no figures', !/[GM]bps/.test(await page.textContent('.vb-right')));
@@ -276,28 +283,40 @@ async function until(f, ms = 8000) {
     await shot('live-empty');
     // ---------- Toutes les sources, en bas, avec leur type ----------
     await page.click('.vb-tabs button:has-text("Status")');
-    const bar = await page.$$eval('.vb-svclist button', (l) => l.slice(0, 6).map((b) => `${b.dataset.source}=${b.dataset.type}=${b.querySelector('small')?.textContent}`));
-    ok('bar: the sources with their type', bar.join() === ['2110in/cam1=2110=2110', 'sdi/0/1=SDI=SDI', 'ndi-in/GFX=NDI=NDI', 'stream-in/paris=SRT=SRT', 'stream-in/udp=UDP=UDP', 'pattern/bars=Mire=Mire'].join(), bar.join());
+    const tabsOf = await page.$$eval('.vb-svctypes button span', (l) => l.map((b) => b.textContent));
+    ok('bar: one tab per type', tabsOf.join() === 'SDI,2110,NDI,IP,Mire,Air', tabsOf.join());
+    ok('bar: only the open source’s type underlined', (await page.$$eval('.vb-svctypes button.on span', (l) => l.map((b) => b.textContent).join())) === 'SDI');
     // ---------- Les inactives : visibles, réveillées quand on les ouvre, plus de 100 au total ----------
-    ok('bar: every source is there', (await page.$$('.vb-svclist button')).length === core.total(), String(core.total()));
-    ok('bar: inactive ones greyed', (await page.$$('.vb-svclist button.idle .dot.none')).length === (await page.$$('.vb-svclist button.idle')).length && (await page.$$('.vb-svclist button.idle')).length > 60);
+    const seen = [];
+    let grey = true;
+    for (const f of tabsOf) {
+      await tab(page, f);
+      const l = await page.$$eval('.vb-svclist button', (x) => x.map((b) => ({ k: b.dataset.source, t: b.dataset.type, s: b.querySelector('small')?.textContent ?? null, idle: b.classList.contains('idle'), none: !!b.querySelector('.dot.none') })));
+      grey &&= l.every((x) => x.idle === x.none);
+      seen.push(...l);
+    }
+    ok('list: every source is there', seen.length === core.total() && new Set(seen.map((x) => x.k)).size === core.total(), `${seen.length}/${core.total()}`);
+    ok('list: inactive ones greyed', grey && seen.filter((x) => x.idle).length > 60);
+    ok('list: the type only when the tab does not say it', seen.find((x) => x.k === 'stream-in/paris').s === 'SRT' && seen.find((x) => x.k === 'sdi/0/1').s === null);
+    await tab(page, 'NDI');
+    ok('list: filtered by type', (await page.$$eval('.vb-svclist button', (l) => l.every((b) => b.dataset.type === 'NDI') && l.length > 20)) === true);
+    ok('list: above the bar, on screen', await page.$eval('.vb-svclist', (e) => { const r = e.getBoundingClientRect(); const b = document.querySelector('.vb-svcbar').getBoundingClientRect(); return r.top >= 0 && r.bottom <= b.top && b.top - r.bottom < 12 && e.scrollHeight > e.clientHeight; }));
     await shot('sources');
-    const last = await page.$$eval('.vb-svclist button', (l) => l.at(-1).dataset.source);
-    await page.hover('.vb-svclist');
-    for (let i = 0; i < 40; i++) await page.mouse.wheel(0, 600);
-    ok('bar: the wheel reaches the last one', await until(() => page.$eval('.vb-svclist', (e) => e.scrollLeft > 0 && e.scrollLeft + e.clientWidth >= e.scrollWidth - 2), 3000), last);
-    const tabsOf = await page.$$eval('.vb-svctypes button', (l) => l.map((b) => b.textContent));
-    ok('bar: one tab per type', tabsOf.join() === 'Tous,SDI,2110,NDI,IP,Mire,Air', tabsOf.join());
-    await page.click('.vb-svctypes button:has-text("NDI")');
-    ok('bar: filtered by type', (await page.$$eval('.vb-svclist button', (l) => l.every((b) => b.dataset.type === 'NDI') && l.length > 20)) === true);
+    await page.keyboard.press('Escape');
+    ok('list: Escape closes it', (await page.$$('.vb-svclist')).length === 0);
+    await tab(page, 'NDI');
+    await page.click('.vb-tabs button:has-text("Status")');
+    ok('list: a click outside closes it', (await page.$$('.vb-svclist')).length === 0);
     ok('standby before it is opened', core.state('ndi-in/N2') === 'standby');
-    await page.click('.vb-svclist button[data-source="ndi-in/N2"]');
+    await pick(page, 'ndi-in/N2');
+    ok('list: closed once chosen', (await page.$$('.vb-svclist')).length === 0);
     ok('opened: receiving', await until(async () => /Réception/.test((await page.textContent('.vb-nosig')) ?? ''), 4000));
     await shot('inactive-selected');
     ok('opened: woken', await until(async () => core.state('ndi-in/N2') === 'active'));
+    await tab(page, 'NDI');
     ok('opened: no longer grey', await until(async () => (await page.$$('.vb-svclist button.idle[data-source="ndi-in/N2"]')).length === 0, 9000));
-    await page.click('.vb-svctypes button:has-text("IP")');
-    await page.click('.vb-svclist button[data-source="stream-in/lyon"]');
+    await page.keyboard.press('Escape');
+    await pick(page, 'stream-in/lyon');
     ok('cut in the Core: said so', await until(async () => /^Désactivé$/.test(((await page.textContent('.vb-nosig')) ?? '').trim()), 4000));
     await shot('off-selected');
     ok('left: back to standby', await until(async () => core.state('ndi-in/N2') === 'standby', 30000));
@@ -306,10 +325,9 @@ async function until(f, ms = 8000) {
     ok('source menu: every source, scrolls', menu.n === core.total() && menu.h && menu.b, JSON.stringify(menu));
     await shot('source-menu');
     await page.keyboard.press('Escape');
-    await page.click('.vb-svctypes button:has-text("Tous")');
     const TABS = ['Status', 'Network', 'Packet Flow', 'Video', 'Audio', 'Ancillary'];
     for (const k of ['sdi/0/1', 'ndi-in/GFX', 'stream-in/paris', 'stream-in/udp', 'pattern/bars', '2110in/cam1']) {
-      await page.click(`.vb-svcbar button[data-source="${k}"]`);
+      await pick(page, k);
       const e0 = errors.length;
       for (const tb of TABS) {
         await page.click(`.vb-tabs button:has-text("${tb}")`);
@@ -317,13 +335,13 @@ async function until(f, ms = 8000) {
       }
       const r = await rects(page);
       ok(`select ${k}: every tab, no error, same frame`, errors.length === e0 && FRAME.slice(0, 5).every((_, i) => r[i] !== null), errors.slice(e0).join(' | '));
-      ok(`select ${k}: title says it`, ((await page.textContent('.vb-title')) ?? '').includes(await page.$eval(`.vb-svcbar button[data-source="${k}"] small`, (x) => x.textContent)));
+      ok(`select ${k}: title says it`, ((await page.textContent('.vb-title')) ?? '').includes({ 'stream-in/paris': 'SRT', 'stream-in/udp': 'UDP' }[k] ?? FAMILY[k.split('/')[0]]));
     }
-    await page.click('.vb-svcbar button[data-source="sdi/0/1"]');
+    await pick(page, 'sdi/0/1');
     await page.click('.vb-tabs button:has-text("Packet Flow")');
     ok('not IP: Packet Flow « – » with its reason', ((await page.getAttribute('.vb-pf', 'title')) ?? '').includes('SDI') && (await page.$$('.vb-pf-none')).length >= 1);
     // ---------- L'EPG d'un flux TS ----------
-    await page.click('.vb-svcbar button[data-source="stream-in/paris"]');
+    await pick(page, 'stream-in/paris');
     await page.click('.vb-tabs button:has-text("Status")');
     ok('EPG: now and next in Status', await until(async () => /Le Journal[\s\S]*La Météo/.test((await page.textContent('[data-section="epg"]')) ?? '')), await page.textContent('[data-section="epg"]').catch(() => ''));
     ok('EPG: service and provider', /France Info[\s\S]*Strata Test/.test((await page.textContent('[data-section="epg"]')) ?? ''));
@@ -338,14 +356,14 @@ async function until(f, ms = 8000) {
     await shot('live-srt');
     await page.click('.vb-subhead button:has-text("History")');
     ok('Network › History: timeline', (await page.$$('.pb-tl')).length === 1);
-    await page.click('.vb-svcbar button[data-source="ndi-in/GFX"]');
+    await pick(page, 'ndi-in/GFX');
     await page.click('.vb-subhead button:has-text("Flows")');
     ok('NDI: its reception in Network › Flows', await until(async () => /1080p25/.test((await page.textContent('.vb-right')) ?? '')));
     // ---------- La coquille des applis Strata : rail, titre, utilisateur ----------
     ok('rail: Probe, Mosaic, settings in the Core', (await page.$$('.vb-rail button')).length === 3 && (await page.$$('.vb-rail button.on')).length === 1);
     ok('user menu in the top bar', ((await page.textContent('.st-topbar')) ?? '').includes('Développement'));
     await page.click('.vb-rail button[aria-label="Mosaïque"]');
-    ok('rail: mosaic of every source', await until(async () => (await page.$$('.vb-mosaic-view')).length === 1 && (await page.$$('.vb-svclist button')).length === core.total()));
+    ok('rail: mosaic of every source', await until(async () => (await page.$$('.vb-mosaic-view')).length === 1 && (await page.$$('.vb-svctypes button')).length === tabsOf.length));
     await sleep(20000);
     core.clearReads();
     await sleep(3000);
@@ -364,7 +382,7 @@ async function until(f, ms = 8000) {
     await nd.goto(`${base}/?mode=demo#probe`);
     ok('?mode=demo without the test flag: LIVE', await until(async () => (await nd.$$('.vb[data-provenance="LIVE"]')).length === 1 && !(await nd.content()).includes('MCR PGM')));
     await nd.close();
-    await page.click('.vb-svcbar button:has-text("CAM 1")');
+    await pick(page, '2110in/cam1');
     await page.click('.vb-tabs button:has-text("Network")');
     await page.click('.vb-subhead button:has-text("Flows")');
     ok('back to LIVE, fresh', await until(async () => (await page.$$('.vb.is-stale')).length === 0 && (await page.$$('.vb-flow')).length === 6));

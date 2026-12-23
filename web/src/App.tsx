@@ -6,7 +6,7 @@
 import { getPref, setPref, setPrefUser } from './prefs';
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Bell, BellOff, LayoutGrid, Monitor, RotateCcw, Wrench } from 'lucide-react';
-import { Segmented, UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
+import { UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
 import type { Me } from './ProbeView';
@@ -146,36 +146,74 @@ function Main({ me }: { me: Me }) {
     setTheme(next);
     setThemeState(next);
   };
-  // Les types en onglets, au bout de la barre : elle ne montre plus que celui choisi.
+  // La barre du bas : les types en onglets (celui de la source ouverte a le liseré) ; un clic ouvre
+  // au-dessus la liste de ses sources.
   const families = familiesOf(ordered);
-  const [picked, setPicked] = useState(() => getPref('type') ?? '');
-  const family = families.includes(picked) ? picked : '';
-  const pickFamily = (f: string) => {
-    setPicked(f);
-    setPref('type', f);
-  };
-  // La source ouverte reste à l'écran dans la barre ; la molette la fait défiler.
-  const strip = useRef<HTMLElement>(null);
-  const opened = src?.key;
-  const loaded = ordered.length > 0;
+  const current = src && !demo ? familyOf(src) : null;
+  const [menu, setMenu] = useState<{ family: string; left: number; bottom: number } | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLElement>(null);
+  const family = menu && families.includes(menu.family) ? menu.family : null;
   useEffect(() => {
-    strip.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [opened, family, loaded, view]);
-  // La barre des sources, en bas (celle des services de la maquette) : le logo, le nom, le type, un
-  // voyant si la source est en défaut (gris : inactive) ; glisser pour ranger, clic droit pour le
-  // menu.
+    if (!family) return;
+    const l = listRef.current;
+    (l?.querySelector<HTMLElement>('[aria-current]') ?? l?.querySelector<HTMLElement>('button'))?.focus();
+    const out = (e: PointerEvent) => !barRef.current?.contains(e.target as Node) && setMenu(null);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(null);
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const all = [...(listRef.current?.querySelectorAll('button') ?? [])];
+      const at = all.indexOf(document.activeElement as HTMLButtonElement);
+      e.preventDefault();
+      all[(at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus();
+    };
+    const close = () => setMenu(null);
+    addEventListener('pointerdown', out, true);
+    addEventListener('keydown', key);
+    addEventListener('resize', close);
+    return () => {
+      removeEventListener('pointerdown', out, true);
+      removeEventListener('keydown', key);
+      removeEventListener('resize', close);
+    };
+  }, [family]);
+  /** Le pire voyant des sources d'un type : une panne se voit sans ouvrir la liste. */
+  const worst = (f: string) => {
+    const l = ordered.filter((s) => familyOf(s) === f && !isIdle(states[s.key])).map((s) => gravity(s.key));
+    return l.includes('error') ? 'bad' : l.some((g) => g !== 'ok') ? 'warn' : null;
+  };
+  // Dans la liste : le voyant (gris : inactive), le logo, le nom ; glisser pour ranger, clic droit
+  // pour le menu.
   const bar = (
-    <div className="vb-svcbar">
-      {families.length > 1 && (
-        <div className="vb-svctypes">
-          <Segmented value={family} onChange={pickFamily} options={['', ...families].map((f) => ({ value: f, label: f || t('All') }))} />
-        </div>
-      )}
-      <nav ref={strip} className="vb-svclist" aria-label={t('Sources')} onWheel={(e) => !e.deltaX && (e.currentTarget.scrollLeft += e.deltaY)}>
-      {ordered.filter((s) => !family || familyOf(s) === family).map((s) => {
+    <div ref={barRef} className="vb-svcbar">
+      <div className="vb-svctypes">
+        {families.map((f) => {
+          const w = worst(f);
+          return (
+            <button
+              key={f}
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={f === family}
+              className={`${view === 'probe' && f === current ? 'on' : ''}${f === family ? ' open' : ''}`}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenu(f === family ? null : { family: f, left: r.left, bottom: innerHeight - r.top });
+              }}
+            >
+              {w && <i className={`dot ${w}`} />}
+              <span>{f}</span>
+              <small>{ordered.filter((s) => familyOf(s) === f).length}</small>
+            </button>
+          );
+        })}
+      </div>
+      {family && menu && (
+      <nav ref={listRef} className="vb-svclist" aria-label={family} style={{ left: menu.left, bottom: menu.bottom }}>
+      {ordered.filter((s) => familyOf(s) === family).map((s) => {
         const g = gravity(s.key);
         const idle = isIdle(states[s.key]);
-        const badge = <small>{badgeOf(s, types)}</small>;
+        const badge = badgeOf(s, types);
         return (
           <button
             key={s.key}
@@ -187,7 +225,10 @@ function Main({ me }: { me: Me }) {
             className={`${idle ? 'idle ' : ''}${view === 'probe' && s.key === src?.key ? 'on' : ''}${dragged === s.key ? ' drag' : ''}${over === s.key && dragged && dragged !== s.key ? ' over' : ''}`}
             aria-current={(view === 'probe' && s.key === src?.key) || undefined}
             title={senderOf(s) ?? undefined}
-            onClick={() => open(s.key)}
+            onClick={() => {
+              open(s.key);
+              setMenu(null);
+            }}
             onContextMenu={(e) => openContextMenu(e, srcMenu(s))}
             onDragStart={(e) => {
               setDragged(s.key);
@@ -210,15 +251,15 @@ function Main({ me }: { me: Me }) {
               setOver(null);
             }}
           >
-            {idle ? <i className="dot none" /> : g !== 'ok' && <i className={`dot ${g === 'error' ? 'bad' : 'warn'}`} />}
+            <i className={`dot ${idle ? 'none' : g === 'error' ? 'bad' : g !== 'ok' ? 'warn' : ''}`} />
             {s.logo && <img className="vb-logo" src={s.logo} alt="" />}
-            {s.way === 'app' && badge}
             <span>{nameOf(s)}</span>
-            {s.way !== 'app' && badge}
+            {badge !== family && <small>{badge}</small>}
           </button>
         );
       })}
       </nav>
+      )}
     </div>
   );
   // Le titre au centre de la barre du haut : la source (logo, nom, type), ou la vue.
