@@ -6,7 +6,7 @@
 import { getPref, setPref, setPrefUser } from './prefs';
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Bell, BellOff, LayoutGrid, Monitor, RotateCcw, Wrench } from 'lucide-react';
-import { UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
+import { Segmented, UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
 import type { Me } from './ProbeView';
@@ -167,12 +167,8 @@ function Main({ me }: { me: Me }) {
   const bar = (
     <div className="vb-svcbar">
       {families.length > 1 && (
-        <div className="vb-svctypes" role="tablist" aria-label={t('Type')}>
-          {['', ...families].map((f) => (
-            <button key={f} type="button" role="tab" aria-selected={f === family} className={f === family ? 'on' : ''} onClick={() => pickFamily(f)}>
-              {f || t('All')}
-            </button>
-          ))}
+        <div className="vb-svctypes">
+          <Segmented value={family} onChange={pickFamily} options={['', ...families].map((f) => ({ value: f, label: f || t('All') }))} />
         </div>
       )}
       <nav ref={strip} className="vb-svclist" aria-label={t('Sources')} onWheel={(e) => !e.deltaX && (e.currentTarget.scrollLeft += e.deltaY)}>

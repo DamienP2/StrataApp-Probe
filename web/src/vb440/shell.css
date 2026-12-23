@@ -344,7 +344,7 @@ body {
   background: var(--vb-row);
   border-top: 1px solid var(--vb-line);
 }
-.vb-svcbar button {
+:is(nav.vb-svcbar, .vb-svclist) button {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -359,23 +359,24 @@ body {
   cursor: pointer;
   white-space: nowrap;
 }
-.vb-svcbar button:hover {
+:is(nav.vb-svcbar, .vb-svclist) button:hover {
   background: var(--vb-row-hover);
   color: var(--vb-text);
 }
-.vb-svcbar button.on {
+:is(nav.vb-svcbar, .vb-svclist) button.on {
   background: var(--vb-raised);
   color: var(--vb-accent-2);
   border-top-color: var(--vb-accent);
 }
 /* Le type de la source (2110, SDI, NDI, SRT…), comme dans l'ancienne barre : neutre. */
-.vb-svcbar button small {
+:is(nav.vb-svcbar, .vb-svclist) button small {
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--vb-text-3);
 }
-/* Les sources défilent ; les types, au bout, restent là : des onglets à liseré. */
+/* Les sources défilent, en onglets à liseré ; les types restent là, en sélecteur groupé : un seul
+   liseré dans la barre, celui de la source ouverte. */
 .vb-svclist {
   flex: 1;
   min-width: 0;
@@ -389,26 +390,20 @@ body {
   display: flex;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 0 6px;
+  align-items: center;
+  padding: 0 10px;
   border-right: 1px solid var(--vb-line);
 }
-.vb-svcbar .vb-svctypes button {
-  padding: 0 9px;
-  font-size: 11.5px;
-}
-.vb-svcbar .vb-svctypes button.on {
-  background: none;
-}
 /* Inactive : un point gris, le nom atténué. */
-.vb-svcbar button.idle > span,
-.vb-svcbar button.idle > small,
-.vb-svcbar button.idle > img {
+:is(nav.vb-svcbar, .vb-svclist) button.idle > span,
+:is(nav.vb-svcbar, .vb-svclist) button.idle > small,
+:is(nav.vb-svcbar, .vb-svclist) button.idle > img {
   opacity: 0.55;
 }
-.vb-svcbar button.drag {
+:is(nav.vb-svcbar, .vb-svclist) button.drag {
   opacity: 0.45;
 }
-.vb-svcbar button.over {
+:is(nav.vb-svcbar, .vb-svclist) button.over {
   box-shadow: inset 2px 0 0 var(--vb-text-3);
 }
 .vb-svcbar .vb-logo {
