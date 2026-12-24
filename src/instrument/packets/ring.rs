@@ -112,6 +112,14 @@ fn setopt<T>(fd: i32, level: i32, name: i32, v: &T) -> i32 {
     }
 }
 
+/// Les paquets que la machine envoie ne passent pas par cette écoute : sinon le noyau les y
+/// présente un par un sur le fil qui les envoie, et retarde les sorties ST 2110 du Core.
+pub fn ignore_outgoing(fd: i32) {
+    const PACKET_IGNORE_OUTGOING: i32 = 23;
+    let one: libc::c_int = 1;
+    setopt(fd, libc::SOL_PACKET, PACKET_IGNORE_OUTGOING, &one);
+}
+
 #[repr(C)]
 struct TpReq3 {
     block_size: u32,
@@ -139,9 +147,8 @@ pub fn ifindex(name: &str) -> Option<i32> {
 impl Ring {
     /// L'anneau, son filtre, et les groupes à rejoindre : (groupe, interface : index, adresse).
     pub fn open(filter: &[Insn], groups: &[(Ipv4Addr, i32)]) -> Result<Ring, String> {
-        let proto = (libc::ETH_P_ALL as u16).to_be() as i32;
-        let fd =
-            unsafe { libc::socket(libc::AF_PACKET, libc::SOCK_RAW | libc::SOCK_CLOEXEC, proto) };
+        // Protocole 0 : rien n'arrive avant `bind`, une fois le filtre en place.
+        let fd = unsafe { libc::socket(libc::AF_PACKET, libc::SOCK_RAW | libc::SOCK_CLOEXEC, 0) };
         if fd < 0 {
             return Err(os_err("socket"));
         }
@@ -166,6 +173,7 @@ impl Ring {
         if setopt(fd, libc::SOL_SOCKET, libc::SO_ATTACH_FILTER, &fprog) < 0 {
             return fail("filter");
         }
+        ignore_outgoing(fd);
         if setopt(fd, libc::SOL_PACKET, libc::PACKET_VERSION, &TPACKET_V3) < 0 {
             return fail("TPACKET_V3");
         }
@@ -391,4 +399,30 @@ pub fn kernel_blind(iface: &str) -> Option<String> {
     (s.contains(" xdp") || s.contains("prog/xdp")).then(|| {
         format!("{iface} is in AF_XDP: its packets bypass the kernel (hardware missing for per-packet timing)")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Le noyau ne présente pas à l'écoute ce que la machine envoie.
+    #[test]
+    fn sent_packets_are_left_alone() {
+        let r = match Ring::open(&filter(&[], true), &[]) {
+            Ok(r) => r,
+            Err(e) => return eprintln!("AF_PACKET not allowed here ({e}): skipped"),
+        };
+        let mut on: libc::c_int = 0;
+        let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        let ok = unsafe {
+            libc::getsockopt(
+                r.fd,
+                libc::SOL_PACKET,
+                23,
+                &mut on as *mut _ as *mut _,
+                &mut len,
+            )
+        };
+        assert_eq!((ok, on), (0, 1));
+    }
 }

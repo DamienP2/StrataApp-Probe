@@ -717,6 +717,7 @@ mod sys {
             {
                 return Err(err("filter"));
             }
+            crate::instrument::packets::ring::ignore_outgoing(fd);
             let one: libc::c_int = 1;
             set(
                 libc::SOL_SOCKET,
