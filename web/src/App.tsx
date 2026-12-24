@@ -1,11 +1,11 @@
 // La coquille de Probe : celle des autres applis Strata (barre du haut avec le titre au centre,
 // l'horloge du serveur, le thème, l'utilisateur ; rail des vues à gauche : sonde, mosaïque,
-// réglages dans le Core), la vue instrument validée dans le reste, et en bas la barre de toutes les
+// générateur, réglages dans le Core), la vue instrument validée dans le reste, et en bas la barre de toutes les
 // sources du Core, chacune avec son type (les inactives en gris : les ouvrir les réveille). L'horloge porte la provenance des
 // mesures et son menu : source des mesures, enregistrement, profil.
 import { getPref, setPref, setPrefUser } from './prefs';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Bell, BellOff, LayoutGrid, Monitor, RotateCcw, Wrench } from 'lucide-react';
+import { AlertTriangle, Bell, BellOff, LayoutGrid, Monitor, Repeat, RotateCcw, Wrench } from 'lucide-react';
 import { UserMenu, openContextMenu, setLang, setTheme, t, useLang, type MenuEntry, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { usePoll } from './poll';
@@ -19,11 +19,12 @@ import { usePlayer, useMode } from './vb440/live/feed';
 import { setLiveTimeZone } from './vb440/live/parts';
 import { useServerTime } from './clock';
 import { MosaicView, type Settings } from './Views';
+import { GeneratorView } from './Generator';
 import { badgeOf, familiesOf, familyOf, isIdle, nameOf, senderOf, type Overview, type Source, type SourceStates } from './probe/parts';
 import { toneOf } from './probe/health';
 import { zero } from './vb440/live/feed';
 
-export type View = 'probe' | 'mosaic';
+export type View = 'probe' | 'mosaic' | 'generator';
 
 function themeNow(): 'light' | 'dark' {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
@@ -63,7 +64,7 @@ function Main({ me }: { me: Me }) {
   const settings = usePoll<Settings>('/api/settings', 10000);
   const [view, setView] = useState<View>(() => {
     const h = location.hash.slice(1) || getPref('view') || '';
-    return (['probe', 'mosaic'].includes(h) ? h : 'probe') as View;
+    return (['probe', 'mosaic', 'generator'].includes(h) ? h : 'probe') as View;
   });
   // Les réglages de Probe sont dans le Core (Strata Core › Probe), pour les administrateurs.
   const toCore = me?.user.admin
@@ -264,7 +265,9 @@ function Main({ me }: { me: Me }) {
   );
   // Le titre au centre de la barre du haut : la source (logo, nom, type), ou la vue.
   const title =
-    view === 'mosaic' ? (
+    view === 'generator' ? (
+      <ShellTitle name={t('Generator')} />
+    ) : view === 'mosaic' ? (
       <ShellTitle name={t('Mosaic')} />
     ) : demo ? (
       <ShellTitle name={serviceOf(demoSvc).name} badge="2110" />
@@ -276,6 +279,7 @@ function Main({ me }: { me: Me }) {
       items={[
         { id: 'probe', label: t('Probe'), icon: Monitor, on: view === 'probe', onClick: () => setView('probe') },
         { id: 'mosaic', label: t('Mosaic'), icon: LayoutGrid, on: view === 'mosaic', onClick: () => setView('mosaic') },
+        { id: 'generator', label: t('Generator'), icon: Repeat, on: view === 'generator', onClick: () => setView('generator') },
       ]}
       out={toCore ? { id: 'settings', label: t('Settings (in Strata Core)'), icon: Wrench, onClick: toCore } : null}
     />
@@ -303,6 +307,8 @@ function Main({ me }: { me: Me }) {
         ) : (
           <LiveInstrument key={mode} src={src ?? null} sources={ordered} types={types} states={states} dimDb={settings?.dimDb ?? -20} onSelect={open} bar={bar} now={server.now} />
         )
+      ) : view === 'generator' ? (
+        <GeneratorView sources={ordered} types={types} canEdit={canEdit} tz={me.timezone ?? undefined} />
       ) : (
         <div className="vb vb-mosaic-view">
           <div className="vb-body">

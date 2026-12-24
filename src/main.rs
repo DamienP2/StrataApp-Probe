@@ -7,6 +7,7 @@ mod caps;
 mod captions;
 mod cc;
 mod core;
+mod generator;
 mod instrument;
 mod media;
 mod strata;
@@ -63,6 +64,8 @@ pub struct Settings {
     pub core_alerts: bool,
     /// L'atténuation du bouton DIM (dB, négative).
     pub dim_db: i32,
+    /// La source où revient la mire du générateur.
+    pub generator_return: String,
     /// Le profil de capacités actif (catalog/vb440.catalog.json) : document de référence et
     /// options. Défaut : la fiche, sans option.
     pub caps: caps::CapabilityProfile,
@@ -81,6 +84,7 @@ impl Default for Settings {
             loudness: "r128".into(),
             core_alerts: true,
             dim_db: -20,
+            generator_return: String::new(),
             caps: caps::CapabilityProfile::default(),
         }
     }
@@ -179,6 +183,8 @@ pub struct App {
     pub analyzer: analyze::Analyzer,
     /// La vue instrument en LIVE : mesures par flux et par chemin, captures.
     pub instruments: instrument::Instruments,
+    /// Le générateur : la mire numérotée et son retour.
+    pub generator: generator::Generator,
     /// Les réglages en mémoire (lus chaque seconde par l'analyse).
     settings: std::sync::RwLock<Settings>,
     mxl: OnceLock<Mutex<Option<Arc<Mxl>>>>,
@@ -389,6 +395,7 @@ async fn main() {
         core,
         analyzer: analyze::Analyzer::default(),
         instruments: instrument::Instruments::new(&data_dir),
+        generator: generator::Generator::default(),
         settings: std::sync::RwLock::new(Settings::load(&data_dir)),
         mxl: OnceLock::new(),
         failed: Mutex::new(None),
@@ -408,6 +415,14 @@ async fn main() {
             }
         });
     }
+    // Les sorties du générateur, reliées dans le Routage du Core.
+    {
+        let a = app.clone();
+        std::thread::spawn(move || loop {
+            a.generator.follow(&a);
+            std::thread::sleep(Duration::from_secs(3));
+        });
+    }
     let router = Router::new()
         .route("/strata/access", get(access))
         .route("/api/me", get(me))
@@ -416,6 +431,7 @@ async fn main() {
         .route("/api/groups", get(groups))
         .merge(analyze::routes())
         .merge(instrument::routes())
+        .merge(generator::routes())
         .merge(caps::api::routes())
         .fallback(web)
         .with_state(app.clone());
@@ -437,6 +453,7 @@ async fn main() {
     let _ = axum::serve(listener, router)
         .with_graceful_shutdown(shutdown)
         .await;
+    app.generator.stop();
     app.analyzer.stop_all();
     app.instruments.stop_all();
     tracing::info!("Strata Probe stopped");

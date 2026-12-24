@@ -125,6 +125,18 @@ async function until(f, ms = 8000) {
     ok('every source listed', await until(async () => (await list()).sources.length === core.total()), `${(await list()).sources.length} / ${core.total()}`);
     const st0 = (await list()).states;
     ok('each with its state', st0['2110in/cam1'] === 'active' && st0['sdi/1/1'] === 'standby' && st0['stream-in/lyon'] === 'off');
+    // ---------- Le générateur : sa sortie dans le Routage, sa page ----------
+    ok('the test pattern is an output', (await (await fetch(`${base}/strata/outputs`)).json()).channels[0].flow === 'probe/test');
+    {
+      const g = await view(`${base}/#generator`);
+      await g.waitForSelector('.gn-bar .st-btn');
+      ok('generator: no return, no start', await g.isDisabled('.gn-go'));
+      ok('generator: seven faults, off', (await g.$$('.gn-faults button:disabled')).length === 7);
+      const r = await fetch(`${base}/api/generator`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: '2110in/cam1', running: true }) });
+      ok('generator: MXL asked for', r.status === 400 && /MXL/.test(await r.text()));
+      ok('generator: the return is kept', await until(async () => !(await g.isDisabled('.gn-go'))));
+      await g.context().close();
+    }
     ok('no longer an input of the Core', !((await (await fetch(`${base}/strata/inputs`)).text()).includes('"inputs"')));
     await fetch(`${base}/api/analyze/overview`);
     ok('listing wakes nothing', core.reads().length === 0, core.reads().join());
@@ -360,7 +372,7 @@ async function until(f, ms = 8000) {
     await page.click('.vb-subhead button:has-text("Flows")');
     ok('NDI: its reception in Network › Flows', await until(async () => /1080p25/.test((await page.textContent('.vb-right')) ?? '')));
     // ---------- La coquille des applis Strata : rail, titre, utilisateur ----------
-    ok('rail: Probe, Mosaic, settings in the Core', (await page.$$('.vb-rail button')).length === 3 && (await page.$$('.vb-rail button.on')).length === 1);
+    ok('rail: Probe, Mosaic, Generator, settings in the Core', (await page.$$('.vb-rail button')).length === 4 && (await page.$$('.vb-rail button.on')).length === 1);
     ok('user menu in the top bar', ((await page.textContent('.st-topbar')) ?? '').includes('Développement'));
     await page.click('.vb-rail button[aria-label="Mosaïque"]');
     ok('rail: mosaic of every source', await until(async () => (await page.$$('.vb-mosaic-view')).length === 1 && (await page.$$('.vb-svctypes button')).length === tabsOf.length));

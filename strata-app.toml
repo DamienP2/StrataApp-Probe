@@ -12,8 +12,11 @@ core = ">=0.5.175, <1"
 [run]
 command = "bin/strata-probe"
 
-# Ni [inputs] ni [outputs] : toutes les sources du Core se choisissent dans Probe, il n'est pas dans
-# Flux › Routage.
+# Pas d'[inputs] : toutes les sources du Core se choisissent dans Probe. Sa seule sortie, la mire du
+# générateur, se relie dans Flux › Routage.
+[outputs]
+name = "Générateur"
+channels = "/strata/outputs"
 
 # API, montrée par le Core (Réglages › Probe › API). Pas de [control] : Probe n'écoute ni OSC ni
 # TCP. Ses chemins passent par le Core avec une session (jeton Bearer du Core).

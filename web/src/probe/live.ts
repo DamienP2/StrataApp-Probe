@@ -152,7 +152,8 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
       };
       sb.addEventListener('updateend', () => {
         // La source a changé entre-temps : ce tampon n'est plus celui de la page.
-        if (ms.readyState !== 'open') return;
+        // Un morceau vient d'y être ajouté : à la fin de celui-là.
+        if (ms.readyState !== 'open' || sb.updating) return;
         const b = sb.buffered;
         if (b.length) {
           const s0 = b.start(0);

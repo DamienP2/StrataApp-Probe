@@ -188,6 +188,26 @@ impl Core {
         Ok(res.body_mut().read_json::<Value>().unwrap_or(Value::Null))
     }
 
+    /// Les sorties que Probe a prises, avec le canal qui les a (`GET /api/apps/<id>/destinations`).
+    pub fn destinations(&self) -> Result<Vec<Value>, String> {
+        let v = self.get(&format!("/api/apps/{}/destinations", encode(app_id())))?;
+        Ok(v["destinations"].as_array().cloned().unwrap_or_default())
+    }
+
+    /// Envoie un flux MXL de Probe vers une sortie, ou la rend (None).
+    pub fn feed_destination(&self, dest: &str, flow: Option<&str>) -> Result<(), String> {
+        let (verb, body) = match flow {
+            Some(f) => ("start", serde_json::json!({ "source": f })),
+            None => ("stop", serde_json::json!({})),
+        };
+        let path = format!(
+            "/api/apps/{}/destinations/{}/{verb}",
+            encode(app_id()),
+            encode(dest).replace('/', "%2F")
+        );
+        self.send("POST", &path, Some(&body)).map(|_| ())
+    }
+
     /// Toutes les sources du serveur, inactives comprises (gardées 2 s). La demander ne réveille
     /// rien.
     pub fn sources(&self) -> Result<Arc<SourceList>, String> {
