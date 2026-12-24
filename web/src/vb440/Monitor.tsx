@@ -3,6 +3,7 @@
 // (0 en haut, 60 en bas, crête tenue), les commandes posées sur l'image (T.Map, F.Color, LUT ou
 // Zebra en SDR, CC et son menu, plein écran) et le timecode. Tailles en cqw : le moniteur garde
 // ses proportions à toute largeur.
+import { TcClock } from '../probe/tc';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Check, Maximize2, Minimize2 } from 'lucide-react';
 import { openContextMenu } from '@strata/ui';
@@ -136,11 +137,13 @@ function Tc({ svc, path, fps }: { svc: Service; path: Path; fps: number }) {
   const ref = useRef<HTMLSpanElement | null>(null);
   const p = useRef({ svc, path });
   p.current = { svc, path };
+  // Une source réelle : son timecode, avancé à sa cadence entre deux lectures.
+  const clock = useRef(new TcClock());
   useEffect(
     () =>
       onFrame((t) => {
         const sv = p.current.svc;
-        const s = videoCut(sv, p.current.path, t) ? '--:--:--:--' : sv.live ? (sv.live.timecode(t) ?? '--:--:--:--') : tcOf(t, fps);
+        const s = videoCut(sv, p.current.path, t) ? '--:--:--:--' : sv.live ? (clock.current.text(sv.live.timecode(t), fps, performance.now()) ?? '--:--:--:--') : tcOf(t, fps);
         if (ref.current && ref.current.textContent !== s) ref.current.textContent = s;
       }),
     [fps],

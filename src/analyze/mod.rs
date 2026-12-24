@@ -718,6 +718,8 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
         Option<u8>,
         Option<String>,
     ) = (None, None, None, None);
+    // Le dernier timecode reçu : il s'efface quand la source n'en envoie plus.
+    let mut tc_at = Instant::now();
     let mut buf = Vec::new();
     // Le dernier son lu, et le dernier qui n'était pas que des zéros : une source sans son du
     // tout ne lève pas l'alarme du silence.
@@ -1024,6 +1026,9 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
             flashes.pop_front();
         }
         // Les données (2110-40) : timecode, sous-titres, AFD, SCTE-104.
+        if tc_at.elapsed() > Duration::from_secs(3) {
+            tc = None;
+        }
         if let Some(d) = dr.as_mut() {
             for _ in 0..128 {
                 let Some((packets, _)) = d.next_grain() else {
@@ -1033,6 +1038,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                     match (p.did, p.sdid) {
                         (0x60, 0x60) => {
                             if let Some((h, mi, se, fr, df)) = strata_mxl::anc::atc_timecode(p) {
+                                tc_at = Instant::now();
                                 tc = Some(format!(
                                     "{h:02}:{mi:02}:{se:02}{}{fr:02}",
                                     if df { ';' } else { ':' }

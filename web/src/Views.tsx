@@ -8,6 +8,7 @@ import { usePoll } from './poll';
 import { Receiving, SrcLogo, enc, fmt, isIdle, sgn, typeOf, usePlayedLevels, type Overview, type Source, type SourceStates } from './probe/parts';
 import { causeText, durShort, ranked, toneOf } from './probe/health';
 import { useLive } from './probe/live';
+import { RunningTc, fpsOf } from './probe/tc';
 import { listen, useListen } from './vb440/audio/listen';
 import { Meters } from './vb440/Monitor';
 import { layoutOf } from './vb440/live/model';
@@ -256,7 +257,7 @@ function Tile({ x, state, asleep, live, listening, heard, volume, onSelect, onOp
           <video ref={video} playsInline className={hasVideo ? '' : 'pr-hidden'} />
           {!hasVideo && <span className="msg">{t('Sound only')}</span>}
           {asleep || state === 'off' ? <span className="msg">{t(state === 'off' ? 'Cut' : 'Standby')}</span> : x.settling || x.disconnected ? <Receiving off={x.disconnected} /> : hasVideo && lv.state !== 'playing' && <span className="msg">{live ? t('Connecting…') : t('Live picture off (too many tiles)')}</span>}
-          {x.timecode && <span className="tc">{x.timecode}</span>}
+          {x.timecode && <RunningTc className="tc" value={x.timecode} fps={fpsOf(x.format)} />}
           {alarm && (
             <Flag className="flag" tone={bad ? 'live' : 'warn'}>
               {`${causeText(alarm)} · ${durShort(alarm.s)}`}

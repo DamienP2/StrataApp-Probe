@@ -7,6 +7,7 @@
 //   journal et son export CSV.
 // - Ancillary › Data : les données lues par l'analyse (timecode ATC, CEA-608, AFD, SCTE 104, EIT).
 // En DEMO (la maquette) : les mêmes cases, vides.
+import { RunningTc } from '../probe/tc';
 import { useContext, useState, type ReactNode } from 'react';
 import { usePoll } from '../poll';
 import { EpgCard, enc, epgTime, fmt, sgn, type History, type Source, type State } from '../probe/parts';
@@ -232,7 +233,7 @@ export function DataView({ svc }: { svc: Service }) {
             <div className="pb-ccbig st-dark">{d?.captions ? (d.ccText ?? []).map((l, i) => <span key={i}>{l}</span>) : <span className="st-muted">–</span>}</div>
           </Card>
           <Card title="Timecode">
-            <div className="pb-bigtc">{d?.timecode ?? '--:--:--:--'}</div>
+            <div className="pb-bigtc">{d?.timecode ? <RunningTc value={d.timecode} fps={svc.video?.fps ?? 25} /> : '--:--:--:--'}</div>
           </Card>
           <Card title="AFD">
             <div className="pb-afd st-dark">
