@@ -2,6 +2,7 @@
 // Network / Packet Flow / Video / Audio / Ancillary, moniteur, barre des services. Toutes les
 // mesures viennent de la DEMO déterministe (demo.ts, horloge simulée) : jamais montrée sans
 // l'étiquette DEMO (l'horloge de la barre du haut) dans Probe.
+import { useSub } from './useSub';
 import { useState, type MouseEvent } from 'react';
 import { ChevronDown, Hourglass, Pause, Play, Zap } from 'lucide-react';
 import { Empty, Segmented, SubTabs, openContextMenu } from '@strata/ui';
@@ -37,6 +38,7 @@ export const SUBS: [Sub, string][] = [
   ['events', 'Events'],
   ['history', 'History'],
 ];
+export const SUB_IDS = SUBS.map(([id]) => id);
 
 const q = new URLSearchParams(location.search);
 export const pick = <T extends string>(v: string | null, all: T[], d: T): T => (v && (all as string[]).includes(v) ? (v as T) : d);
@@ -85,7 +87,7 @@ export function DemoInstrument({ svcId: svcIdIn, onSvc }: { svcId?: string; onSv
   const setSvcId = (id: string) => (onSvc ? onSvc(id) : setSvcIdOwn(id));
   const svc = serviceOf(svcId);
   const [tab, setTab] = useState<Tab>(pick(q.get('tab'), TABS.map((t) => t[0]), 'network'));
-  const [sub, setSub] = useState<Sub>(pick(q.get('sub'), SUBS.map((s) => s[0]), 'flows'));
+  const [sub, setSub] = useSub('network', SUB_IDS);
   const [paths, setPaths] = useState<Record<string, Path>>({});
   const [views, setViews] = useState<Record<string, View>>({});
   const [open, setOpen] = useState<Record<string, string[]>>(() => {

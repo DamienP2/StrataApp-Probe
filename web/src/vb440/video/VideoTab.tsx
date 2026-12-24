@@ -2,6 +2,7 @@
 // Chromaticity comme R09–R11, puis HDR, CC, JPEG XS, AV Sync, Canvas). Tous lisent la même trame
 // source que le moniteur (frame.ts) ; la courbe et la matrice sont celles du moniteur (Auto : celles
 // du flux), et les choisir ici les change aussi là-bas.
+import { useSub } from '../useSub';
 import { useState, type ReactNode } from 'react';
 import { MonitorOff } from 'lucide-react';
 import { Empty, NumberField, Segmented, SubTabs, Switch } from '@strata/ui';
@@ -17,6 +18,7 @@ import { HdrView } from './Hdr';
 import { CcView } from './Captions';
 import { JpegXsView } from './JpegXs';
 import { AvSyncView } from './AvSync';
+import { AvSyncLive } from './AvSyncLive';
 import { CanvasView } from './Canvas';
 import { grab } from './frame';
 import './video.css';
@@ -36,11 +38,11 @@ const SUBS: [VSub, string][] = [
 const q = new URLSearchParams(location.search);
 // ?debug : la trame mesurée, pour les tests (signaux connus).
 if (q.has('debug')) Object.assign(window, { vbVideo: { grab } });
-const first = (SUBS.map((s) => s[0]) as string[]).includes(q.get('sub') ?? '') ? (q.get('sub') as VSub) : 'waveform';
+const IDS = SUBS.map(([id]) => id);
 
 /** `off` : les instruments ne reçoivent pas d'image (LIVE sans aperçu) : la raison au survol. */
 export function VideoTab({ svc, path, view, setView, override, bar, off }: { svc: Service; path: Path; view: View; setView: (v: View) => void; override?: Partial<Record<VSub, ReactNode>>; bar?: ReactNode; off?: string }) {
-  const [sub, setSub] = useState<VSub>(first);
+  const [sub, setSub] = useSub('video', IDS);
   const [wf, setWf] = useState({ scale: 'ire' as WfScale, mode: 'y' as WfMode, gain: 1, lineOn: false, line: 540 });
   const [vec, setVec] = useState({ graticule: true, zoom: 1 as 1 | 2 | 5, cx: 0, cy: 0, gain: 1 });
   const [dia, setDia] = useState({ graticule: true, gain: 1 });
@@ -156,7 +158,7 @@ export function VideoTab({ svc, path, view, setView, override, bar, off }: { svc
   else if (sub === 'hdr') body = <HdrView svc={svc} path={path} transfer={transfer} gamut={gamut} view={view} setView={setView} />;
   else if (sub === 'cc') body = <CcView svc={svc} view={view} setView={setView} />;
   else if (sub === 'jxs') body = <JpegXsView svc={svc} />;
-  else if (sub === 'avsync') body = <AvSyncView svc={svc} path={path} />;
+  else if (sub === 'avsync') body = svc.live ? <AvSyncLive key={svc.id} svc={svc} /> : <AvSyncView svc={svc} path={path} />;
   else body = <CanvasView svc={svc} services={svc.live ? [svc] : SERVICES} />;
   return (
     <>

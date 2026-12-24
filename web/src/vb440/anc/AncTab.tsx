@@ -1,7 +1,7 @@
 // L'onglet Ancillary : Packets (ST 291 sur ST 2110-40), SR Live (R23), Widgets (R24), Data (les
 // données lues par l'analyse dans toute source, EPG d'un flux TS). Adresse :
 // ?tab=anc&sub=packets|srlive|widgets|data.
-import { useState } from 'react';
+import { useSub } from '../useSub';
 import { SubTabs } from '@strata/ui';
 import type { Service } from '../demo';
 import { PacketsView } from './Packets';
@@ -17,11 +17,10 @@ const SUBS: [NSub, string][] = [
   ['widgets', 'Widgets'],
   ['data', 'Data'],
 ];
-const q = new URLSearchParams(location.search);
-const first = (SUBS.find(([id]) => id === q.get('sub'))?.[0] ?? 'packets') as NSub;
+const IDS = SUBS.map(([id]) => id);
 
 export function AncTab({ svc }: { svc: Service }) {
-  const [sub, setSub] = useState<NSub>(first);
+  const [sub, setSub] = useSub('anc', IDS);
   return (
     <>
       <div className="vb-subhead">

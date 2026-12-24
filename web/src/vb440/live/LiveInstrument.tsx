@@ -3,6 +3,7 @@
 // réelles (model.ts). Seules les valeurs changent ; ce que la mesure ne donne pas reste « – » à
 // sa place. Une mesure périmée (backend coupé, Core muet) grise la vue et l'horloge de la barre
 // du haut donne son âge ; jamais de chiffres DEMO.
+import { useSub } from '../useSub';
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ChevronDown, RotateCcw } from 'lucide-react';
 import { Segmented, SubTabs, openContextMenu, t } from '@strata/ui';
@@ -13,7 +14,7 @@ import { useGrade } from '../../probe/grade';
 import { TransportTab, gravityOf, toneOf, type Gravity } from '../../probe/health';
 import { previewText } from './preview';
 import { badgeOf, enc, isIdle, nameOf, sourceGroups, usePlayedLevels, type History, type Source, type SourceStates, type State } from '../../probe/parts';
-import { SUBS, TABS, type Sub, type Tab } from '../DemoInstrument';
+import { SUBS, SUB_IDS, TABS, type Sub, type Tab } from '../DemoInstrument';
 import { FlowsView } from '../Flows';
 import { EventsView } from '../Events';
 import { TimingView } from '../Timing';
@@ -46,7 +47,6 @@ import './live.css';
 
 const q = new URLSearchParams(location.search);
 const pickTab = (v: string | null): Tab => (TABS.some(([k]) => k === v) ? (v as Tab) : 'network');
-const pickSub = (v: string | null): Sub => (SUBS.some(([k]) => k === v) ? (v as Sub) : 'flows');
 
 /** Une source sans flux IP (SDI, NDI, AES67 reçu par le Core, flux réseau, mire, appli) : ses
  *  vues réseau ST 2110 n'ont rien à mesurer. */
@@ -85,7 +85,7 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
   const mode = modeAll === 'replay' ? 'replay' : 'live';
   const live = mode === 'live' && !!srcIn;
   const [tab, setTab] = useState<Tab>(pickTab(q.get('tab')));
-  const [sub, setSub] = useState<Sub>(pickSub(q.get('sub')));
+  const [sub, setSub] = useSub('network', SUB_IDS);
   const tick = useTick(500);
   // Les mesures par flux et par chemin (une par seconde, lues dès qu'elles sont faites), l'analyse de Probe (image, son, données), la machine.
   const flows = useLivePoll<Snap>(live ? `/api/instrument/flows?source=${enc(src.key)}` : null, 500, snapAge);

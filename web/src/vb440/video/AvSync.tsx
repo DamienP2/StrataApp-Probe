@@ -1,4 +1,4 @@
-// AV Sync (R14) : la mire de synchronisation du générateur, animée sur l'horloge simulée —
+// AV Sync (R14), en DEMO (une source réelle : AvSyncLive) : la mire de synchronisation du générateur, animée sur l'horloge simulée —
 // barres, arc gradué d'une image (20 ms à 50 Hz) de AUDIO EARLY (gauche) à AUDIO LATE (droite),
 // obturateur rouge qui passe au zéro (en haut) à chaque seconde, éclair du carré central et code
 // barre de l'image — puis les écarts mesurés : marqueurs (éclair / bip) par paire de canaux et
@@ -172,30 +172,10 @@ const fmtFr = (v: number | null, fps: number) => {
   return `${f > 0 ? '+' : f < 0 ? '−' : ''}${Math.abs(f).toFixed(2)}`;
 };
 
-/** Les écarts d'une source réelle vus depuis l'ouverture (60 s) : avant, rien à tracer. */
-class Seen {
-  private of = '';
-  private list: { t: number; v: number | null }[] = [];
-  push(id: string, t: number, v: number | null) {
-    if (id !== this.of) [this.of, this.list] = [id, []];
-    const last = this.list.at(-1);
-    if (last && t - last.t < 250) return;
-    this.list.push({ t, v });
-    while (this.list[0].t < t - 61_000) this.list.shift();
-  }
-  at(id: string, t: number): number | null {
-    if (id !== this.of) return null;
-    const x = this.list.find((e) => Math.abs(e.t - t) <= 300);
-    return x ? x.v : null;
-  }
-}
-
 export function AvSyncView({ svc, path }: { svc: Service; path: Path }) {
   const now = useNow(100);
   const svcRef = useRef(svc);
   svcRef.current = svc;
-  const seen = useRef(new Seen());
-  if (svc.live) seen.current.push(svc.id, now, svc.live.lipsync());
   const ref = useCanvas((ctx, W, H, t, el) => {
     ctx.fillStyle = cssColor(el, '--vb-media', '#000');
     ctx.fillRect(0, 0, W, H);
@@ -231,15 +211,15 @@ export function AvSyncView({ svc, path }: { svc: Service; path: Path }) {
     ctx.setLineDash([]);
     const rows0 = avRows(s, t, false);
     rows0.forEach((r, i) => {
-      ctx.strokeStyle = !s.live && Math.abs((r.marker ?? r.rtp ?? 0) as number) >= 20 ? warn : t1;
+      ctx.strokeStyle = Math.abs((r.marker ?? r.rtp ?? 0) as number) >= 20 ? warn : t1;
       ctx.globalAlpha = 0.85;
       ctx.lineWidth = 1.3;
       ctx.beginPath();
       let pen = false;
       for (let k = 0; k <= 120; k++) {
         const tt = t - (120 - k) * 500;
-        const rr = s.live ? null : avRows(s, tt, videoCut(s, 'Auto', tt))[i];
-        const v = rr ? (rr.marker ?? rr.rtp) : seen.current.at(s.id, tt);
+        const rr = avRows(s, tt, videoCut(s, 'Auto', tt))[i];
+        const v = rr ? (rr.marker ?? rr.rtp) : null;
         const x = L + (k / 120) * pw;
         if (v === null) {
           pen = false;
@@ -254,16 +234,12 @@ export function AvSyncView({ svc, path }: { svc: Service; path: Path }) {
       ctx.globalAlpha = 1;
     });
   });
-  // Une source réelle : elle seule (jamais les services DEMO).
-  const list = svc.live ? [svc] : SERVICES.filter((s) => s.video && s.audio);
+  const list = SERVICES.filter((s) => s.video && s.audio);
   return (
-    <div className={`vbv-av${svc.live ? ' live' : ''}`}>
-      {/* La mire est celle du générateur DEMO : jamais devant une source réelle. */}
-      {!svc.live && (
-        <div className="vbv-av-mire">
-          <canvas ref={ref} className="vbv-cv" role="img" aria-label="AV sync test pattern" />
-        </div>
-      )}
+    <div className="vbv-av">
+      <div className="vbv-av-mire">
+        <canvas ref={ref} className="vbv-cv" role="img" aria-label="AV sync test pattern" />
+      </div>
       <div className="vbv-av-meas">
         <table>
           <thead>
@@ -285,7 +261,7 @@ export function AvSyncView({ svc, path }: { svc: Service; path: Path }) {
                   const off = r.marker ?? r.rtp;
                   const beep = hasMarkers(s) && r.marker !== null && (((now - T0 - r.marker) % 1000) + 1000) % 1000 < 120;
                   return (
-                    <tr key={`${s.id}-${r.name}`} className={!s.live && off !== null && Math.abs(off) >= 20 ? 'warn' : ''}>
+                    <tr key={`${s.id}-${r.name}`} className={off !== null && Math.abs(off) >= 20 ? 'warn' : ''}>
                       <td className="g">
                         <i className={`beep${beep ? ' on' : ''}`} />
                         {r.name}

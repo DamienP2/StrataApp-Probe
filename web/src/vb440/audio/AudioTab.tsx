@@ -1,6 +1,6 @@
 // L'onglet Audio : Meters (R17, R18, R22), Dolby ED2 (R19, R21), S-ADM (R20). Adresse :
 // ?tab=audio&sub=meters|ed2|sadm|spectrum.
-import { useState } from 'react';
+import { useSub } from '../useSub';
 import { Empty, SubTabs } from '@strata/ui';
 import { AudioLines } from 'lucide-react';
 import type { Service } from '../demo';
@@ -22,11 +22,11 @@ const SUBS: [ASub, string][] = [
   ['spectrum', 'Spectrum'],
 ];
 const q = new URLSearchParams(location.search);
-const first = (SUBS.find(([id]) => id === q.get('sub'))?.[0] ?? 'meters') as ASub;
+const IDS = SUBS.map(([id]) => id);
 if (q.has('debug')) Object.assign(window, { vbAudio: { ...bs, ...da, ...li, sim } });
 
 export function AudioTab({ svc }: { svc: Service }) {
-  const [sub, setSub] = useState<ASub>(first);
+  const [sub, setSub] = useSub('audio', IDS);
   return (
     <>
       <div className="vb-subhead">

@@ -12,6 +12,7 @@
 pub mod audio;
 pub mod health;
 pub mod history;
+mod lip;
 pub mod live;
 pub mod ts;
 pub mod video;
@@ -70,6 +71,8 @@ struct Session {
     ts: Mutex<Value>,
     /// Le son tel quel, pour les instruments dessinés par la page.
     tap: Mutex<Tap>,
+    /// La dernière mesure du calage (AV Sync) : l'éclair, les écarts, la forme du son.
+    lip: Mutex<Option<(Instant, Value)>>,
 }
 
 /// Ce qui reste d'une source quand son analyse s'arrête faute de regard : ses courbes, son journal
@@ -250,6 +253,7 @@ impl Analyzer {
             group: Mutex::new(None),
             cc: Default::default(),
             tap: Default::default(),
+            lip: Default::default(),
             done: AtomicBool::new(false),
             memory: self.memory(&src.key),
             idle: AtomicBool::new(true),
@@ -656,6 +660,10 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
     // Depuis quand la source devrait donner quelque chose.
     let mut expected = started;
     let mut flashes: VecDeque<u64> = VecDeque::new();
+    // Le son gardé tant qu'une mire éclaire, et la durée du dernier éclair.
+    let mut around = lip::Around::default();
+    let mut lit_at: Option<Instant> = None;
+    let (mut lit_from, mut lit_ms): (Option<u64>, Option<f64>) = (None, None);
     // Les éclairs vus (candidats) : un éclair ne compte que s'il revient une seconde après le
     // précédent, comme celui de la mire (une image réelle n'a pas ce rythme).
     let mut candidates: VecDeque<u64> = VecDeque::new();
@@ -819,6 +827,8 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 if let Some(flash) = white {
                     if flash && !was_flash {
                         if let Some(at) = r.last_frame_audio_index() {
+                            lit_at = Some(Instant::now());
+                            lit_from = Some(at);
                             if candidates
                                 .iter()
                                 .any(|c| (at.abs_diff(*c) as i64 - 48_000).abs() <= 1_200)
@@ -830,6 +840,12 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                                 candidates.pop_front();
                             }
                         }
+                    }
+                    if was_flash && !flash {
+                        lit_ms = r
+                            .last_frame_audio_index()
+                            .zip(lit_from.take())
+                            .map(|(end, from)| end.saturating_sub(from) as f64 / 48.0);
                     }
                     was_flash = flash;
                 }
@@ -917,6 +933,11 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                                 q.pop_front();
                             }
                         });
+                        if lit_at.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+                            around.push(p, &chunk, total);
+                        } else {
+                            around.clear();
+                        }
                         // Les repères de chaque canal (calage canal par canal).
                         if edges.len() != total {
                             edges = (0..total)
@@ -961,6 +982,19 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                         }
                     }
                 }
+            }
+            if lip_seen.is_some() {
+                *s.lip.lock().unwrap() = Some((
+                    Instant::now(),
+                    json!({
+                        "id": at,
+                        "channels": per_channel,
+                        "flashMs": lit_ms,
+                        "from": -(lip::BEFORE_MS as i64),
+                        "to": lip::AFTER_MS,
+                        "shape": around.shape(at),
+                    }),
+                ));
             }
         }
         while flashes.len() > 8 {
@@ -1464,6 +1498,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/analyze/live.mp4", get(live_mp4))
         .route("/api/analyze/live.ws", get(live_ws))
         .route("/api/analyze/audio.ws", get(audio_ws))
+        .route("/api/analyze/lipsync", get(lipsync_of))
         .route("/api/analyze/captions", get(captions_of))
         .route("/api/analyze/solo", post(set_solo))
         .route("/api/analyze/overview", get(overview))
@@ -1743,6 +1778,27 @@ async fn history_of(
         };
         v["watched"] = json!(session.pinned.load(Ordering::Relaxed));
         Ok::<_, (StatusCode, String)>(v)
+    })
+    .await??;
+    Ok(Json(v))
+}
+
+/// La dernière mesure du calage de la source (`last` null : pas de mire depuis 5 s), et sa tolérance.
+async fn lipsync_of(
+    State(s): State<Arc<App>>,
+    _me: User,
+    Query(q): Query<Pick>,
+) -> ApiResult<Json<Value>> {
+    let s2 = s.clone();
+    let v = blocking(move || {
+        let src = find(&s2, &q.source)?;
+        let session = s2.analyzer.session(src, mxl(&s2)?, s2.clone());
+        let last = session.lip.lock().unwrap().clone();
+        let last = last.filter(|(t, _)| t.elapsed() < Duration::from_secs(5));
+        Ok::<_, (StatusCode, String)>(json!({
+            "tolerance": s2.settings().lipsync_ms,
+            "last": last.map(|(_, v)| v),
+        }))
     })
     .await??;
     Ok(Json(v))
