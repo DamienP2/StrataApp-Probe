@@ -98,6 +98,8 @@ export interface SvcLive {
   captions(t: number, mode: '608' | '708' | 'op47'): string[] | null;
   /** Un service de sous-titres : l'écran en place et le journal de ce qui est arrivé. */
   ccLog?(mode: '608' | '708' | 'op47'): Promise<CcLive | null>;
+  /** L'état d'une essence d'une source sans flux IP, d'après les mesures de Probe. */
+  tone?(e: Essence): Tone;
   /** Le timecode lu dans la source (null : aucun). */
   timecode(t: number): string | null;
   alarms(t: number): { at: number; tone: 'warn' | 'bad'; source: string; msg: string }[];
@@ -489,7 +491,8 @@ export function flowTone(svc: Service, f: Flow, t: number, windowMs: number): 'o
 const RECENT = 2500;
 export function essenceTone(svc: Service, e: Essence, path: Path, t: number): Tone {
   const fl = svc.flows.filter((f) => f.essence === e);
-  if (!fl.length) return 'none';
+  // Pas de flux IP (SDI, NDI, flux réseau) : ce que Probe mesure de l'image, du son, des données.
+  if (!fl.length) return svc.live?.tone?.(e) ?? 'none';
   const pick = path === 'Auto' ? fl : fl.filter((f) => f.role === path);
   if (!pick.length) return 'bad';
   const cut = pick.map((f) => cutAt(f, t));

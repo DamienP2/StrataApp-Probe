@@ -3,7 +3,7 @@
 // les sous-titres et le timecode de Probe, et le PTP mesuré remplace le scénario DEMO. Les vues
 // de la maquette (vb440) les lisent telles quelles : mêmes composants, mêmes cases ; ce que la
 // mesure ne donne pas reste « – ».
-import { causeText, ranked } from '../../probe/health';
+import { causeText, gravityOf, ranked } from '../../probe/health';
 import type { Source, State } from '../../probe/parts';
 import { api } from '../../api';
 import { fmtBps, fmtDur, fmtIat, fmtPps, type CcLive, type Essence, type Flow, type FlowLive, type LogEvent, type Measure, type Role, type Service, type SvcLive } from '../demo';
@@ -23,6 +23,8 @@ const sounds = new Map<string, LiveSound>();
 
 const NB = '\u202f';
 const NOT_REPORTED = 'Not reported by the Core';
+/** Les alarmes qui font l'état d'une essence. */
+const ESSENCE_CODES: Record<Essence, string[]> = { video: ['noPicture', 'missing'], audio: ['noSound'], anc: ['dataDown'] };
 const TYPE = { video: 'Video', audio: 'Audio', anc: 'Ancillary' } as const;
 
 /** Une mesure d'un chemin à un instant (la seconde qui finit à `at`). */
@@ -310,6 +312,8 @@ export function liveService(i: LiveInput): Service {
   // Une image ST 2110 sans son envoyé : pas d'essence audio, rien à montrer ni à signaler.
   const noAudio = hasVideo && sound.length > 0 && sound.every((f) => f.absent);
   const hasAudio = !noAudio && (src.audio.length > 0 || sound.length > 0);
+  const d = st?.data;
+  const hasData = !!d && (d.timecode != null || d.captions || d.afd != null || d.scte104 != null);
   const prefix = prefixOf(src, i.type);
   const hold = holds.get(src.key) ?? [];
   holds.set(src.key, hold);
@@ -347,6 +351,12 @@ export function liveService(i: LiveInput): Service {
       return st?.data?.cc?.[mode]?.map((l) => l.text) ?? null;
     },
     ccLog: (mode) => api<CcLive | null>('GET', `/api/analyze/captions?source=${encodeURIComponent(src.key)}&cc=${mode}`).catch(() => null),
+    tone(e) {
+      if (!st || st.starting || !st.health || st.health === 'idle') return 'none';
+      const worst = gravityOf(st.alarms?.filter((a) => ESSENCE_CODES[e].includes(a.code)));
+      const there = e === 'video' ? hasVideo : e === 'audio' ? hasAudio && !st.soundless : hasData;
+      return worst === 'error' ? 'bad' : worst === 'warn' ? 'warn' : there ? 'ok' : 'none';
+    },
     timecode() {
       return st?.data?.timecode ?? null;
     },
@@ -381,7 +391,7 @@ export function liveService(i: LiveInput): Service {
       : undefined,
     audio: hasAudio ? { ch: levels.length, rate: 48000, layout: layoutOf(levels.length), level: 0, label: `${prefix} ${levels.length ? `${levels.length}ch ` : ''}48kHz` } : undefined,
     noAudio,
-    anc: !!snap?.flows.some((f) => f.essence === 'anc' && !f.absent) || !!st?.data,
+    anc: !!snap?.flows.some((f) => f.essence === 'anc' && !f.absent) || (src.kind === '2110' ? hasData : !!st?.data),
     // Hors ST 2110 : ce que l'analyse lit dans les données (comme l'ancien bandeau ANC).
     ancLabel: src.kind === '2110' ? undefined : [prefix, st?.data?.timecode ? 'TC' : null, st?.data?.captions ? 'CC' : null, st?.data?.afd != null ? 'AFD' : null, st?.data?.scte104 ? 'SCTE-104' : null].filter(Boolean).join(' · '),
     flows,

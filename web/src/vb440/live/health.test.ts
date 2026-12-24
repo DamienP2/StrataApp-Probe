@@ -46,6 +46,19 @@ describe('health of a source', () => {
     expect([lost.noAudio, !!lost.audio, lost.flows.length]).toEqual([false, true, 2]);
   });
 
+  it('gives a source without IP flows its lights from what Probe measures', () => {
+    const ndi = { ...src, key: 'ndi/a', kind: 'ndi', audio: ['a'] } as Source;
+    const tones = (st: State | null) => {
+      const v = liveService({ src: ndi, snap: null, snaps: [], st, log: [], levels: [], now: T });
+      return (['video', 'audio', 'anc'] as const).map((e) => essenceTone(v, e, 'Auto', T));
+    };
+    const data = { timecode: null, captions: false } as unknown as State['data'];
+    expect(tones(null)).toEqual(['none', 'none', 'none']);
+    expect(tones({ health: 'ok', alarms: [], data } as State)).toEqual(['ok', 'ok', 'none']);
+    const bad = { health: 'error', data, alarms: [{ code: 'noSound', level: 'error', s: 1, args: {} }] } as State;
+    expect(tones(bad)).toEqual(['ok', 'bad', 'none']);
+  });
+
   it('reads the verdict of the server', () => {
     expect([toneOf('ok'), toneOf('idle'), toneOf(undefined), toneOf('warn'), toneOf('error')]).toEqual(['ok', 'ok', 'ok', 'warn', 'error']);
   });
