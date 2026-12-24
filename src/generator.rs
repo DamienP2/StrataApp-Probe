@@ -810,6 +810,9 @@ fn send(run: &Run, mxl: &Mxl, video: Video) -> Result<(), String> {
     Ok(())
 }
 
+/// Le temps laissé à la chaîne pour se caler avant de la mesurer.
+const SETTLE: Duration = Duration::from_secs(1);
+
 /// Lit le retour jusqu'à ce que l'essai s'arrête, que la source choisie change ou que son flux
 /// soit à rouvrir.
 fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str, app: &App) {
@@ -850,6 +853,8 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
     let mut looked = Instant::now();
     let mut last_new = Instant::now();
     let mut known = Instant::now();
+    // La première image de l'essai vue au retour.
+    let mut since: Option<Instant> = None;
     let (mut dark, mut wrong) = (0u32, 0u32);
     let mut marks: VecDeque<u64> = VecDeque::new();
     ears.extend(ids.iter().filter_map(|i| Ear::open(mxl, *i)));
@@ -923,7 +928,9 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
             let Some((n, gone)) = left else {
                 order.blind += 1;
                 dark = if black { dark + 1 } else { 0 };
-                rep.note("black", dark >= 3, Duration::from_millis(500), now);
+                // Avant la première image de l'essai, la chaîne est encore noire : rien d'anormal.
+                let on = dark >= 3 && rep.locked;
+                rep.note("black", on, Duration::from_millis(500), now);
                 // Une image noire de l'essai garde la chaîne reconnue.
                 if black && rep.locked {
                     known = now;
@@ -933,6 +940,10 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
             (dark, known) = (0, now);
             let fresh = order.last != Some(n);
             let s = order.see(n);
+            // La première seconde, la sortie se cale sur sa source : rien n'est encore compté.
+            if !rep.locked && now.duration_since(*since.get_or_insert(now)) < SETTLE {
+                continue;
+            }
             rep.locked = true;
             rep.step(s);
             if fresh && s != Step::Disordered {
@@ -971,7 +982,7 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
         listen(&mut ears, &mut marks, report, now);
         // Rien de l'essai au retour depuis deux secondes.
         if known.elapsed() > Duration::from_secs(2) || last_new.elapsed() > Duration::from_secs(1) {
-            order.last = None;
+            (order.last, since) = (None, None);
             absent(report);
         } else {
             let mut r = report.lock().unwrap();
