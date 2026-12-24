@@ -14,6 +14,8 @@ pub mod health;
 pub mod history;
 mod lip;
 pub mod live;
+mod origin;
+pub(crate) mod path;
 pub mod ts;
 pub mod video;
 
@@ -288,6 +290,8 @@ impl Analyzer {
         let _ = std::thread::Builder::new()
             .name(format!("analyze-{}", src.key))
             .spawn(move || {
+                // L'image d'un seul chemin : reçue ici, tant que la session vit.
+                let _path = path::Reception::start(&s2.source, mxl.clone(), app.clone());
                 run(&s2, &mxl, &app);
                 s2.done.store(true, Ordering::Relaxed);
             });
@@ -612,6 +616,25 @@ fn pictures_to_check(
 
 fn now_ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
+}
+
+/// Un flux réseau qui perd son son : qui l'a perdu, la source ou le Core (écouté à côté).
+fn trace_sound(s: &Session, code: &'static str, t: i64) {
+    let src = &s.source;
+    let Some(addr) = src.raw.clone().or_else(|| src.relay.clone()) else {
+        return;
+    };
+    if src.kind != "stream" {
+        return;
+    }
+    let memory = s.memory.clone();
+    let _ = std::thread::Builder::new()
+        .name("sound-origin".into())
+        .spawn(move || {
+            if let Some(from) = origin::listen(&addr) {
+                memory.history.lock().unwrap().origin(code, t, from);
+            }
+        });
 }
 
 fn run(s: &Session, mxl: &Mxl, app: &App) {
@@ -1247,6 +1270,9 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                         .zip(&sound_cuts)
                         .any(|(f, cut)| broken(f, *cut));
                 h.watch(t, none, "noSound", "noSoundEnd", json!({}));
+                if h.since("noSound") == Some(t) {
+                    trace_sound(s, "noSound", t);
+                }
                 // Ce qu'on entend : des informations.
                 let silent: Vec<usize> = sec
                     .silent
@@ -1266,6 +1292,9 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                     "silenceEnd",
                     json!({ "channels": silent }),
                 );
+                if h.since("silence") == Some(t) {
+                    trace_sound(s, "silence", t);
+                }
                 let clip = sec.clip && !soundless;
                 h.watch(t, clip, "clip", "clipEnd", json!({}));
                 state |= if none { history::NO_SOUND } else { 0 }
@@ -1563,7 +1592,15 @@ fn stream_type(src: &Source, protocol: &str) -> &'static str {
 }
 
 pub(crate) fn find(s: &App, key: &str) -> Result<Source, (StatusCode, String)> {
-    s.core.source(key).map_err(|e| (StatusCode::NOT_FOUND, e))
+    let (base, leg) = path::split(key);
+    let src = s
+        .core
+        .source(base)
+        .map_err(|e| (StatusCode::NOT_FOUND, e))?;
+    Ok(match leg {
+        Some(n) => path::source(&src, n),
+        None => src,
+    })
 }
 
 pub(crate) fn mxl(s: &App) -> Result<Arc<Mxl>, (StatusCode, String)> {

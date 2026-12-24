@@ -320,6 +320,28 @@ impl History {
         }
     }
 
+    /// Depuis quand ce défaut dure (None : il n'est pas en cours).
+    pub fn since(&self, code: &str) -> Option<i64> {
+        self.watches.get(code).and_then(|w| w.since)
+    }
+
+    /// D'où vient le défaut commencé à `t`, su après coup : dit par l'alarme et par son événement.
+    /// Rien s'il a fini entre-temps (ce qu'on a écouté depuis n'en dit rien).
+    pub fn origin(&mut self, code: &'static str, t: i64, from: &str) {
+        let Some(w) = self.watches.get_mut(code).filter(|w| w.since == Some(t)) else {
+            return;
+        };
+        w.args["origin"] = json!(from);
+        if let Some(e) = self
+            .events
+            .iter_mut()
+            .rev()
+            .find(|e| e.code == code && e.t == t)
+        {
+            e.args["origin"] = json!(from);
+        }
+    }
+
     /// Depuis quand (ms) la source est sans défaut ; None : un défaut est en cours.
     pub fn ok_since(&self) -> Option<i64> {
         if self.faulty() {
@@ -636,5 +658,20 @@ mod tests {
         assert_eq!(v["total"], 1, "le journal d'avant, sans rien de plus");
         assert!(h.active(160_000).is_empty());
         assert_eq!(h.ok_since(), Some(160_000));
+    }
+
+    #[test]
+    fn a_sound_fault_learns_its_origin_only_while_it_lasts() {
+        let mut h = History::default();
+        h.watch(1_000, true, "noSound", "noSoundEnd", json!({}));
+        // Une écoute d'un défaut plus ancien n'en dit rien.
+        h.origin("noSound", 500, "source");
+        assert!(h.active(2_000)[0]["args"]["origin"].is_null());
+        h.origin("noSound", 1_000, "core");
+        assert_eq!(h.active(2_000)[0]["args"]["origin"], "core");
+        h.watch(9_000, false, "noSound", "noSoundEnd", json!({}));
+        h.origin("noSound", 1_000, "source");
+        let said: Vec<_> = h.events.iter().map(|e| e.args["origin"].clone()).collect();
+        assert_eq!(said, ["core", "core"]);
     }
 }

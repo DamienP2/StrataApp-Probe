@@ -145,7 +145,11 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
   // (casque, DIM) est celle de la barre d'écoute de la maquette.
   const video = useRef<HTMLVideoElement>(null);
   const ls = useListen();
-  const liveMedia = useLive(video, live ? `/api/analyze/live.ws?source=${enc(src.key)}&w=1280` : null, { muted: !ls.on, volume: ls.dim ? 10 ** (dimDb / 20) : 1 });
+  // L'image d'un seul chemin (2022-7) : reconstruite par Probe des paquets de ce chemin.
+  const [paths, setPaths] = useState<Path>('Auto');
+  const oneOk = capability('network.flows.iat', mode, runtime).status === 'available';
+  const one = live && oneOk && flows.data?.source === src.key && flows.data.flows.some((f) => f.redundant) && paths !== 'Auto' ? (paths === 'Primary' ? '~1' : '~2') : '';
+  const liveMedia = useLive(video, live ? `/api/analyze/live.ws?source=${enc(src.key + one)}&w=1280` : null, { muted: !ls.on, volume: ls.dim ? 10 ** (dimDb / 20) : 1 });
   const playing = liveMedia.state === 'playing';
   const played = usePlayedLevels(video, state.data, playing);
   const st = live ? state.data : null;
@@ -159,7 +163,6 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
     [src, ctx.snap, ctx.snaps, st, log, levels, ctx.end, pk, ess, widgetSvcs, srcIn && badgeOf(src, types)],
   );
   useEffect(() => provideFrames(svc.id, (w) => grabVideo(video.current, w)), [svc.id]);
-  const [paths, setPaths] = useState<Path>('Auto');
   const path: Path = svc.redundant ? paths : 'Primary';
   const [view, setView] = useState<View>(defaultView);
   const [full, setFull] = useState(false);
@@ -220,7 +223,7 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
               {mode === 'replay' && player ? player.rec.label : srcIn ? nameOf(src) : t('No source')}
               <ChevronDown size={15} />
             </button>
-            <span title={svc.redundant ? t('State of each path; the picture is both paths merged') : undefined}>
+            <span>
               <Segmented<Path>
                 className="vb-legs"
                 value={path}

@@ -388,7 +388,9 @@ export function eventText(e: { code: string; args: Record<string, unknown> }): s
     ptpUnlockedEnd: t('PTP locked again'),
     ts: t('TR 101 290 {ref} {check}: {n} errors', { ...v, ref: TS_CHECKS[String(a.check)]?.[0] ?? '', check: TS_CHECKS[String(a.check)] ? t(TS_CHECKS[String(a.check)][1]) : String(a.check ?? '') }),
   };
-  return m[e.code] ?? e.code;
+  // Qui a perdu le son, une fois le flux d'origine écouté.
+  const from = a.origin === 'source' ? ' · Source' : a.origin === 'core' ? ' · Core' : '';
+  return (m[e.code] ?? e.code) + from;
 }
 
 // ---------- Instruments ----------

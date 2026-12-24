@@ -226,6 +226,8 @@ impl Core {
     /// garde aussi reçue une source en veille ou à la demande : seulement pour une source affichée
     /// ou surveillée.
     pub fn status(&self, key: &str) -> Result<Arc<Value>, String> {
+        // Un seul chemin d'une source : l'état est celui de la source.
+        let (key, _) = crate::analyze::path::split(key);
         if let Some((t, v)) = self.cache.lock().unwrap().status.get(key) {
             if t.elapsed() < Duration::from_millis(800) {
                 return Ok(v.clone());

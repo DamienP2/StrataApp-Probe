@@ -27,12 +27,15 @@ export const ranked = (al: Alarm[] | undefined) => [...(al ?? [])].filter((a) =>
 /** La cible de sonie (EBU R128). */
 export const TARGET = -23;
 
+/** Qui a perdu le son d'un flux réseau (« · Source », « · Core »), une fois écouté. */
+export const originOf = (args: Record<string, unknown> | undefined) => (args?.origin === 'source' ? ' · Source' : args?.origin === 'core' ? ' · Core' : '');
+
 /** La cause d'une alarme, en clair et court. */
 export function causeText(a: Alarm): string {
   const g = a.args ?? {};
   switch (a.code) {
-    case 'silence': return t('Silence');
-    case 'noSound': return t('No sound');
+    case 'silence': return t('Silence') + originOf(g);
+    case 'noSound': return t('No sound') + originOf(g);
     case 'clip': return t('Clipping');
     case 'frozen': return t('Frozen picture');
     case 'black': return t('Black');
