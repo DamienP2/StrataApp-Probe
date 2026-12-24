@@ -4,6 +4,7 @@
 //! Les réponses sont gardées un instant : plusieurs écrans ouverts ne multiplient pas les appels.
 //! Toutes les sources du serveur y sont, même en veille ou coupées : demander l'état d'une source en
 //! veille la réveille (le Core la reçoit tant qu'on la lit, puis l'arrête environ 30 s après).
+use crate::generator::FLOW;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -76,7 +77,7 @@ pub struct SourceList {
 }
 
 /// La liste du Core. Ce qui part vers une sortie vient d'une source, déjà sondée comme telle : les
-/// sorties ne sont pas proposées.
+/// sorties ne sont pas proposées, ni la mire du générateur (elle se regarde dans le générateur).
 fn list_of(v: Value) -> Result<SourceList, String> {
     #[derive(Deserialize)]
     struct One {
@@ -96,7 +97,16 @@ fn list_of(v: Value) -> Result<SourceList, String> {
         mxl: l.mxl,
         ..SourceList::default()
     };
-    for x in l.sources.into_iter().filter(|x| x.source.way != "out") {
+    let test = [flow_of(FLOW), flow_of(&format!("{FLOW}/audio"))];
+    let ours = |s: &Source| {
+        let mut flows = s.video.iter().chain(&s.audio);
+        flows.any(|f| test.contains(&flow_of(f)))
+    };
+    for x in l
+        .sources
+        .into_iter()
+        .filter(|x| x.source.way != "out" && !ours(&x.source))
+    {
         out.now.insert(x.source.key.clone(), x.now);
         out.sources.push(x.source);
     }
@@ -287,6 +297,22 @@ mod tests {
         assert_eq!(flow_of("2110/rvid"), strata_mxl::flow_id("2110/rvid"));
         let id = strata_mxl::flow_id("x");
         assert_eq!(flow_of(&format!("uuid:{id}")), id);
+    }
+
+    #[test]
+    fn the_test_pattern_stays_in_the_generator() {
+        let id = strata_mxl::flow_id(FLOW);
+        let l = list_of(serde_json::json!({ "sources": [
+            { "key": "mxl/probe", "way": "app", "video": FLOW, "audio": [format!("{FLOW}/audio")] },
+            { "key": "mxl/id", "way": "app", "video": format!("uuid:{id}") },
+            { "key": "mxl/sound", "way": "app", "audio": [format!("{FLOW}/audio")] },
+            { "key": "mxl/air", "way": "app", "video": "air/a", "audio": ["air/a/audio"] },
+            { "key": "2110in/1", "way": "in", "video": "2110in/1" },
+        ] }))
+        .unwrap();
+        let keys: Vec<&str> = l.sources.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(keys, ["mxl/air", "2110in/1"]);
+        assert_eq!(l.now.len(), 2);
     }
 
     #[test]
