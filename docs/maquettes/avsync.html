@@ -1,0 +1,63 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>AV Sync</title>
+<style>
+:root{--bg:#0a0b10;--row:#11131c;--line:#262a3a;--t1:#e6e8f2;--t2:#a5aac0;--t3:#7d829b;--ac:#93a5ff;--ok:#22c55e;--warn:#f5a524;--err:#ef4056}
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{background:var(--bg);color:var(--t1);font:14px Inter,system-ui,sans-serif;padding:12px;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:12px}
+.main,.side{background:var(--row);border:1px solid var(--line);border-radius:8px;overflow:hidden;display:grid;min-height:0}
+.main{grid-template-rows:auto 96px minmax(0,1.1fr) auto minmax(0,1fr)}.side{align-content:start}
+canvas{display:block;width:100%;height:100%;min-height:0;border-top:1px solid var(--line)}
+.top{display:flex;align-items:baseline;gap:18px;padding:16px 20px 12px}.big{font-size:46px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;min-width:215px}
+.fr{color:var(--t2);font-size:17px;font-variant-numeric:tabular-nums}.st{margin-left:auto;font-size:15px;display:flex;align-items:center;gap:8px}.st i{width:9px;height:9px;border-radius:50%;background:var(--ok)}.st.w i{background:var(--warn)}
+.bar{display:flex;gap:8px;padding:8px 12px;border-top:1px solid var(--line)}.seg{display:flex;padding:3px;border:1px solid var(--line);border-radius:8px}.seg button{border:0;background:none;color:var(--t2);font:inherit;font-size:12px;padding:4px 11px;border-radius:6px;cursor:pointer}.seg .on{background:var(--line);color:var(--t1)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th{color:var(--t3);font-weight:500;font-size:11px;text-align:right;padding:12px 14px 7px}td{padding:9px 14px;text-align:right;border-top:1px solid var(--line)}th:first-child,td:first-child{text-align:left}td:first-child{color:var(--t2)}
+td i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--line);margin-right:9px}td i.on{background:var(--ok)}.warn{color:var(--warn)}
+dl{margin:0;padding:6px 14px;border-top:1px solid var(--line)}dl div{display:flex;justify-content:space-between;padding:8px 0}dl div+div{border-top:1px solid var(--line)}dt{color:var(--t2)}dd{margin:0;font-variant-numeric:tabular-nums}
+</style>
+<div class="main">
+ <div class="top"><span class="big" id="big">–</span><span class="fr" id="fr"></span><span class="st" id="st"><i></i><span></span></span></div>
+ <canvas id="gauge"></canvas><canvas id="wave"></canvas>
+ <div class="bar"><div class="seg" id="span"><button data-s="60" class="on">1 min</button><button data-s="600">10 min</button><button data-s="3600">1 h</button></div></div>
+ <canvas id="hist"></canvas>
+</div>
+<div class="side"><table><thead><tr><th>Channel</th><th>Offset</th><th>Frames</th></tr></thead><tbody id="ch"></tbody></table><dl id="fig"></dl></div>
+<script>
+// Son et mesures simulés : +9,4 ms, puis un saut à +31 ms de temps en temps.
+const $=i=>document.getElementById(i),C={line:'#262a3a',t1:'#e6e8f2',t2:'#a5aac0',t3:'#7d829b',ac:'#93a5ff',ok:'#22c55e',warn:'#f5a524',pk:'#e79bd3'},TOL=20,FPS=25,t0=performance.now()-3.6e6;
+const N=[0,.1,-.1,6.2],rnd=n=>{const x=Math.sin(n*127.1)*43758.5;return x-Math.floor(x)-.5};
+const off=(s,c=0)=>(((s%90)+90)%90>70?31.2:9.4)+N[c]+rnd(s+c*999)*.25;
+const ms=(v,d=1)=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(d);
+let span=60,shown=9.4,spanV=60,scale=20;
+$('span').onclick=e=>{const b=e.target.closest('button');if(!b)return;span=+b.dataset.s;[...$('span').children].forEach(x=>x.classList.toggle('on',x===b))};
+const cv=id=>{const c=$(id),r=c.getBoundingClientRect(),d=devicePixelRatio||1,w=Math.round(r.width*d),h=Math.round(r.height*d);if(c.width!==w||c.height!==h){c.width=w;c.height=h}const g=c.getContext('2d');g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,r.width,r.height);g.font='11px Inter,system-ui,sans-serif';g.textBaseline='middle';return[g,r.width,r.height]};
+const col=v=>Math.abs(v)>=TOL?C.warn:C.ok;
+function gauge(v){const[g,w,h]=cv('gauge'),X=m=>w/2+m/100*(w/2-34),y=40;
+ g.fillStyle=C.line;g.fillRect(X(-100),y-3,X(100)-X(-100),6);g.fillStyle='rgba(34,197,94,.28)';g.fillRect(X(-TOL),y-3,X(TOL)-X(-TOL),6);
+ g.textAlign='center';for(let m=-100;m<=100;m+=10){g.fillStyle=m%50?C.line:C.t3;g.fillRect(X(m)-.5,y+8,1,m%50?5:9);if(m%50===0){g.fillStyle=C.t3;g.fillText(m?ms(m,0):'0',X(m),y+28)}}
+ g.fillStyle=C.t3;g.textAlign='left';g.fillText('EARLY',X(-100),y-20);g.textAlign='right';g.fillText('LATE',X(100),y-20);
+ g.fillStyle=col(v);g.fillRect(Math.min(X(0),X(v)),y-3,Math.abs(X(v)-X(0)),6);g.beginPath();g.roundRect(X(v)-3,y-13,6,26,3);g.fill()}
+function wave(now){const[g,w,h]=cv('wave'),L=44,R=14,s=Math.floor(now),ph=(now-s)*1000,A=-60,B=140,X=m=>L+(m-A)/(B-A)*(w-L-R);
+ const seen=m=>m<=ph?s:s-1;
+ const rows=[['Video',28],['1–2',0],['3–4',0]],hh=(h-28)/3;
+ g.strokeStyle=C.line;for(let m=A;m<=B;m+=20){g.beginPath();g.moveTo(X(m),0);g.lineTo(X(m),h-22);g.stroke();g.fillStyle=C.t3;g.textAlign='center';g.fillText(m?ms(m,0):'0',Math.min(w-16,X(m)),h-10)}
+ rows.forEach(([n],i)=>{const y=i*hh+hh/2+3;g.fillStyle=C.t3;g.textAlign='right';g.fillText(n,L-8,y);
+  if(!i){g.fillStyle=C.t1;g.beginPath();g.roundRect(X(0),y-hh*.3,X(1000/FPS)-X(0),hh*.6,3);g.fill();return}
+  const c=i===2?3:0,o=off(ph>B?s:s-1,c);g.strokeStyle=i===1?C.ac:C.pk;g.lineWidth=1.2;g.beginPath();for(let x=L;x<w-R;x+=.5){const m=A+(x-L)/(w-L-R)*(B-A),on=m>=o&&m<o+40;const a=(on?.36*Math.min(1,(m-o)*2,(o+40-m)*2):.006)*hh;g.lineTo(x,y+Math.sin(m*6.283)*a)}g.stroke();
+  g.fillStyle=col(o);g.fillRect(X(o)-1,y-hh*.42,2,hh*.84);g.textAlign='left';g.fillText(ms(o)+' ms',X(o+40)+8,y-13)});
+ g.strokeStyle=C.t2;g.setLineDash([3,3]);g.beginPath();g.moveTo(X(0),0);g.lineTo(X(0),h-22);g.stroke();g.setLineDash([]);
+ if(ph<B){g.fillStyle='rgba(147,165,255,.5)';g.fillRect(X(ph),0,1.5,h-22)}}
+function hist(now){const[g,w,h]=cv('hist'),L=44,R=14,b=h-20;spanV+=(span-spanV)*.12;const n=Math.min(300,spanV),st=spanV/n;
+ let top=TOL;for(let k=0;k<n;k++)top=Math.max(top,Math.abs(off(Math.floor(now-k*st))));top=top>45?100:top>24?50:30;scale+=(top-scale)*.08;
+ const X=t=>w-R-(now-t)/spanV*(w-L-R),Y=v=>b/2-v/scale*(b/2-8);
+ g.fillStyle='rgba(34,197,94,.07)';g.fillRect(L,Y(TOL),w-L-R,Y(-TOL)-Y(TOL));
+ g.textAlign='right';for(const v of[-TOL,0,TOL]){g.strokeStyle=C.line;g.beginPath();g.moveTo(L,Y(v));g.lineTo(w-R,Y(v));g.stroke();g.fillStyle=C.t3;g.fillText(v?ms(v,0):'0',L-8,Y(v))}
+ g.save();g.beginPath();g.rect(L,0,w-L-R,b);g.clip();g.lineWidth=1.8;const q=Math.max(1,Math.round(st)),last=Math.floor(now/q)*q;let p=null;
+ for(let t=last+q-q;t>now-spanV-2*q;t-=q){const v=off(t);if(p){g.strokeStyle=Math.max(Math.abs(v),Math.abs(p[1]))>=TOL?C.warn:C.ac;g.beginPath();g.moveTo(X(p[0]),Y(p[1]));g.lineTo(X(p[0]),Y(v));g.lineTo(X(t),Y(v));g.stroke()}else{g.strokeStyle=C.ac;g.beginPath();g.moveTo(w-R,Y(v));g.lineTo(X(t),Y(v));g.stroke()}p=[t,v]}
+ g.restore();g.fillStyle=C.t3;g.textAlign='center';for(let k=1;k<4;k++){const a=spanV*k/4;g.fillText(a<90?Math.round(a)+' s':Math.round(a/60)+' min',X(now-a),h-9)}}
+let told=0;
+function frame(){const now=(performance.now()-t0)/1000,s=Math.floor(now),v=off(s-1);shown+=(v-shown)*.14;gauge(shown);wave(now);hist(now);
+ $('big').textContent=ms(shown)+' ms';$('fr').textContent=ms(shown*FPS/1000,2)+' frame';const w=Math.abs(shown)>=TOL;$('st').className='st'+(w?' w':'');$('st').lastChild.textContent=w?(shown>0?'Audio late':'Audio early'):'In sync';
+ if(now-told>.05){told=now;const beep=c=>{const p=(now-s)*1000;return p>off(s,c)&&p<off(s,c)+140};
+  $('ch').innerHTML=[0,1,2,3].map(c=>{const o=off(s-1,c===2?3:c);return`<tr class="${Math.abs(o)>=TOL?'warn':''}"><td><i class="${beep(c)?'on':''}"></i>${c+1}</td><td>${ms(o)} ms</td><td>${ms(o*FPS/1000,2)}</td></tr>`}).join('');
+  const l=[];for(let k=1;k<Math.min(span,600);k++)l.push(off(s-k));const a=l.reduce((x,y)=>x+y)/l.length;
+  $('fig').innerHTML=[['Min',ms(Math.min(...l))+' ms'],['Average',ms(a)+' ms'],['Max',ms(Math.max(...l))+' ms'],['Jitter','0.2 ms'],['Between channels','6.2 ms'],['Tolerance','± 20 ms'],['Last out','05:41:12']].map(([k,x])=>`<div><dt>${k}</dt><dd>${x}</dd></div>`).join('')}
+ requestAnimationFrame(frame)}frame();
+</script></html>
