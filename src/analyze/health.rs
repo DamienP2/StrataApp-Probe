@@ -484,13 +484,15 @@ impl Ledger {
     }
 
     pub fn note_ts(&self, at: Instant, ts: &mut Value) {
-        let Some(c) = self.flows.get("ts") else {
-            return;
-        };
+        // Le relais du Core n'est pas compté (ni la première seconde) : pas de récent, le total lu.
+        let c = self.flows.get("ts").filter(|_| ts["original"] == true);
         for x in ts["checks"].as_array_mut().into_iter().flatten() {
-            let (r, t) = c.pair(at, x["id"].as_str().unwrap_or(""));
+            let id = x["id"].as_str().unwrap_or("");
+            let (r, t) = c.map_or((Value::Null, Value::Null), |c| c.pair(at, id));
             x["recent"] = r;
-            x["total"] = t;
+            if !t.is_null() {
+                x["total"] = t;
+            }
         }
     }
 
@@ -919,5 +921,16 @@ mod tests {
         l.zero(0);
         assert!(see(&mut l, &io("idle", 0, "2110-30")));
         assert!(!see(&mut l, &io("idle", 20, "2110-30")));
+    }
+
+    #[test]
+    fn relay_checks_always_carry_their_fields() {
+        let l = Ledger::default();
+        let mut ts = json!({ "connected": true, "original": false, "checks": [{ "id": "sync", "priority": 1, "total": 3 }] });
+        l.note_ts(Instant::now(), &mut ts);
+        assert_eq!(
+            ts["checks"][0],
+            json!({ "id": "sync", "priority": 1, "total": 3, "recent": null })
+        );
     }
 }

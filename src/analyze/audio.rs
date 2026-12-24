@@ -320,6 +320,10 @@ impl Meter {
         }
     }
 
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
     /// Les canaux mesurés (sonie, crête vraie, spectre, goniomètre), 0 = le premier.
     pub fn group(&self) -> &[usize] {
         &self.group

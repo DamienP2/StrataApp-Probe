@@ -85,13 +85,13 @@ export function SignalSections({ svc }: { svc: Service }) {
   const s = st?.stream;
   const input: Item[] = [];
   if (r) {
-    input.push(['State', r.state], ['Format', r.format ?? null], ['Pictures/s', fmt(r.fps, 2)], ['Received', r.frames.toLocaleString()], count('Repeated', r.recent?.repeated, r.total?.repeated), ['Channels', r.channels ? String(r.channels) : null], ['Error', r.error ?? null, r.error ? 'bad' : undefined]);
+    input.push(['State', r.state], ['Format', r.format ?? null], ['Pictures/s', fmt(r.fps, 2)], ['Received', fmt(r.frames, 0)], count('Repeated', r.recent?.repeated, r.total?.repeated), ['Channels', r.channels ? String(r.channels) : null], ['Error', r.error ?? null, r.error ? 'bad' : undefined]);
   } else if (s) {
     input.push(
       ['State', s.state],
       ['Format', s.format ?? null],
       ['Pictures/s', fmt(s.fps, 2)],
-      ['Received', s.frames.toLocaleString()],
+      ['Received', fmt(s.frames, 0)],
       count('Repeated', s.recent?.repeated, s.total?.repeated),
       count('Dropped', s.recent?.dropped, s.total?.dropped),
       ['Buffer', `${s.bufferMs} ms`],

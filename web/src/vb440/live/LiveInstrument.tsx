@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode }
 import { ChevronDown, RotateCcw } from 'lucide-react';
 import { Segmented, SubTabs, openContextMenu, t } from '@strata/ui';
 import { usePoll } from '../../poll';
+import { Guard } from '../../Guard';
 import { useLive } from '../../probe/live';
 import { useGrade } from '../../probe/grade';
 import { TransportTab, gravityOf, toneOf, type Gravity } from '../../probe/health';
@@ -219,12 +220,14 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
               {mode === 'replay' && player ? player.rec.label : srcIn ? nameOf(src) : t('No source')}
               <ChevronDown size={15} />
             </button>
-            <Segmented<Path>
-              className="vb-legs"
-              value={path}
-              onChange={setPaths}
-              options={(['Auto', 'Primary', 'Secondary'] as Path[]).map((p) => ({ value: p, label: p, disabled: !svc.redundant && p !== 'Primary' }))}
-            />
+            <span title={svc.redundant ? t('State of each path; the picture is both paths merged') : undefined}>
+              <Segmented<Path>
+                className="vb-legs"
+                value={path}
+                onChange={setPaths}
+                options={(['Auto', 'Primary', 'Secondary'] as Path[]).map((p) => ({ value: p, label: p, disabled: !svc.redundant && p !== 'Primary' }))}
+              />
+            </span>
             {live && (
               <button type="button" className="vb-zero" title={t('Reset')} aria-label={t('Reset')} onClick={() => zero(src.key)}>
                 <RotateCcw size={14} />
@@ -255,7 +258,9 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
               zebraOff="Zebra: not on the LIVE preview"
             />
           </aside>
-          <main className="vb-right">{body}</main>
+          <main className="vb-right">
+            <Guard key={`${svc.id}/${tab}`}>{body}</Guard>
+          </main>
         </div>
         {bar}
       </div>

@@ -9,6 +9,7 @@ import { openContextMenu } from '@strata/ui';
 import type { Service } from '../demo';
 import { T0, useCanvas } from '../sim';
 import { sessionOf, synth, type Group } from './demo-audio';
+import { livePcm } from '../live/pcm';
 import { alpha, pal } from './paint';
 
 export type RoomMode = 'rms' | 'peak';
@@ -241,8 +242,10 @@ function drawGonio(ctx: CanvasRenderingContext2D, p: P, svc: Service, g: Group, 
   // Les 40 dernières ms de la paire (le même PCM que les mesures).
   const n = 1920;
   const n0 = Math.floor((now - T0) * 48) - n;
-  const a = synth(svc, g.first + pair[0], n0, n);
-  const b = synth(svc, g.first + pair[1], n0, n);
+  const [ca, cb] = [g.first + pair[0], g.first + pair[1]];
+  // Une source réelle : son vrai son, lu tant qu'elle donne des niveaux.
+  const heard = !svc.live || Number.isFinite(s.level(ca, now).peak) || Number.isFinite(s.level(cb, now).peak);
+  const [a, b] = (svc.live ? heard && livePcm(svc.id.replace(/^live:/, ''), ca, cb, n) : [synth(svc, ca, n0, n), synth(svc, cb, n0, n)]) || [new Float32Array(n), new Float32Array(n)];
   let pk = 1e-6;
   for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(a[i]), Math.abs(b[i]));
   const gain = (R * 0.92) / Math.max(pk * 1.41, 0.02);

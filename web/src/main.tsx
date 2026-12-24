@@ -8,6 +8,7 @@ import { ContextMenuHost, DialogHost, Toasts, addTranslations, installEscape, in
 import { fr } from './fr';
 import { frProbe } from './fr-probe';
 import { App } from './App';
+import { Guard } from './Guard';
 
 addTranslations('fr', fr);
 addTranslations('fr', frProbe);
@@ -16,7 +17,9 @@ installEscape();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Guard>
+      <App />
+    </Guard>
     <Toasts />
     <DialogHost />
     <ContextMenuHost />

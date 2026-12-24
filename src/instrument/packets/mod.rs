@@ -569,7 +569,8 @@ impl Neighbors {
             self.ifaces.iter().map(|(n, i)| (*i, n.clone())).collect();
         while !self.stop.load(Ordering::Relaxed) && self.seen.lock().unwrap().elapsed() < IDLE {
             let locked = self.locked.load(Ordering::Relaxed);
-            let mut t = self.table.lock().unwrap();
+            // La table n'est prise que le temps d'un paquet : tenue pendant l'attente, elle serait
+            // reprise aussitôt et la page attendrait sa réponse des secondes durant.
             let res = r.poll(200, |p| {
                 let Some(u) = parse_udp(p.data) else { return };
                 if !matches!(u.dport, 319 | 320) {
@@ -584,7 +585,7 @@ impl Neighbors {
                     .get(&p.ifindex)
                     .cloned()
                     .unwrap_or_else(|| ifname(p.ifindex));
-                t.push(ptp::Rx {
+                self.table.lock().unwrap().push(ptp::Rx {
                     payload: &p.data[u.payload.min(p.data.len())..],
                     iface: &iface,
                     src_ip: u.src.to_string(),
@@ -592,7 +593,6 @@ impl Neighbors {
                     locked,
                 });
             });
-            drop(t);
             if let Err(e) = res {
                 *self.error.lock().unwrap() = Some(e);
                 std::thread::sleep(Duration::from_millis(500));

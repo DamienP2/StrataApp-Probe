@@ -68,6 +68,8 @@ struct Session {
     status: Mutex<Arc<Value>>,
     /// Le transport d'un flux réseau (MPEG-TS lu sur le relais du Core), chaque seconde.
     ts: Mutex<Value>,
+    /// Le son tel quel, pour les instruments dessinés par la page.
+    tap: Mutex<Tap>,
 }
 
 /// Ce qui reste d'une source quand son analyse s'arrête faute de regard : ses courbes, son journal
@@ -247,6 +249,7 @@ impl Analyzer {
             zeroed: AtomicBool::new(false),
             group: Mutex::new(None),
             cc: Default::default(),
+            tap: Default::default(),
             done: AtomicBool::new(false),
             memory: self.memory(&src.key),
             idle: AtomicBool::new(true),
@@ -905,6 +908,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                             heard_at = Some(Instant::now());
                         }
                         m.push(&chunk);
+                        s.tap.lock().unwrap().push(&chunk, m.channels());
                         programmes.iter_mut().for_each(|p| p.push(&chunk));
                         framer.push(p, &chunk, total, &mut |f| {
                             let mut q = s.frames.lock().unwrap();
@@ -1459,6 +1463,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/analyze/history", get(history_of))
         .route("/api/analyze/live.mp4", get(live_mp4))
         .route("/api/analyze/live.ws", get(live_ws))
+        .route("/api/analyze/audio.ws", get(audio_ws))
         .route("/api/analyze/captions", get(captions_of))
         .route("/api/analyze/solo", post(set_solo))
         .route("/api/analyze/overview", get(overview))
@@ -1992,6 +1997,108 @@ async fn serve_live(s: Arc<App>, q: Pick, mut ws: axum::extract::ws::WebSocket) 
     }
 }
 
+/// Les derniers échantillons d'une source, gardés seulement tant qu'une page les demande.
+#[derive(Default)]
+struct Tap {
+    until: Option<Instant>,
+    channels: usize,
+    /// Une seconde au plus, canaux entrelacés.
+    buf: std::collections::VecDeque<f32>,
+    /// Les instants reçus depuis le début (le dernier de `buf`).
+    end: u64,
+}
+
+impl Tap {
+    fn push(&mut self, pcm: &[f32], channels: usize) {
+        let ch = channels.max(1);
+        if self.channels != ch || self.until.is_none_or(|t| t < Instant::now()) {
+            self.buf.clear();
+            self.channels = ch;
+        }
+        self.end += (pcm.len() / ch) as u64;
+        if self.until.is_none_or(|t| t < Instant::now()) {
+            return;
+        }
+        self.buf.extend(pcm.iter().take(pcm.len() / ch * ch));
+        let extra = self.buf.len().saturating_sub(48_000 * ch);
+        self.buf.drain(..extra);
+    }
+
+    /// Deux canaux (0 = le premier) depuis l'instant `from` : float32 LE entrelacés, et la fin.
+    /// Un canal absent est muet.
+    fn since(&mut self, from: u64, pair: [usize; 2]) -> (Vec<u8>, u64) {
+        self.until = Some(Instant::now() + Duration::from_secs(2));
+        let ch = self.channels.max(1);
+        let have = (self.buf.len() / ch) as u64;
+        let n = self.end.saturating_sub(from).min(have) as usize;
+        let mut out = Vec::with_capacity(n * 8);
+        for i in have as usize - n..have as usize {
+            for c in pair {
+                let x = if c < ch { self.buf[i * ch + c] } else { 0.0 };
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        (out, self.end)
+    }
+}
+
+/// Le son mesuré d'une paire (`loud=1-2`), 25 fois par seconde : la page en dessine la phase.
+async fn audio_ws(
+    State(s): State<Arc<App>>,
+    _me: User,
+    Query(q): Query<Pick>,
+    ws: axum::extract::ws::WebSocketUpgrade,
+) -> ApiResult<impl IntoResponse> {
+    let c = channels_of(&q.loud);
+    let pair = [
+        c.first().copied().unwrap_or(0),
+        c.get(1).copied().unwrap_or(1),
+    ];
+    let s2 = s.clone();
+    let open = move || {
+        let src = find(&s2, &q.source)?;
+        Ok::<_, (StatusCode, String)>(s2.analyzer.session(src, mxl(&s2)?, s2.clone()))
+    };
+    // Vérifiée avant d'ouvrir ; redemandée ensuite (la source peut changer de format).
+    blocking(open.clone()).await??;
+    Ok(ws.on_upgrade(move |mut ws| async move {
+        use axum::extract::ws::Message;
+        let mut every = tokio::time::interval(Duration::from_millis(40));
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let (mut session, mut asked) = (None::<Arc<Session>>, Instant::now());
+        let mut from = 0;
+        loop {
+            tokio::select! {
+                _ = every.tick() => {}
+                m = ws.recv() => match m {
+                    Some(Ok(_)) => continue,
+                    _ => return,
+                },
+            }
+            if session.is_none() || asked.elapsed() > Duration::from_secs(1) {
+                asked = Instant::now();
+                let Ok(Ok(new)) = blocking(open.clone()).await else {
+                    return;
+                };
+                if session.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &new)) {
+                    from = 0;
+                }
+                session = Some(new);
+            }
+            let Some(live) = &session else { return };
+            let (pcm, end) = live.tap.lock().unwrap().since(from, pair);
+            from = end;
+            if pcm.is_empty() {
+                continue;
+            }
+            let sent = ws.send(Message::Binary(pcm.into()));
+            if !matches!(tokio::time::timeout(STUCK, sent).await, Ok(Ok(()))) {
+                return;
+            }
+        }
+    }))
+}
+
 /// Les canaux en solo d'une source (`solo=1,3`, vide : le mixage) : l'écoute change aussitôt.
 async fn set_solo(
     State(s): State<Arc<App>>,
@@ -2455,5 +2562,19 @@ mod tests {
         let (l, r) = listen_mix(&f, &[0, 3]);
         assert!((l - 0.1).abs() < 1e-6 && (r - 0.4).abs() < 1e-6);
         assert_eq!(listen_mix(&f, &[9]), (0.0, 0.0));
+    }
+
+    #[test]
+    fn tap_gives_a_pair_once_and_only_when_asked() {
+        let mut t = Tap::default();
+        t.push(&[0.1, 0.2, 0.3], 3);
+        assert_eq!(t.since(0, [0, 2]), (vec![], 1), "nobody asked yet");
+        t.push(&[0.1, 0.2, 0.3, 0.4, 0.5, 0.6], 3);
+        let bytes = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+        assert_eq!(t.since(1, [0, 2]), (bytes(&[0.1, 0.3, 0.4, 0.6]), 3));
+        assert_eq!(t.since(3, [0, 2]), (vec![], 3));
+        assert_eq!(t.since(2, [1, 9]).0, bytes(&[0.5, 0.0]));
+        t.push(&vec![0.0; 60_000], 1);
+        assert_eq!(t.since(0, [0, 1]).0.len(), 48_000 * 8, "one second at most");
     }
 }

@@ -203,7 +203,7 @@ export interface Transport {
   recentS?: number;
   programs?: { number: number; pmtPid: number; pcrPid?: number | null; service?: string | null; provider?: string | null; streams: { pid: number; type: number; codec: string; kind: string; lang?: string | null }[] }[];
   pids?: { pid: number; codec: string; kind: string; lang?: string | null; mbps: number; packets: number; cc: number; pcr: boolean; scrambled: boolean; missing: boolean }[];
-  checks?: { id: string; priority: number; total: number; recent: number; agoS?: number | null }[];
+  checks?: { id: string; priority: number; total: number; recent?: number | null; agoS?: number | null }[];
 }
 
 export interface Event {
@@ -718,7 +718,7 @@ export function SrtPanel({ link }: { link: SrtLink }) {
         </div>
         <div className="pr-kv mono">
           <span>{t('Packets received')}</span>
-          <b>{link.received.toLocaleString()}</b>
+          <b>{fmt(link.received, 0)}</b>
           <span>{t('Lost on the way')}</span>
           <b className={n('lost') ? 'a' : ''}>{count('lost')}</b>
           <span>{t('Sent again')}</span>
@@ -750,7 +750,7 @@ export function SrtPanel({ link }: { link: SrtLink }) {
 export function Count({ recent, total }: { recent: number; total?: number | null }) {
   return (
     <>
-      {recent.toLocaleString()}
+      {fmt(recent, 0)}
       {!!total && <small className="pb-tot" title={t('Total')}>{`/ ${total.toLocaleString()}`}</small>}
     </>
   );
@@ -785,8 +785,8 @@ export function TransportPanels({ ts }: { ts: Transport }) {
   const p2 = checks.filter((c) => c.priority === 2);
   // Priorité 1 : un avertissement (le relais du Core est un multiplex refait, il ne dit rien de la
   // source). Priorité 2 : une information.
-  const bad1 = ts.original !== false && p1.some((c) => c.recent > 0);
-  const bad2 = p2.some((c) => c.recent > 0);
+  const bad1 = ts.original !== false && p1.some((c) => (c.recent ?? 0) > 0);
+  const bad2 = p2.some((c) => (c.recent ?? 0) > 0);
   const total = ts.mbps ?? 0;
   const min = Math.round((ts.recentS ?? 300) / 60);
   const table = (rows: typeof checks, prio: number) => (
@@ -802,7 +802,8 @@ export function TransportPanels({ ts }: { ts: Transport }) {
       <tbody>
         {rows.map((c) => {
           const d = TS_CHECKS[c.id];
-          const cls = c.recent > 0 ? (prio === 1 && ts.original !== false ? 'a' : 'o') : 'g';
+          const recent = c.recent ?? 0;
+          const cls = recent > 0 ? (prio === 1 && ts.original !== false ? 'a' : 'o') : 'g';
           return (
             <tr key={c.id}>
               <td title={d ? t(d[2]) : undefined}>
@@ -811,8 +812,8 @@ export function TransportPanels({ ts }: { ts: Transport }) {
                   <span className="dim">{d?.[0]}</span> {d ? t(d[1]) : c.id}
                 </span>
               </td>
-              <td className={c.recent > 0 ? (cls === 'a' ? 'a' : '') : 'dim'}>{c.recent.toLocaleString()}</td>
-              <td className={c.total > 0 ? '' : 'dim'}>{c.total.toLocaleString()}</td>
+              <td className={recent > 0 ? (cls === 'a' ? 'a' : '') : 'dim'}>{fmt(c.recent, 0)}</td>
+              <td className={c.total > 0 ? '' : 'dim'}>{fmt(c.total, 0)}</td>
               <td className="dim">{agoText(c.agoS)}</td>
             </tr>
           );
@@ -911,8 +912,8 @@ export function TransportPanels({ ts }: { ts: Transport }) {
                       </span>
                       {`${fmt(share, 1)} %`}
                     </td>
-                    <td>{p.packets.toLocaleString()}</td>
-                    <td className={p.cc ? '' : 'dim'}>{p.cc.toLocaleString()}</td>
+                    <td>{fmt(p.packets, 0)}</td>
+                    <td className={p.cc ? '' : 'dim'}>{fmt(p.cc, 0)}</td>
                     <td className={p.pcr ? 'g' : 'dim'}>{p.pcr ? '●' : '—'}</td>
                     <td className={p.scrambled ? 'a' : 'dim'}>{p.scrambled ? t('yes') : '—'}</td>
                   </tr>

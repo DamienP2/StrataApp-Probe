@@ -1,5 +1,7 @@
 // Les textes propres à Probe (le reste vient des traductions reprises du Core, fr.ts).
 export const frProbe: Record<string, string> = {
+  'This view cannot be shown': 'Affichage impossible',
+  'State of each path; the picture is both paths merged': 'État de chaque chemin ; l’image réunit les deux',
   '+ Source': '+ Source',
   'AFD and bars (ST 2016-3)': 'AFD et barres (ST 2016-3)',
   'AV sync': 'Synchro AV',
