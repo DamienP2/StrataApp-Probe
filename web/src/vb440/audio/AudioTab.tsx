@@ -1,5 +1,5 @@
 // L'onglet Audio : Meters (R17, R18, R22), Dolby ED2 (R19, R21), S-ADM (R20). Adresse :
-// ?tab=audio&sub=meters|ed2|sadm|spectrum. Spectrum : phase et spectre (ancienne sonde).
+// ?tab=audio&sub=meters|ed2|sadm|spectrum.
 import { useState } from 'react';
 import { Empty, SubTabs } from '@strata/ui';
 import { AudioLines } from 'lucide-react';
@@ -11,7 +11,7 @@ import * as li from './listen';
 import { Ed2View } from './Ed2';
 import { MetersView } from './Meters';
 import { SadmView } from './Sadm';
-import { SpectrumView } from '../Signal';
+import { SpectrumView } from './Spectrum';
 import './audio.css';
 
 type ASub = 'meters' | 'ed2' | 'sadm' | 'spectrum';

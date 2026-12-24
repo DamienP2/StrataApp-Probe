@@ -7,10 +7,10 @@
 import type { MouseEvent } from 'react';
 import { openContextMenu } from '@strata/ui';
 import type { Service } from '../demo';
-import { T0, useCanvas } from '../sim';
-import { sessionOf, synth, type Group } from './demo-audio';
-import { livePcm } from '../live/pcm';
+import { useCanvas } from '../sim';
+import { sessionOf, type Group } from './demo-audio';
 import { alpha, pal } from './paint';
+import { pairPcm } from './pcm';
 
 export type RoomMode = 'rms' | 'peak';
 /** null : la pièce ; sinon une paire (indices dans le groupe) pour le goniomètre. */
@@ -241,11 +241,7 @@ function drawGonio(ctx: CanvasRenderingContext2D, p: P, svc: Service, g: Group, 
   ctx.fillText('S', cx + R + 12, cy);
   // Les 40 dernières ms de la paire (le même PCM que les mesures).
   const n = 1920;
-  const n0 = Math.floor((now - T0) * 48) - n;
-  const [ca, cb] = [g.first + pair[0], g.first + pair[1]];
-  // Une source réelle : son vrai son, lu tant qu'elle donne des niveaux.
-  const heard = !svc.live || Number.isFinite(s.level(ca, now).peak) || Number.isFinite(s.level(cb, now).peak);
-  const [a, b] = (svc.live ? heard && livePcm(svc.id.replace(/^live:/, ''), ca, cb, n) : [synth(svc, ca, n0, n), synth(svc, cb, n0, n)]) || [new Float32Array(n), new Float32Array(n)];
+  const [a, b] = pairPcm(svc, g.first + pair[0], g.first + pair[1], n, now) ?? [new Float32Array(n), new Float32Array(n)];
   let pk = 1e-6;
   for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(a[i]), Math.abs(b[i]));
   const gain = (R * 0.92) / Math.max(pk * 1.41, 0.02);

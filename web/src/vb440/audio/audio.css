@@ -1079,3 +1079,118 @@ button.au-q-l:hover {
     height: 420px;
   }
 }
+
+/* ---------- Spectrum ---------- */
+.au-sp {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 236px;
+  gap: 12px;
+  height: 100%;
+  min-height: 520px;
+  padding: 12px;
+}
+.au-sp-main,
+.au-sp-side {
+  display: grid;
+  min-height: 0;
+  background: var(--vb-row);
+  border: 1px solid var(--vb-line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.au-sp-main {
+  grid-template-rows: auto minmax(0, 1.25fr) 58px minmax(0, 1fr);
+}
+.au-sp-main canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border-top: 1px solid var(--vb-line);
+}
+.au-sp-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+}
+.au-sp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--vb-line);
+  border-radius: 8px;
+  background: none;
+  color: var(--vb-text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.au-sp-btn.on,
+.au-sp-btn[aria-haspopup] {
+  background: var(--vb-line);
+  color: var(--vb-text);
+}
+.au-sp-key {
+  margin-left: auto;
+  color: var(--vb-text-2);
+  white-space: nowrap;
+}
+.au-sp-key i {
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  margin: 0 3px 0 9px;
+  vertical-align: middle;
+  background: var(--vb-accent);
+}
+.au-sp-key i.r {
+  background: #e79bd3;
+}
+[data-theme='light'] .au-sp-key i.r {
+  background: #b0408a;
+}
+.au-sp-side {
+  align-content: start;
+}
+.au-sp-gonio {
+  display: flex;
+  flex-direction: column;
+  height: 262px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--vb-line);
+}
+.au-sp-side dl {
+  margin: 0;
+  padding: 4px 14px;
+}
+.au-sp-side dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+}
+.au-sp-side dl div + div {
+  border-top: 1px solid var(--vb-line);
+}
+.au-sp-side dt {
+  color: var(--vb-text-2);
+}
+.au-sp-side dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  .au-sp {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .au-sp {
+    flex-shrink: 0;
+    grid-template-rows: 560px max-content;
+  }
+}

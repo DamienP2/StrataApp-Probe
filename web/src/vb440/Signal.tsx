@@ -5,12 +5,11 @@
 //   en cours et suivant, tables DVB EIT).
 // - Network › History : la frise 1 h / 6 h / 24 h (image, son, AV, réseau, PTP), les courbes, le
 //   journal et son export CSV.
-// - Audio › Spectrum : la phase (goniomètre, corrélation) et le spectre en tiers d'octave.
 // - Ancillary › Data : les données lues par l'analyse (timecode ATC, CEA-608, AFD, SCTE 104, EIT).
 // En DEMO (la maquette) : les mêmes cases, vides.
 import { useContext, useState, type ReactNode } from 'react';
 import { usePoll } from '../poll';
-import { EpgCard, Phase, Spectrum, enc, epgTime, fmt, sgn, type History, type Source, type State } from '../probe/parts';
+import { EpgCard, enc, epgTime, fmt, sgn, type History, type Source, type State } from '../probe/parts';
 import { HistoryTab, durLong } from '../probe/health';
 import { LiveContext } from './live/context';
 import type { Service } from './demo';
@@ -191,19 +190,6 @@ export function HistoryView({ svc }: { svc: Service }) {
   return (
     <Legacy>
       <HistoryTab src={src} hist={live ? hist : null} range={range} setRange={setRange} />
-    </Legacy>
-  );
-}
-
-/** Audio › Spectrum : phase (goniomètre, corrélation) et spectre en tiers d'octave. */
-export function SpectrumView({ svc }: { svc: Service }) {
-  const { st } = useSource(svc);
-  return (
-    <Legacy>
-      <div className="pb-sig-row">
-        <Phase st={st} />
-        <Spectrum st={st} />
-      </div>
     </Legacy>
   );
 }
