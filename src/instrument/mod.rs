@@ -644,7 +644,10 @@ async fn start_capture(
     let s2 = s.clone();
     let job = blocking(move || {
         if s2.core.closed(&n.source) {
-            return Err((StatusCode::CONFLICT, "this input is off or disconnected in the Core".into()));
+            return Err((
+                StatusCode::CONFLICT,
+                "this input is off or disconnected in the Core".into(),
+            ));
         }
         let st = s2
             .core
