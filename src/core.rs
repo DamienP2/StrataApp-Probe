@@ -65,13 +65,18 @@ impl Now {
     pub fn cut(&self) -> bool {
         self.state == "off" && !self.disconnected
     }
+
+    /// Rien à y écouter : coupée dans le Core, ou débranchée par NMOS.
+    pub fn closed(&self) -> bool {
+        self.cut() || self.disconnected
+    }
 }
 
 impl SourceList {
-    /// Cette source (ou un seul de ses chemins) est coupée.
-    pub fn cut(&self, key: &str) -> bool {
+    /// Cette source (ou un seul de ses chemins) est coupée ou débranchée.
+    pub fn closed(&self, key: &str) -> bool {
         let (key, _) = crate::analyze::path::split(key);
-        self.now.get(key).is_some_and(Now::cut)
+        self.now.get(key).is_some_and(Now::closed)
     }
 }
 
@@ -239,9 +244,9 @@ impl Core {
         Ok(v)
     }
 
-    /// Coupée dans le Core, d'après sa liste ; sans réponse du Core, on ne le dit pas.
-    pub fn cut(&self, key: &str) -> bool {
-        self.sources().is_ok_and(|l| l.cut(key))
+    /// Coupée ou débranchée, d'après la liste du Core ; sans sa réponse, on ne le dit pas.
+    pub fn closed(&self, key: &str) -> bool {
+        self.sources().is_ok_and(|l| l.closed(key))
     }
 
     pub fn source(&self, key: &str) -> Result<Source, String> {
@@ -348,7 +353,8 @@ mod tests {
             (l.now["b"].state.as_str(), l.now["b"].protocol.as_str()),
             ("standby", "srt")
         );
-        assert!(l.cut("c") && l.cut("c~1") && !l.cut("d") && !l.cut("zz"));
+        assert!(l.closed("c") && l.closed("c~1") && l.closed("d") && l.closed("d~2"));
+        assert!(!l.closed("b") && !l.closed("zz"));
         assert!(l.now["c"].cut() && !l.now["d"].cut() && !l.now["b"].cut());
         assert_eq!(l.mxl.as_deref(), Some("/dev/shm/mxl"));
         // Réveillée : la même source, son analyse ne repart pas.

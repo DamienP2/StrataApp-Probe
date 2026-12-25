@@ -434,7 +434,7 @@ impl Instruments {
             return;
         }
         // Coupée dans le Core : plus rien n'est écouté sur le réseau pour elle.
-        if app.core.cut(key) {
+        if app.core.closed(key) {
             if let Some(m) = self.monitors.lock().unwrap().remove(key) {
                 m.stop();
             }
@@ -643,8 +643,8 @@ async fn start_capture(
 ) -> ApiResult<Json<Value>> {
     let s2 = s.clone();
     let job = blocking(move || {
-        if s2.core.cut(&n.source) {
-            return Err((StatusCode::CONFLICT, "this input is off in the Core".into()));
+        if s2.core.closed(&n.source) {
+            return Err((StatusCode::CONFLICT, "this input is off or disconnected in the Core".into()));
         }
         let st = s2
             .core

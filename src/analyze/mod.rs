@@ -158,12 +158,11 @@ pub fn alert_round(app: &Arc<App>, sent: &mut HashMap<String, String>, ours: &mu
     if set.core_alerts {
         if let (Some(mxl), Ok(list)) = (app.mxl(), app.core.sources()) {
             let t = now_ms();
-            // Une source coupée dans le Core n'est pas en défaut.
-            let cut = |k: &str| list.now.get(k).is_some_and(|n| n.cut());
+            // Une source coupée dans le Core, ou débranchée par NMOS, n'est pas en défaut.
             for src in list
                 .sources
                 .iter()
-                .filter(|s| set.alarms.contains(&s.key) && !cut(&s.key))
+                .filter(|s| set.alarms.contains(&s.key) && !list.closed(&s.key))
             {
                 let key = &src.key;
                 let session = app.analyzer.session(src.clone(), mxl.clone(), app.clone());
@@ -512,7 +511,7 @@ fn inactive(
     received: bool,
     since: Duration,
 ) -> bool {
-    if now.is_some_and(|n| n.cut() || n.disconnected)
+    if now.is_some_and(|n| n.closed())
         || status["source"]["disconnected"] == true
         || (src.way == "app" && !flowing)
     {
@@ -1167,7 +1166,7 @@ fn run(s: &Session, mxl: &Mxl, app: &App) {
                 starved_seen = None;
                 if src.way != "app" && !flowing {
                     // Elle repartira de rien.
-                    if received || now.is_some_and(|n| n.cut() || n.disconnected) {
+                    if received || now.is_some_and(|n| n.closed()) {
                         expected = at;
                     }
                     image.ever = false;

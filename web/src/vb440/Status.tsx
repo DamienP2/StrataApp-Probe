@@ -20,12 +20,12 @@ function format(svc: Service, e: Essence, f: Flow): string[] {
   return f.live ? ['ST 291', '–', f.transport.replace(/ Ancillary$/, '')] : ['ST 291', 'CEA-708', f.transport.replace(/ Ancillary$/, '')];
 }
 
-function PathCell({ f, now, cut }: { f: Flow | undefined; now: number; cut?: boolean }) {
+function PathCell({ f, now, cut }: { f: Flow | undefined; now: number; cut?: string }) {
   if (!f) return <td className="dim">–</td>;
   if (cut)
     return (
       <td title={`${f.ip}:${f.port}`}>
-        <Badge>{t('Off')}</Badge>
+        <Badge>{t(cut)}</Badge>
       </td>
     );
   const st = pathState(f, now);
@@ -97,7 +97,7 @@ export function StatusView({ svc, onEvents, extra }: { svc: Service; onEvents?: 
                   <PathCell f={p} now={now} cut={svc.live?.cut} />
                   {svc.redundant ? <PathCell f={s} now={now} cut={svc.live?.cut} /> : <td className="dim">–</td>}
                   <td>
-                    {svc.live?.cut ? <Badge>{t('Off')}</Badge> : <span className="vb-st-path">
+                    {svc.live?.cut ? <Badge>{t(svc.live.cut)}</Badge> : <span className="vb-st-path">
                       <Badge tone={tone === 'none' ? undefined : tone}>{out}</Badge>
                       <span className="dim">{pr.status}</span>
                     </span>}

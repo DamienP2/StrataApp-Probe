@@ -86,7 +86,7 @@ function Row({ svc, f, open, onToggle, paneW }: { svc: Service; f: Flow; open: b
           <Badge>{f.transport.replace(/^ST /, '').replace(/ .*$/, '')}</Badge>
         </span>
         <span className="vb-badge">
-          {svc.live?.cut ? <Badge>{t('Off')}</Badge> : <Badge tone={tone}>{tone === 'ok' ? 'OK' : 'Errors'}</Badge>}
+          {svc.live?.cut ? <Badge>{t(svc.live.cut)}</Badge> : <Badge tone={tone}>{tone === 'ok' ? 'OK' : 'Errors'}</Badge>}
         </span>
         <Spark f={f} paneW={paneW} />
         {open ? <ChevronDown className="chev" size={18} strokeWidth={2.2} /> : <ChevronRight className="chev" size={18} strokeWidth={2.2} />}

@@ -90,9 +90,9 @@ describe('health of a source', () => {
   });
 
   it('tells an input switched off from one NMOS disconnected', () => {
-    const cut = (off: boolean, st: State | null) => !!liveService({ src, snap: snap(T, c(0), null, c(0)), snaps: [], st, log: [], levels: [], now: T, off }).live!.cut;
+    const cut = (off: boolean, st: State | null) => liveService({ src, snap: snap(T, c(0), null, c(0)), snaps: [], st, log: [], levels: [], now: T, off }).live!.cut;
     const gone = { disconnected: true, alarms: [] } as unknown as State;
-    expect([cut(false, null), cut(true, null), cut(true, gone)]).toEqual([false, true, false]);
+    expect([cut(false, null), cut(true, null), cut(true, gone)]).toEqual([undefined, 'Off', 'Not connected']);
   });
 
   it('a loss made up by the other network is a warning, a real one an error', () => {
