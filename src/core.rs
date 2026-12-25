@@ -67,6 +67,14 @@ impl Now {
     }
 }
 
+impl SourceList {
+    /// Cette source (ou un seul de ses chemins) est coupée.
+    pub fn cut(&self, key: &str) -> bool {
+        let (key, _) = crate::analyze::path::split(key);
+        self.now.get(key).is_some_and(Now::cut)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SourceList {
     pub sources: Vec<Source>,
@@ -231,6 +239,11 @@ impl Core {
         Ok(v)
     }
 
+    /// Coupée dans le Core, d'après sa liste ; sans réponse du Core, on ne le dit pas.
+    pub fn cut(&self, key: &str) -> bool {
+        self.sources().is_ok_and(|l| l.cut(key))
+    }
+
     pub fn source(&self, key: &str) -> Result<Source, String> {
         self.sources()?
             .sources
@@ -335,6 +348,7 @@ mod tests {
             (l.now["b"].state.as_str(), l.now["b"].protocol.as_str()),
             ("standby", "srt")
         );
+        assert!(l.cut("c") && l.cut("c~1") && !l.cut("d") && !l.cut("zz"));
         assert!(l.now["c"].cut() && !l.now["d"].cut() && !l.now["b"].cut());
         assert_eq!(l.mxl.as_deref(), Some("/dev/shm/mxl"));
         // Réveillée : la même source, son analyse ne repart pas.

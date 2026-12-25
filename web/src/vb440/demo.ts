@@ -90,6 +90,8 @@ export interface FlowLive {
 export interface SvcLive {
   /** Coupée dans le Core : rien n'est reçu, aucun point vert. */
   off?: boolean;
+  /** Coupée par son interrupteur (pas débranchée par NMOS) : Probe n'écoute plus ses flux. */
+  cut?: boolean;
   meter(ch: number, t: number): { level: number; hold: number };
   events(t: number): LogEvent[];
   /** La sortie reconstruite d'une essence a perdu des paquets dans [t0, t1). */

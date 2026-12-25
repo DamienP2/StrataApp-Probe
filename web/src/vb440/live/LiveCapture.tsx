@@ -3,7 +3,7 @@
 // téléchargement du fichier, suppression ; ce que chaque capture a mesuré sur ses paquets.
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, HardDriveDownload, Square, Trash2 } from 'lucide-react';
-import { Badge } from '@strata/ui';
+import { Badge, t } from '@strata/ui';
 import { api } from '../../api';
 import { usePoll } from '../../poll';
 import { flowBps, flowPps, fmtBps, fmtPps, type Service } from '../demo';
@@ -130,7 +130,7 @@ export function LiveCapture({ svc, cap }: { svc: Service; cap: Cap }) {
   const chosen = rows.filter((r) => sel.includes(r.id));
   const running = jobs?.jobs.some((j) => j.state === 'armed' || j.state === 'capturing' || j.state === 'writing');
   const off = cap.status !== 'available' ? (cap.reason ?? 'Unavailable') : null;
-  const err = running ? 'A capture is already running' : validate(opts, chosen.map((r) => ({ video: r.flow.essence === 'video' })));
+  const err = svc.live?.cut ? t('Off') : running ? 'A capture is already running' : validate(opts, chosen.map((r) => ({ video: r.flow.essence === 'video' })));
   const all = rows.length > 0 && chosen.length === rows.length;
   const some = chosen.length > 0 && !all;
   const toggle = (id: string, on: boolean) => setSel(on ? [...sel.filter((x) => x !== id), id] : sel.filter((x) => x !== id));

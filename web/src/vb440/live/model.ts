@@ -327,6 +327,7 @@ export function liveService(i: LiveInput): Service {
     momentary: loud?.momentary ?? null, shortTerm: loud?.shortTerm ?? null, integrated: loud?.integrated ?? null, lra: loud?.lra ?? null, truePeak: loud?.truePeak ?? null, phase: st?.audio?.phase ?? null, programmes: st?.audio?.programmes ?? [] });
   const svcLive: SvcLive = {
     off: i.off,
+    cut: i.off && !st?.disconnected,
     session(now) {
       return new LiveSession(svc, now, () => sounds.get(id) ?? null);
     },

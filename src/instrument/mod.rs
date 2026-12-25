@@ -433,6 +433,13 @@ impl Instruments {
         if !packets::raw_ok() {
             return;
         }
+        // Coupée dans le Core : plus rien n'est écouté sur le réseau pour elle.
+        if app.core.cut(key) {
+            if let Some(m) = self.monitors.lock().unwrap().remove(key) {
+                m.stop();
+            }
+            return;
+        }
         let shared = app.core.shared().ok();
         let cfg = packets::config_of(st, video_fmt(app, key), shared.as_deref());
         let m = {
@@ -636,6 +643,9 @@ async fn start_capture(
 ) -> ApiResult<Json<Value>> {
     let s2 = s.clone();
     let job = blocking(move || {
+        if s2.core.cut(&n.source) {
+            return Err((StatusCode::CONFLICT, "this input is off in the Core".into()));
+        }
         let st = s2
             .core
             .status(&n.source)

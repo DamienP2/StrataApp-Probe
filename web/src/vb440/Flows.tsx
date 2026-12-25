@@ -3,7 +3,7 @@
 // mesures. Un tiret « – » quand une mesure n'existe pas, jamais 0 à sa place.
 import { useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { Badge } from '@strata/ui';
+import { Badge, t } from '@strata/ui';
 import { flowTone, measures, type Flow, type Service } from './demo';
 import { drawIatDrops, drawPacketIat, drawSpark, readGeo, type Geo } from './charts';
 import { Layer, Pace } from './scroll';
@@ -86,7 +86,7 @@ function Row({ svc, f, open, onToggle, paneW }: { svc: Service; f: Flow; open: b
           <Badge>{f.transport.replace(/^ST /, '').replace(/ .*$/, '')}</Badge>
         </span>
         <span className="vb-badge">
-          <Badge tone={tone}>{tone === 'ok' ? 'OK' : 'Errors'}</Badge>
+          {svc.live?.cut ? <Badge>{t('Off')}</Badge> : <Badge tone={tone}>{tone === 'ok' ? 'OK' : 'Errors'}</Badge>}
         </span>
         <Spark f={f} paneW={paneW} />
         {open ? <ChevronDown className="chev" size={18} strokeWidth={2.2} /> : <ChevronRight className="chev" size={18} strokeWidth={2.2} />}

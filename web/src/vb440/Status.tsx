@@ -3,7 +3,7 @@
 // DEMO que les autres vues (une perte ou une coupure y apparaît au même instant).
 import type { ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { Badge } from '@strata/ui';
+import { Badge, t } from '@strata/ui';
 import { GAMUT_LABEL, TRANSFER_LABEL, essenceTone, flowBps, fmtBps, logTone, type Essence, type Flow, type Service } from './demo';
 import { alarmsOf, gms, ifaces, dateTime, fmtNs, journalOf, pair, pathState, protection, ptpAt, ptpDelayNs, ptpOffsetNs } from './demo-net';
 import { hhmmss, useNow } from './sim';
@@ -20,8 +20,14 @@ function format(svc: Service, e: Essence, f: Flow): string[] {
   return f.live ? ['ST 291', '–', f.transport.replace(/ Ancillary$/, '')] : ['ST 291', 'CEA-708', f.transport.replace(/ Ancillary$/, '')];
 }
 
-function PathCell({ f, now }: { f: Flow | undefined; now: number }) {
+function PathCell({ f, now, cut }: { f: Flow | undefined; now: number; cut?: boolean }) {
   if (!f) return <td className="dim">–</td>;
+  if (cut)
+    return (
+      <td title={`${f.ip}:${f.port}`}>
+        <Badge>{t('Off')}</Badge>
+      </td>
+    );
   const st = pathState(f, now);
   const bps = st === 'No signal' ? null : flowBps(f, now);
   return (
@@ -88,13 +94,13 @@ export function StatusView({ svc, onEvents, extra }: { svc: Service; onEvents?: 
                       </span>
                     ))}
                   </td>
-                  <PathCell f={p} now={now} />
-                  {svc.redundant ? <PathCell f={s} now={now} /> : <td className="dim">–</td>}
+                  <PathCell f={p} now={now} cut={svc.live?.cut} />
+                  {svc.redundant ? <PathCell f={s} now={now} cut={svc.live?.cut} /> : <td className="dim">–</td>}
                   <td>
-                    <span className="vb-st-path">
+                    {svc.live?.cut ? <Badge>{t('Off')}</Badge> : <span className="vb-st-path">
                       <Badge tone={tone === 'none' ? undefined : tone}>{out}</Badge>
                       <span className="dim">{pr.status}</span>
-                    </span>
+                    </span>}
                   </td>
                 </tr>
               );
