@@ -84,6 +84,11 @@ describe('health of a source', () => {
     expect(at('down')).toEqual([true, true, 'No signal', 'bad', 'bad']);
   });
 
+  it('shows no light for an input switched off in the Core, even with packets on the network', () => {
+    const at = (off: boolean) => essenceTone(liveService({ src, snap: snap(T, c(0), null, c(0)), snaps: [], st: null, log: [], levels: [], now: T, off }), 'video', 'Primary', T);
+    expect([at(false), at(true)]).toEqual(['ok', 'none']);
+  });
+
   it('a loss made up by the other network is a warning, a real one an error', () => {
     const tone = (s: Snap, st?: State) => {
       const v = service(s, st);

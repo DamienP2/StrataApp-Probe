@@ -134,6 +134,8 @@ export interface LiveInput {
   pk?: PacketsSnap | null;
   ess?: EssencesSnap | null;
   widgets?: WidgetService[] | null;
+  /** Coupée dans le Core. */
+  off?: boolean;
   /** Le type de la source (SDI, NDI, SRT…), comme la barre du bas le dit. */
   type?: string;
 }
@@ -324,6 +326,7 @@ export function liveService(i: LiveInput): Service {
     },
     momentary: loud?.momentary ?? null, shortTerm: loud?.shortTerm ?? null, integrated: loud?.integrated ?? null, lra: loud?.lra ?? null, truePeak: loud?.truePeak ?? null, phase: st?.audio?.phase ?? null, programmes: st?.audio?.programmes ?? [] });
   const svcLive: SvcLive = {
+    off: i.off,
     session(now) {
       return new LiveSession(svc, now, () => sounds.get(id) ?? null);
     },

@@ -88,6 +88,8 @@ export interface FlowLive {
 
 /** Ce qu'une source réelle donne en plus de ses flux (son, journal, alarmes, image). */
 export interface SvcLive {
+  /** Coupée dans le Core : rien n'est reçu, aucun point vert. */
+  off?: boolean;
   meter(ch: number, t: number): { level: number; hold: number };
   events(t: number): LogEvent[];
   /** La sortie reconstruite d'une essence a perdu des paquets dans [t0, t1). */
@@ -490,6 +492,7 @@ export function flowTone(svc: Service, f: Flow, t: number, windowMs: number): 'o
 
 const RECENT = 2500;
 export function essenceTone(svc: Service, e: Essence, path: Path, t: number): Tone {
+  if (svc.live?.off) return 'none';
   const fl = svc.flows.filter((f) => f.essence === e);
   // Pas de flux IP (SDI, NDI, flux réseau) : ce que Probe mesure de l'image, du son, des données.
   if (!fl.length) return svc.live?.tone?.(e) ?? 'none';

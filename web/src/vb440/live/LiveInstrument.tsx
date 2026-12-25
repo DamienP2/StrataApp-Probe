@@ -158,9 +158,9 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
   const pk = live && packets.data?.source === src.key ? packets.data : null;
   const ess = live && essences.data?.source === src.key ? essences.data : null;
   const svc = useMemo(
-    () => liveService({ src, snap: ctx.snap, snaps: ctx.snaps, st, log, levels, played: st?.soundless ? undefined : played, now: ctx.end, pk, ess, widgets: widgetSvcs, type: srcIn ? badgeOf(src, types) : undefined }),
+    () => liveService({ src, snap: ctx.snap, snaps: ctx.snaps, st, log, levels, played: st?.soundless ? undefined : played, now: ctx.end, pk, ess, widgets: widgetSvcs, off: states?.[src.key] === 'off', type: srcIn ? badgeOf(src, types) : undefined }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [src, ctx.snap, ctx.snaps, st, log, levels, ctx.end, pk, ess, widgetSvcs, srcIn && badgeOf(src, types)],
+    [src, ctx.snap, ctx.snaps, st, log, levels, ctx.end, pk, ess, widgetSvcs, states?.[src.key] === 'off', srcIn && badgeOf(src, types)],
   );
   useEffect(() => provideFrames(svc.id, (w) => grabVideo(video.current, w)), [svc.id]);
   const path: Path = svc.redundant ? paths : 'Primary';
