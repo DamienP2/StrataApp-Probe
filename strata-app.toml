@@ -12,8 +12,11 @@ core = ">=0.5.175, <1"
 [run]
 command = "bin/strata-probe"
 
-# Pas d'[inputs] : toutes les sources du Core se choisissent dans Probe. Sa seule sortie, la mire du
-# générateur, se relie dans Flux › Routage.
+# Les sources analysées se choisissent dans Probe. Dans Flux › Routage : le générateur, sa mire (OUT)
+# et le retour qu'il mesure (IN, le même réglage que dans Générateur).
+[inputs]
+path = "/strata/inputs"
+
 [outputs]
 name = "Générateur"
 channels = "/strata/outputs"

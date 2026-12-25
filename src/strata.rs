@@ -116,7 +116,7 @@ fn caps_section(p: &crate::caps::CapabilityProfile, fr: bool) -> Value {
     })
 }
 
-fn speaks_french(me: &User) -> bool {
+pub fn speaks_french(me: &User) -> bool {
     me.lang.is_empty() || me.lang.starts_with("fr")
 }
 

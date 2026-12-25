@@ -137,7 +137,19 @@ async function until(f, ms = 8000) {
       ok('generator: the return is kept', await until(async () => !(await g.isDisabled('.gn-go'))));
       await g.context().close();
     }
-    ok('no longer an input of the Core', !((await (await fetch(`${base}/strata/inputs`)).text()).includes('"inputs"')));
+    {
+      const inputs = async () => (await (await fetch(`${base}/strata/inputs`)).json()).inputs;
+      const put = (id, source) => fetch(`${base}/strata/inputs/${id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source }) });
+      const gen = async () => (await (await fetch(`${base}/api/generator`)).json()).source;
+      const one = await inputs();
+      ok('the return is the only input in the Core', one.length === 1 && one[0].id === 'return' && one[0].monitor && one[0].source === '2110in/cam1', JSON.stringify(one));
+      ok('the Core changes the return', (await put('return', 'sdi/1/1')).status === 204 && (await gen()) === 'sdi/1/1' && (await inputs())[0].source === 'sdi/1/1');
+      ok('the Core unplugs it', (await put('return', '')).status === 204 && (await gen()) === '' && (await inputs())[0].source === '');
+      ok('no other input', (await put('x', 'sdi/1/1')).status === 404);
+      await put('return', 'gone/1');
+      ok('a source gone from the Core is no input', (await inputs())[0].source === '');
+      await put('return', '2110in/cam1');
+    }
     await fetch(`${base}/api/analyze/overview`);
     ok('listing wakes nothing', core.reads().length === 0, core.reads().join());
     const types = (await (await fetch(`${base}/api/sources`)).json()).types;

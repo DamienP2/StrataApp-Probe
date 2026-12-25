@@ -713,25 +713,20 @@ impl Generator {
         };
         let (r, m) = (run.clone(), mxl.clone());
         spawn("gen-send", Box::new(move || send(&r, &m, video)))?;
-        let (r, a, key) = (run.clone(), app.clone(), back.to_string());
+        let (r, a) = (run.clone(), app.clone());
         spawn(
             "gen-watch",
             Box::new(move || {
-                watch(&r, &a, &key);
+                watch(&r, &a);
                 Ok(())
             }),
         )?;
-        let (r, rep, a, key) = (
-            run.clone(),
-            self.report.clone(),
-            app.clone(),
-            back.to_string(),
-        );
+        let (r, rep, a) = (run.clone(), self.report.clone(), app.clone());
         spawn(
             "gen-back",
             Box::new(move || {
                 while !r.stop.load(Ordering::Relaxed) {
-                    let key = back_of(&a, &key);
+                    let key = a.settings().generator_return;
                     receive(&r, &rep, &mxl, video, &key, &a);
                 }
                 Ok(())
@@ -903,24 +898,14 @@ fn send(run: &Run, mxl: &Mxl, video: Video) -> Result<(), String> {
     Ok(())
 }
 
-/// La source du retour : celle choisie, sinon celle du départ de l'essai.
-fn back_of(app: &App, first: &str) -> String {
-    let k = app.settings().generator_return;
-    if k.is_empty() {
-        first.into()
-    } else {
-        k
-    }
-}
-
 /// Interroge le Core chaque seconde, à part : il peut répondre tard, et la lecture du retour ne
 /// l'attend jamais. Garde reçue une source à la demande, revoit la source, et dit d'où viennent
 /// les défauts que le Core compte.
-fn watch(run: &Run, app: &App, first: &str) {
+fn watch(run: &Run, app: &App) {
     let mut before: std::collections::HashMap<String, [u64; 2]> = Default::default();
     let mut rises: Vec<Rise> = Vec::new();
     while !run.stop.load(Ordering::Relaxed) {
-        let key = back_of(app, first);
+        let key = app.settings().generator_return;
         if let Ok(s) = app.core.source(&key) {
             *run.back.lock().unwrap() = Some(s);
         }
@@ -928,7 +913,8 @@ fn watch(run: &Run, app: &App, first: &str) {
             let o = app.generator.outputs.lock().unwrap();
             o.iter().filter_map(|o| o.2.clone()).collect()
         };
-        let asked = outs.iter().map(|k| (k, "out")).chain([(&key, "back")]);
+        let back = (!key.is_empty()).then_some((&key, "back"));
+        let asked = outs.iter().map(|k| (k, "out")).chain(back);
         let mut read = !outs.is_empty();
         for (k, from) in asked {
             let Some(n) = app.core.status(k).ok().and_then(|s| faults(&s)) else {
@@ -969,6 +955,10 @@ const SETTLE: Duration = Duration::from_secs(1);
 fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str, app: &App) {
     let nap = || std::thread::sleep(Duration::from_millis(200));
     let Ok(src) = app.core.source(key) else {
+        // Retour débranché (ici ou dans le Routage).
+        if key.is_empty() {
+            absent(report);
+        }
         nap();
         return;
     };
@@ -1015,7 +1005,7 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
         if looked.elapsed() >= Duration::from_secs(1) {
             looked = Instant::now();
             let chosen = app.settings().generator_return;
-            if (!chosen.is_empty() && chosen != key)
+            if chosen != key
                 || !mxl.is_active(id)
                 || mxl.stale(id, r.stamp)
                 || run
@@ -1278,6 +1268,8 @@ fn listen(ears: &mut [Ear], marks: &mut VecDeque<u64>, report: &Mutex<Report>, n
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/strata/outputs", get(channels))
+        .route("/strata/inputs", get(inputs))
+        .route("/strata/inputs/{id}", axum::routing::put(set_input))
         .route("/api/generator", get(state).post(change))
 }
 
@@ -1286,6 +1278,64 @@ async fn channels() -> Json<Value> {
     Json(
         json!({ "channels": [{ "id": CHANNEL, "name": "Test", "many": true, "outputs": [], "flow": FLOW }] }),
     )
+}
+
+/// L'entrée du générateur dans Flux › Routage : le retour qu'il mesure, le même réglage que dans
+/// Générateur. Une source supprimée du Core n'y est plus. `monitor` : rien n'en repart, le retour
+/// peut donc venir d'un plugin que la mire alimente.
+const RETURN: &str = "return";
+
+async fn inputs(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
+    if !me.admin {
+        return Err((StatusCode::FORBIDDEN, "not allowed".into()));
+    }
+    let name = if crate::strata::speaks_french(&me) {
+        "Retour"
+    } else {
+        "Return"
+    };
+    let key = blocking(move || {
+        let k = s.settings().generator_return;
+        let gone = s
+            .core
+            .sources()
+            .is_ok_and(|l| !l.sources.iter().any(|x| x.key == k));
+        if gone {
+            String::new()
+        } else {
+            k
+        }
+    })
+    .await?;
+    Ok(Json(
+        json!({ "inputs": [{ "id": RETURN, "name": name, "source": key, "kinds": ["video"], "monitor": true }] }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct InputPut {
+    /// Vide : aucune.
+    #[serde(default)]
+    source: String,
+}
+
+async fn set_input(
+    State(s): State<Arc<App>>,
+    me: User,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(b): Json<InputPut>,
+) -> ApiResult<StatusCode> {
+    if !me.admin {
+        return Err((StatusCode::FORBIDDEN, "not allowed".into()));
+    }
+    if id != RETURN {
+        return Err((StatusCode::NOT_FOUND, "no such input".into()));
+    }
+    // Le Core vient de vérifier la source.
+    blocking(move || s.update_settings(|x| x.generator_return = b.source.trim().into()))
+        .await?
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn state(State(s): State<Arc<App>>, _me: User) -> Json<Value> {
