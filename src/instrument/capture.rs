@@ -652,7 +652,7 @@ fn finish(seen: &[FlowSeen]) -> Vec<FlowSeen> {
             s.late = s.seq.late;
             s.duplicates = s.seq.duplicates;
             s.ssrc_changes = s.seq.ssrc_changes;
-            s.iat_avg_us = (s.iat_n > 0).then(|| s.iat_sum_ns as f64 / s.iat_n as f64 / 1e3);
+            s.iat_avg_us = (s.iat_n > 0).then_some(s.iat_sum_ns as f64 / s.iat_n as f64 / 1e3);
             s
         })
         .collect()

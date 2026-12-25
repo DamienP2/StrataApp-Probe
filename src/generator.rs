@@ -17,7 +17,13 @@ use std::{
 };
 use strata_mxl::{sync::Avail, v210_stride, Mxl, Video};
 
-use crate::{blocking, core::flow_of, media::format_name, user::User, ApiResult, App};
+use crate::{
+    blocking,
+    core::{flow_of, Source},
+    media::format_name,
+    user::User,
+    ApiResult, App,
+};
 
 /// Le canal de sortie, et le flux MXL qu'il écrit (son son : `<flux>/audio`).
 pub const CHANNEL: &str = "test";
@@ -399,6 +405,46 @@ struct Line {
     /// `found` (le défaut demandé ressort), `missed` (il ne ressort pas), `bad` (un défaut que
     /// personne n'a demandé), vide.
     mark: &'static str,
+    /// Où le Core l'a vu : `out` (à la sortie), `back` (à la réception du retour), vide (nulle
+    /// part : entre les deux, ou pas encore su).
+    from: &'static str,
+    seen: Instant,
+}
+
+/// Ce que les compteurs ST 2110 du Core viennent de montrer.
+struct Rise {
+    from: &'static str,
+    sound: bool,
+    at: Instant,
+}
+
+/// Les défauts comptés par le Core dans l'état d'une source : l'image, le son. Reçue : paquets
+/// jamais arrivés, images incomplètes, jetées ou sautées ; envoyée : contenu en retard, créneaux
+/// manqués, images jetées par l'envoi.
+fn faults(status: &Value) -> Option<[u64; 2]> {
+    let mut sum = [0; 2];
+    let flows = status["ip"]["flows"].as_array()?;
+    for f in flows {
+        let (io, sound) = (&f["io"], f["essence"] == "audio");
+        if f["essence"] == "data" {
+            continue;
+        }
+        let n = |v: &Value| v.as_u64().unwrap_or(0);
+        sum[sound as usize] += [
+            "unrecovered",
+            "incomplete",
+            "dropped",
+            "skipped",
+            "sourceLate",
+            "missedSlots",
+        ]
+        .iter()
+        .map(|k| n(&io[k]))
+        .sum::<u64>()
+            + n(&io["mtlTx"]["dropped"])
+            + n(&io["mtlTx"]["epochDrop"]);
+    }
+    Some(sum)
 }
 
 /// Un défaut vu au retour : depuis quand, et jusqu'à quand il tient sans être revu.
@@ -441,8 +487,27 @@ impl Report {
             at: jiff::Timestamp::now().as_millisecond(),
             code: code.into(),
             mark,
+            from: "",
+            seen: Instant::now(),
         });
         self.log.truncate(50);
+    }
+
+    /// Les compteurs du Core ont monté : les défauts vus au même moment viennent de là. Ils sont
+    /// lus jusqu'à cinq secondes après ; la sortie passe avant le retour, qu'elle entraîne.
+    fn blame(&mut self, rise: &Rise) {
+        for l in self.log.iter_mut().filter(|l| l.mark == "bad") {
+            let near = rise.at.saturating_duration_since(l.seen) < Duration::from_secs(5)
+                && l.seen.saturating_duration_since(rise.at) < Duration::from_secs(1);
+            let same = match l.code.as_str() {
+                "mute" => rise.sound,
+                "drop" | "order" | "freeze" | "fields" | "black" | "absent" => !rise.sound,
+                _ => false,
+            };
+            if near && same && l.from != "out" {
+                l.from = rise.from;
+            }
+        }
     }
 
     /// Un défaut est là (`on`) ; il tient encore `hold` après sa dernière vue.
@@ -509,14 +574,16 @@ struct Run {
     fault: Mutex<Option<&'static str>>,
     /// L'image `n` et l'instant de son départ.
     sent: Mutex<VecDeque<(u32, Instant)>>,
+    /// La source du retour, revue chaque seconde par [`watch`].
+    back: Mutex<Option<Source>>,
 }
 
 #[derive(Default)]
 pub struct Generator {
     run: Mutex<Option<Arc<Run>>>,
     report: Arc<Mutex<Report>>,
-    /// Les sorties reliées dans le Routage : leur nom et leur format.
-    outputs: Mutex<Vec<(String, String)>>,
+    /// Les sorties reliées dans le Routage : leur nom, leur format et leur source ST 2110.
+    outputs: Mutex<Vec<(String, String, Option<String>)>>,
 }
 
 fn parse_format(s: &str) -> Option<Video> {
@@ -595,6 +662,7 @@ impl Generator {
             stop: AtomicBool::new(false),
             fault: Mutex::new(None),
             sent: Mutex::default(),
+            back: Mutex::default(),
         });
         {
             let mut r = self.report.lock().unwrap();
@@ -622,6 +690,14 @@ impl Generator {
         };
         let (r, m) = (run.clone(), mxl.clone());
         spawn("gen-send", Box::new(move || send(&r, &m, video)))?;
+        let (r, a, key) = (run.clone(), app.clone(), back.to_string());
+        spawn(
+            "gen-watch",
+            Box::new(move || {
+                watch(&r, &a, &key);
+                Ok(())
+            }),
+        )?;
         let (r, rep, a, key) = (
             run.clone(),
             self.report.clone(),
@@ -632,14 +708,7 @@ impl Generator {
             "gen-back",
             Box::new(move || {
                 while !r.stop.load(Ordering::Relaxed) {
-                    let key = {
-                        let k = a.settings().generator_return;
-                        if k.is_empty() {
-                            key.clone()
-                        } else {
-                            k
-                        }
-                    };
+                    let key = back_of(&a, &key);
                     receive(&r, &rep, &mxl, video, &key, &a);
                 }
                 Ok(())
@@ -693,7 +762,7 @@ impl Generator {
             "colors": r.colors,
             "fields": r.fields,
             "format": r.format,
-            "log": r.log.iter().map(|l| json!({ "at": l.at, "code": l.code, "mark": l.mark })).collect::<Vec<_>>(),
+            "log": r.log.iter().map(|l| json!({ "at": l.at, "code": l.code, "mark": l.mark, "from": l.from })).collect::<Vec<_>>(),
         })
     }
 
@@ -711,6 +780,7 @@ impl Generator {
                 names.push((
                     d["name"].as_str().unwrap_or(id).to_string(),
                     d["format"].as_str().unwrap_or("").to_string(),
+                    id.strip_prefix("2110:").map(|g| format!("2110out/{g}")),
                 ));
                 (src != FLOW).then(|| app.core.feed_destination(id, Some(FLOW)))
             } else {
@@ -810,6 +880,59 @@ fn send(run: &Run, mxl: &Mxl, video: Video) -> Result<(), String> {
     Ok(())
 }
 
+/// La source du retour : celle choisie, sinon celle du départ de l'essai.
+fn back_of(app: &App, first: &str) -> String {
+    let k = app.settings().generator_return;
+    if k.is_empty() {
+        first.into()
+    } else {
+        k
+    }
+}
+
+/// Interroge le Core chaque seconde, à part : il peut répondre tard, et la lecture du retour ne
+/// l'attend jamais. Garde reçue une source à la demande, revoit la source, et dit d'où viennent
+/// les défauts que le Core compte.
+fn watch(run: &Run, app: &App, first: &str) {
+    let mut before: std::collections::HashMap<String, [u64; 2]> = Default::default();
+    let mut rises: Vec<Rise> = Vec::new();
+    while !run.stop.load(Ordering::Relaxed) {
+        let key = back_of(app, first);
+        if let Ok(s) = app.core.source(&key) {
+            *run.back.lock().unwrap() = Some(s);
+        }
+        let outs: Vec<String> = {
+            let o = app.generator.outputs.lock().unwrap();
+            o.iter().filter_map(|o| o.2.clone()).collect()
+        };
+        let asked = outs.iter().map(|k| (k, "out")).chain([(&key, "back")]);
+        for (k, from) in asked {
+            let Some(n) = app.core.status(k).ok().and_then(|s| faults(&s)) else {
+                continue;
+            };
+            if let Some(b) = before.insert(k.clone(), n) {
+                let at = Instant::now();
+                rises.extend((0..2).filter(|&i| n[i] > b[i]).map(|i| Rise {
+                    from,
+                    sound: i == 1,
+                    at,
+                }));
+            }
+        }
+        rises.retain(|r| r.at.elapsed() < Duration::from_secs(2));
+        {
+            let mut rep = app.generator.report.lock().unwrap();
+            rises.iter().for_each(|r| rep.blame(r));
+        }
+        for _ in 0..10 {
+            if run.stop.load(Ordering::Relaxed) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
 /// Le temps laissé à la chaîne pour se caler avant de la mesurer.
 const SETTLE: Duration = Duration::from_secs(1);
 
@@ -821,8 +944,6 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
         nap();
         return;
     };
-    // Demander son état garde reçue une source à la demande.
-    let _ = app.core.status(key);
     let Some(id) = src.video.as_deref().map(flow_of) else {
         nap();
         return;
@@ -858,18 +979,23 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
     let (mut dark, mut wrong) = (0u32, 0u32);
     let mut marks: VecDeque<u64> = VecDeque::new();
     ears.extend(ids.iter().filter_map(|i| Ear::open(mxl, *i)));
+    let mut turn = Instant::now();
     while !run.stop.load(Ordering::Relaxed) {
-        let now = Instant::now();
         // La source, revue chaque seconde ; son flux aussi (recréé par son écrivain).
         if looked.elapsed() >= Duration::from_secs(1) {
-            looked = now;
-            let _ = app.core.status(key);
+            looked = Instant::now();
             let chosen = app.settings().generator_return;
             if (!chosen.is_empty() && chosen != key)
                 || !mxl.is_active(id)
                 || mxl.stale(id, r.stamp)
-                || app.core.source(key).is_ok_and(|s| s != src)
+                || run
+                    .back
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|s| s.key == key && *s != src)
             {
+                nap();
                 return;
             }
             ears.retain(|e| mxl.is_active(e.id) && !mxl.stale(e.id, e.r.stamp));
@@ -881,6 +1007,10 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
             ears.sort_by_key(|e| ids.iter().position(|i| *i == e.id));
         }
         let head = r.head().unwrap_or(0);
+        // L'heure de ce qui vient d'arriver ; un tour qui a traîné ne mesure pas l'aller-retour.
+        let now = Instant::now();
+        let prompt =
+            now.duration_since(std::mem::replace(&mut turn, now)) < Duration::from_millis(20);
         while next + step - 1 <= head {
             match r.avail(next) {
                 Avail::NotYet => break,
@@ -913,6 +1043,12 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
                     .then(|| one == two && mark(0) && !mark(1));
                 (one.or(two), fields, s.dark(), s.bars())
             });
+            // Écrasée pendant sa lecture : ce qu'on y a lu n'est pas une image.
+            if matches!(r.avail(next), Avail::TooOld) {
+                next = head / step * step;
+                order.last = None;
+                continue;
+            }
             let grain = next;
             next += step;
             last_new = now;
@@ -941,21 +1077,21 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
             let fresh = order.last != Some(n);
             let s = order.see(n);
             // La première seconde, la sortie se cale sur sa source : rien n'est encore compté.
-            if !rep.locked && now.duration_since(*since.get_or_insert(now)) < SETTLE {
+            if now.duration_since(*since.get_or_insert(now)) < SETTLE {
                 continue;
             }
             rep.locked = true;
             rep.step(s);
-            if fresh && s != Step::Disordered {
+            if fresh && prompt && s != Step::Disordered {
                 let ms = now.duration_since(gone).as_secs_f64() * 1000.0;
                 (rep.trip_min, rep.trip_max) = match rep.trip {
                     Some(_) => (rep.trip_min.min(ms), rep.trip_max.max(ms)),
                     None => (ms, ms),
                 };
                 rep.trip = Some(rep.trip.map_or(ms, |t| t + (ms - t) * 0.1));
-                if n % per_second == 0 {
-                    marks.push_back(sample(grain));
-                }
+            }
+            if fresh && s != Step::Disordered && n % per_second == 0 {
+                marks.push_back(sample(grain));
             }
             let two = Duration::from_secs(2);
             let half = Duration::from_millis(500);
@@ -1297,6 +1433,38 @@ mod tests {
         r.note("mute", false, hold, now + hold);
         r.note("mute", true, hold, now + hold);
         assert_eq!(r.log[0].mark, "bad");
+    }
+
+    #[test]
+    fn the_core_says_where_a_fault_comes_from() {
+        let status = |v: u64, a: u64| {
+            json!({ "ip": { "flows": [
+                { "essence": "video", "io": { "incomplete": v, "mtlTx": { "epochDrop": 1 } } },
+                { "essence": "audio", "io": { "unrecovered": a } },
+                { "essence": "data", "io": { "unrecovered": 9 } },
+            ] } })
+        };
+        assert_eq!(faults(&status(3, 2)), Some([4, 2]));
+        assert_eq!(faults(&json!({ "ip": null })), None);
+        let mut r = Report::default();
+        r.say("drop", "bad");
+        r.say("mute", "bad");
+        r.say("black", "found");
+        let rise = |from, sound, late| Rise {
+            from,
+            sound,
+            at: Instant::now() + Duration::from_secs(late),
+        };
+        let from = |r: &Report| r.log.iter().map(|l| l.from).collect::<Vec<_>>();
+        r.blame(&rise("back", false, 9));
+        assert_eq!(from(&r), ["", "", ""], "too late to be the same one");
+        r.blame(&rise("back", false, 2));
+        assert_eq!(from(&r), ["", "", "back"]);
+        r.blame(&rise("out", false, 2));
+        r.blame(&rise("back", false, 2));
+        assert_eq!(from(&r), ["", "", "out"], "the output comes first");
+        r.blame(&rise("back", true, 1));
+        assert_eq!(from(&r), ["", "back", "out"]);
     }
 
     #[test]

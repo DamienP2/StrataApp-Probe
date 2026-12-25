@@ -38,7 +38,7 @@ export interface Gen {
   colors: boolean | null;
   fields: boolean | null;
   format: string | null;
-  log: { at: number; code: string; mark: '' | 'found' | 'missed' | 'bad' }[];
+  log: { at: number; code: string; mark: '' | 'found' | 'missed' | 'bad'; /** Où le Core l'a vu. */ from: '' | 'out' | 'back' }[];
 }
 
 const FAULTS: [string, string][] = [
@@ -186,7 +186,10 @@ export function GeneratorView({ sources, types, canEdit, tz }: { sources: Source
               {g.log.map((l, i) => (
                 <div key={`${l.at}-${g.log.length - i}`}>
                   <time>{time.format(l.at)}</time>
-                  <span>{t(EVENTS[l.code] ?? l.code)}</span>
+                  <span>
+                    {t(EVENTS[l.code] ?? l.code)}
+                    {l.from && ` · ${t(l.from === 'out' ? 'Output' : 'Return')}`}
+                  </span>
                   {l.mark && <em className={l.mark === 'found' ? 'ok' : 'bad'}>{t(MARKS[l.mark])}</em>}
                 </div>
               ))}
