@@ -38,7 +38,7 @@ export interface Gen {
   colors: boolean | null;
   fields: boolean | null;
   format: string | null;
-  log: { at: number; code: string; mark: '' | 'found' | 'missed' | 'bad'; /** Où le Core l'a vu. */ from: '' | 'out' | 'back' }[];
+  log: { at: number; code: string; mark: '' | 'found' | 'missed' | 'bad'; /** D'où il vient (`between` : ni la sortie ni le retour du Core). */ from: '' | 'out' | 'back' | 'between' }[];
 }
 
 const FAULTS: [string, string][] = [
@@ -56,9 +56,11 @@ const EVENTS: Record<string, string> = {
   stopped: 'Test stopped',
   absent: 'Pattern not received',
   order: 'Pictures out of order',
+  repeat: 'Repeated pictures',
   fields: 'Fields',
   colors: 'Levels or colours',
 };
+const FROM = { out: 'Output', back: 'Return', between: 'In between' };
 const MARKS = { found: 'Detected', missed: 'Not detected', bad: 'Fault' };
 
 /** La bande des images, qui défile à leur cadence entre deux lectures. */
@@ -188,7 +190,7 @@ export function GeneratorView({ sources, types, canEdit, tz }: { sources: Source
                   <time>{time.format(l.at)}</time>
                   <span>
                     {t(EVENTS[l.code] ?? l.code)}
-                    {l.from && ` · ${t(l.from === 'out' ? 'Output' : 'Return')}`}
+                    {l.from && ` · ${t(FROM[l.from])}`}
                   </span>
                   {l.mark && <em className={l.mark === 'found' ? 'ok' : 'bad'}>{t(MARKS[l.mark])}</em>}
                 </div>

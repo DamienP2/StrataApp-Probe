@@ -405,8 +405,8 @@ struct Line {
     /// `found` (le défaut demandé ressort), `missed` (il ne ressort pas), `bad` (un défaut que
     /// personne n'a demandé), vide.
     mark: &'static str,
-    /// Où le Core l'a vu : `out` (à la sortie), `back` (à la réception du retour), vide (nulle
-    /// part : entre les deux, ou pas encore su).
+    /// D'où il vient : `out` (la sortie du Core), `back` (la réception du retour), `between` (le Core
+    /// n'a rien compté ni à l'une ni à l'autre), vide (pas encore su, ou compteurs illisibles).
     from: &'static str,
     seen: Instant,
 }
@@ -501,11 +501,34 @@ impl Report {
                 && l.seen.saturating_duration_since(rise.at) < Duration::from_secs(1);
             let same = match l.code.as_str() {
                 "mute" => rise.sound,
-                "drop" | "order" | "freeze" | "fields" | "black" | "absent" => !rise.sound,
+                "drop" | "repeat" | "order" | "freeze" | "fields" | "black" | "absent" => {
+                    !rise.sound
+                }
                 _ => false,
             };
             if near && same && l.from != "out" {
                 l.from = rise.from;
+            }
+        }
+    }
+
+    /// Les compteurs du Core viennent d'être lus à la sortie et au retour. Un défaut qu'ils n'ont pas
+    /// montré à temps n'est ni de l'une ni de l'autre.
+    fn elsewhere(&mut self, now: Instant) {
+        let known = |c: &str| {
+            matches!(
+                c,
+                "mute" | "drop" | "repeat" | "order" | "freeze" | "fields" | "black" | "absent"
+            )
+        };
+        for l in self
+            .log
+            .iter_mut()
+            .filter(|l| l.mark == "bad" && l.from.is_empty())
+        {
+            let age = now.saturating_duration_since(l.seen);
+            if known(&l.code) && (Duration::from_secs(6)..Duration::from_secs(10)).contains(&age) {
+                l.from = "between";
             }
         }
     }
@@ -906,8 +929,10 @@ fn watch(run: &Run, app: &App, first: &str) {
             o.iter().filter_map(|o| o.2.clone()).collect()
         };
         let asked = outs.iter().map(|k| (k, "out")).chain([(&key, "back")]);
+        let mut read = !outs.is_empty();
         for (k, from) in asked {
             let Some(n) = app.core.status(k).ok().and_then(|s| faults(&s)) else {
+                read = false;
                 continue;
             };
             if let Some(b) = before.insert(k.clone(), n) {
@@ -923,6 +948,9 @@ fn watch(run: &Run, app: &App, first: &str) {
         {
             let mut rep = app.generator.report.lock().unwrap();
             rises.iter().for_each(|r| rep.blame(r));
+            if read {
+                rep.elsewhere(Instant::now());
+            }
         }
         for _ in 0..10 {
             if run.stop.load(Ordering::Relaxed) {
@@ -977,6 +1005,8 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
     // La première image de l'essai vue au retour.
     let mut since: Option<Instant> = None;
     let (mut dark, mut wrong) = (0u32, 0u32);
+    // Une place vide dans le retour : le Core n'y a pas reçu d'image.
+    let mut hole: Option<Rise> = None;
     let mut marks: VecDeque<u64> = VecDeque::new();
     ears.extend(ids.iter().filter_map(|i| Ear::open(mxl, *i)));
     let mut turn = Instant::now();
@@ -1022,6 +1052,11 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
                 }
                 Avail::Missing => {
                     next += step;
+                    hole = Some(Rise {
+                        from: "back",
+                        sound: false,
+                        at: now,
+                    });
                     continue;
                 }
                 Avail::Ready => {}
@@ -1099,7 +1134,11 @@ fn receive(run: &Run, report: &Mutex<Report>, mxl: &Mxl, sent: Video, key: &str,
             rep.note("drop", matches!(s, Step::Lost(_)), two, now);
             rep.note("order", s == Step::Disordered, two, now);
             let stuck = s == Step::Repeated && order.same >= order.repeat + 3;
+            rep.note("repeat", s == Step::Repeated, two, now);
             rep.note("freeze", stuck, half, now);
+            if let Some(h) = hole.take() {
+                rep.blame(&h);
+            }
             if fields.is_some() {
                 rep.fields = fields;
                 rep.note("fields", fields == Some(false), two, now);
@@ -1465,6 +1504,32 @@ mod tests {
         assert_eq!(from(&r), ["", "", "out"], "the output comes first");
         r.blame(&rise("back", true, 1));
         assert_eq!(from(&r), ["", "back", "out"]);
+    }
+
+    #[test]
+    fn a_fault_the_core_did_not_count_is_between() {
+        let mut r = Report::default();
+        r.say("drop", "bad");
+        r.say("swap", "bad");
+        r.say("mute", "found");
+        r.say("repeat", "bad");
+        r.log[0].from = "back";
+        let from = |r: &Report| r.log.iter().map(|l| l.from).collect::<Vec<_>>();
+        let after = |s| Instant::now() + Duration::from_secs(s);
+        r.elsewhere(after(3));
+        assert_eq!(
+            from(&r),
+            ["back", "", "", ""],
+            "the counters may still tell"
+        );
+        r.elsewhere(after(30));
+        assert_eq!(
+            from(&r),
+            ["back", "", "", ""],
+            "not read at the time: unknown"
+        );
+        r.elsewhere(after(7));
+        assert_eq!(from(&r), ["back", "", "", "between"]);
     }
 
     #[test]

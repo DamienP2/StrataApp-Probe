@@ -1518,6 +1518,7 @@ export const fr: Record<string, string> = {
   'Generator': 'Générateur',
   'From': 'Départ',
   'Return': 'Retour',
+  'In between': 'Entre les deux',
   'Start': 'Démarrer',
   'Faults': 'Défauts',
   'Lost pictures': 'Images perdues',
