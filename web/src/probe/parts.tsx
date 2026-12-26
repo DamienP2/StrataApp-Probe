@@ -408,7 +408,7 @@ type Levels = { peak: number; rms: number }[];
  *  (index MXL tiré du temps du lecteur et de l'horloge du flux donnée par le Core). Crête : cette
  *  tranche et la précédente ; RMS : les 300 dernières ms. Null : pas d'horloge (pas de son dans le
  *  flux, lecture arrêtée). Rend une fonction, lue par les vumètres à chaque image sans rendu. */
-export function usePlayedLevels(video: React.RefObject<HTMLVideoElement | null>, st: Pick<State, 'frames' | 'clock'> | null, on: boolean): () => Levels | null {
+export function usePlayedLevels(video: { readonly current: { readonly currentTime: number } | null }, st: Pick<State, 'frames' | 'clock'> | null, on: boolean): () => Levels | null {
   const buf = useRef<Frame[]>([]);
   const clock = useRef<[number, number][]>([]);
   const playing = useRef(on);

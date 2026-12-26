@@ -10,6 +10,7 @@ import { Segmented, SubTabs, openContextMenu, t } from '@strata/ui';
 import { usePoll } from '../../poll';
 import { Guard } from '../../Guard';
 import { useLive } from '../../probe/live';
+import { useSound } from '../../probe/sound';
 import { useGrade } from '../../probe/grade';
 import { TransportTab, gravityOf, toneOf, type Gravity } from '../../probe/health';
 import { previewText } from './preview';
@@ -149,9 +150,14 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
   const [paths, setPaths] = useState<Path>('Auto');
   const oneOk = capability('network.flows.iat', mode, runtime).status === 'available';
   const one = live && oneOk && flows.data?.source === src.key && flows.data.flows.some((f) => f.redundant) && paths !== 'Auto' ? (paths === 'Primary' ? '~1' : '~2') : '';
-  const liveMedia = useLive(video, live ? `/api/analyze/live.ws?source=${enc(src.key + one)}&w=1280` : null, { muted: !ls.on, volume: ls.dim ? 10 ** (dimDb / 20) : 1 });
+  const heard = { muted: !ls.on, volume: ls.dim ? 10 ** (dimDb / 20) : 1 };
+  // Une source de son seul s'écoute brute, sans l'attente du lecteur vidéo.
+  const picture = !!src.video || !src.audio.length;
+  const liveSound = useSound(live && !picture ? `/api/analyze/sound.ws?source=${enc(src.key)}` : null, heard);
+  const videoMedia = useLive(video, live && picture ? `/api/analyze/live.ws?source=${enc(src.key + one)}&w=1280` : null, heard);
+  const liveMedia = picture ? videoMedia : liveSound;
   const playing = liveMedia.state === 'playing';
-  const played = usePlayedLevels(video, state.data, playing);
+  const played = usePlayedLevels(picture ? video : liveSound.player, picture ? state.data : liveSound.levels, playing);
   const st = live ? state.data : null;
   const levels = useMemo(() => (st?.soundless ? [] : (st?.audio?.levels ?? [])), [st]);
   const log = useMemo(() => (live ? logOf(logH, src) : []), [live, logH, src]);

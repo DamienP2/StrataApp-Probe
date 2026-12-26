@@ -8,6 +8,7 @@ import { usePoll } from './poll';
 import { Receiving, SrcLogo, enc, fmt, isIdle, sgn, typeOf, usePlayedLevels, type Overview, type Source, type SourceStates } from './probe/parts';
 import { causeText, durShort, ranked, toneOf } from './probe/health';
 import { useLive } from './probe/live';
+import { useSound } from './probe/sound';
 import { RunningTc, fpsOf } from './probe/tc';
 import { listen, useListen } from './vb440/audio/listen';
 import { Meters } from './vb440/Monitor';
@@ -209,10 +210,12 @@ function Tile({ x, state, asleep, live, listening, heard, volume, onSelect, onOp
   const on = listening && heard;
   // Chaque vignette vivante reçoit son image et son son : choisir une vignette ne fait que
   // rendre le son à celle-ci et le couper aux autres, sans rouvrir aucun flux.
-  const url = (hasVideo && live) || listening ? `/api/analyze/live.ws?source=${enc(x.source.key)}&w=480&levels=1` : null;
-  const lv = useLive(video, url, { muted: !on, volume });
+  const url = hasVideo && (live || listening) ? `/api/analyze/live.ws?source=${enc(x.source.key)}&w=480&levels=1` : null;
+  const media = useLive(video, url, { muted: !on, volume });
+  const sound = useSound(!hasVideo && listening ? `/api/analyze/sound.ws?source=${enc(x.source.key)}` : null, { muted: !on, volume });
+  const lv = hasVideo ? media : sound;
   // Les vumètres : le son que joue la vignette ; sans image en direct, la dernière mesure.
-  const played = usePlayedLevels(video, lv.levels, lv.state === 'playing');
+  const played = usePlayedLevels(hasVideo ? video : sound.player, lv.levels, lv.state === 'playing');
   const holds = useRef<{ v: number; at: number }[]>([]);
   const level = (ch: number, now: number) => {
     const v = played()?.[ch]?.peak ?? x.levels[ch] ?? -Infinity;

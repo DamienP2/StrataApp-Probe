@@ -1531,6 +1531,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/analyze/history", get(history_of))
         .route("/api/analyze/live.mp4", get(live_mp4))
         .route("/api/analyze/live.ws", get(live_ws))
+        .route("/api/analyze/sound.ws", get(sound_ws))
         .route("/api/analyze/audio.ws", get(audio_ws))
         .route("/api/analyze/lipsync", get(lipsync_of))
         .route("/api/analyze/captions", get(captions_of))
@@ -2191,6 +2192,66 @@ async fn audio_ws(
             }
             let sent = ws.send(Message::Binary(pcm.into()));
             if !matches!(tokio::time::timeout(STUCK, sent).await, Ok(Ok(()))) {
+                return;
+            }
+        }
+    }))
+}
+
+/// Le son d'une source, brut, pour l'écoute d'une source sans image (`live::sound`), et ses
+/// niveaux dix fois par seconde (`{"frames"}`).
+async fn sound_ws(
+    State(s): State<Arc<App>>,
+    _me: User,
+    Query(q): Query<Pick>,
+    ws: axum::extract::ws::WebSocketUpgrade,
+) -> ApiResult<impl IntoResponse> {
+    let s2 = s.clone();
+    let open = move || {
+        let src = find(&s2, &q.source)?;
+        // L'analyse tourne aussi (niveaux, alarmes) tant qu'on écoute.
+        let session = s2.analyzer.session(src.clone(), mxl(&s2)?, s2.clone());
+        Ok::<_, (StatusCode, String)>((src, session))
+    };
+    let (src, mut session) = blocking(open.clone()).await??;
+    let mut rx = live::sound(src.clone(), mxl(&s)?, s.analyzer.solos.clone());
+    Ok(ws.on_upgrade(move |mut ws| async move {
+        use axum::extract::ws::Message;
+        let mut every = tokio::time::interval(Duration::from_millis(100));
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut asked = Instant::now();
+        let mut sent = 0u64;
+        loop {
+            let m = tokio::select! {
+                b = rx.recv() => match b {
+                    Some(b) => Message::Binary(b),
+                    None => return,
+                },
+                _ = every.tick() => {
+                    if asked.elapsed() > Duration::from_secs(1) {
+                        asked = Instant::now();
+                        match blocking(open.clone()).await {
+                            // Une source qui change de flux : la page rouvre.
+                            Ok(Ok((now, live))) if now == src => session = live,
+                            _ => return,
+                        }
+                    }
+                    let q = session.frames.lock().unwrap();
+                    let last = q.back().map_or(0, |f| f.end);
+                    if last < sent {
+                        sent = 0;
+                    }
+                    let frames = levels_after(&q, sent.max(last.saturating_sub(96_000)));
+                    sent = last;
+                    drop(q);
+                    Message::Text(json!({ "frames": frames }).to_string().into())
+                }
+                m = ws.recv() => match m {
+                    Some(Ok(_)) => continue,
+                    _ => return,
+                },
+            };
+            if !matches!(tokio::time::timeout(STUCK, ws.send(m)).await, Ok(Ok(()))) {
                 return;
             }
         }

@@ -405,6 +405,67 @@ impl Readers {
     }
 }
 
+/// Le son d'une source, brut, au plus près de l'écrivain : la page l'entend sans l'attente d'un
+/// lecteur vidéo. Blocs de 10 ms : l'index MXL du premier échantillon (u64 LE), puis la stéréo
+/// (i16 LE entrelacés). Un trou (rien d'écrit, une page trop lente) se voit à l'index. Le fil
+/// s'arrête quand plus personne ne lit.
+pub fn sound(
+    src: Source,
+    mxl: Arc<Mxl>,
+    solos: Solos,
+) -> tokio::sync::mpsc::Receiver<axum::body::Bytes> {
+    const STEP: u64 = 480;
+    let (tx, rx) = tokio::sync::mpsc::channel(50);
+    let _ = std::thread::Builder::new()
+        .name(format!("sound-{}", src.key))
+        .spawn(move || {
+            let mut readers = Readers::new(&src);
+            readers.refresh(&mxl);
+            let mut checked = Instant::now();
+            let mut at: Option<u64> = None;
+            let mut buf = Vec::new();
+            while !tx.is_closed() {
+                if checked.elapsed() >= Duration::from_millis(500) {
+                    checked = Instant::now();
+                    readers.refresh(&mxl);
+                }
+                let Some(w) = readers.written() else {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                // Au départ, ou loin de l'écrivain (il a sauté, il est recréé) : au plus près.
+                let a = at
+                    .filter(|a| w.abs_diff(*a) <= 9_600)
+                    .unwrap_or(w.saturating_sub(STEP));
+                at = Some(a);
+                if w < a + STEP {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                at = Some(a + STEP);
+                let solo = solos
+                    .lock()
+                    .unwrap()
+                    .get(&src.key)
+                    .cloned()
+                    .unwrap_or_default();
+                if let Some(pcm) = readers.stereo(a, STEP as usize, &solo, &mut buf) {
+                    let _ = tx.try_send(sound_block(a, &pcm).into());
+                }
+            }
+        });
+    rx
+}
+
+fn sound_block(at: u64, pcm: &[f32]) -> Vec<u8> {
+    let mut b = Vec::with_capacity(8 + pcm.len() * 2);
+    b.extend_from_slice(&at.to_le_bytes());
+    for x in pcm {
+        b.extend_from_slice(&((x.clamp(-1.0, 1.0) * 32_767.0).round() as i16).to_le_bytes());
+    }
+    b
+}
+
 fn run(m: &Monitor, width: u32, audio: bool, mxl: &Mxl, solos: &Solos) {
     let mut readers = Readers::new(&m.source);
     let mut failures = 0u32;
@@ -867,6 +928,17 @@ fn black(v: &Video) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_raw_block_says_where_it_starts() {
+        let b = sound_block(258, &[0.0, 1.0, -1.0, 2.0]);
+        assert_eq!(b[..8], 258u64.to_le_bytes());
+        let v: Vec<i16> = b[8..]
+            .chunks(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        assert_eq!(v, [0, 32_767, -32_767, 32_767]);
+    }
 
     #[test]
     fn arguments_follow_the_source() {
