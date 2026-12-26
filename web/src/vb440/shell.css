@@ -32,6 +32,12 @@ body {
   white-space: nowrap;
   pointer-events: none;
 }
+/* Fenêtre étroite : il passerait sous l'heure ; le nom est déjà en haut de la sonde. */
+@media (width <= 1180px) {
+  .vb-title {
+    display: none;
+  }
+}
 .vb-title .st-badge {
   font-weight: 600;
 }
