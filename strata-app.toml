@@ -5,9 +5,10 @@ icon = "activity"
 port = 8130
 access = "/strata/access"
 settings = "/strata/settings"
+stations = ["inputs", "outputs"]   # par poste (Core › Postes) : le générateur
 
 [requires]
-core = ">=0.5.175, <1"
+core = ">=0.5.210, <1"
 
 [run]
 command = "bin/strata-probe"

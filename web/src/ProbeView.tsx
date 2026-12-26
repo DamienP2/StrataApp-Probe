@@ -2,6 +2,8 @@
 export interface Me {
   user: { id: string; name: string; display: string; admin: boolean; groups: string[]; lang: string; theme: string };
   canEdit: boolean;
+  /** Le générateur, d'après les accès du poste. */
+  generator?: { run: boolean; source: boolean };
   version: string;
   server: string;
   mxl: boolean;

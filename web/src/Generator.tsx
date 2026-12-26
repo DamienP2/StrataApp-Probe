@@ -117,7 +117,7 @@ function Num({ label, value, tone, small }: { label: string; value: string; tone
   );
 }
 
-export function GeneratorView({ sources, types, canEdit, tz }: { sources: Source[]; types: Record<string, string>; canEdit: boolean; tz?: string }) {
+export function GeneratorView({ sources, types, canRun, canPick, tz }: { sources: Source[]; types: Record<string, string>; canRun: boolean; canPick: boolean; tz?: string }) {
   const polled = usePoll<Gen>('/api/generator', 200);
   // La réponse d'un geste s'affiche aussitôt, jusqu'à la lecture suivante.
   const [answer, setAnswer] = useState<Gen | null>(null);
@@ -156,13 +156,13 @@ export function GeneratorView({ sources, types, canEdit, tz }: { sources: Source
             value={known ? g.source : ''}
             placeholder="–"
             title={t('Return')}
-            disabled={!canEdit}
+            disabled={!canPick}
             options={sources.filter((s) => s.video).map((s) => ({ value: s.key, label: nameOf(s), note: badgeOf(s, types) }))}
             onChange={(source) => post({ source })}
           />
         </div>
         {problem && <span className="gn-error">{friendly(problem)}</span>}
-        <button type="button" className={`st-btn ${g.running ? '' : 'primary'} gn-go`} disabled={!canEdit || (!g.running && !known)} onClick={() => post({ running: !g.running })}>
+        <button type="button" className={`st-btn ${g.running ? '' : 'primary'} gn-go`} disabled={!canRun || (!g.running && !known)} onClick={() => post({ running: !g.running })}>
           {t(g.running ? 'Stop' : 'Start')}
         </button>
       </div>
@@ -176,7 +176,7 @@ export function GeneratorView({ sources, types, canEdit, tz }: { sources: Source
             <h4>{t('Faults')}</h4>
             <div className="gn-faults">
               {FAULTS.map(([code, label]) => (
-                <button key={code} type="button" aria-pressed={g.fault === code} disabled={!canEdit || !g.running} onClick={() => post({ fault: g.fault === code ? '' : code })}>
+                <button key={code} type="button" aria-pressed={g.fault === code} disabled={!canRun || !g.running} onClick={() => post({ fault: g.fault === code ? '' : code })}>
                   {t(label)}
                 </button>
               ))}

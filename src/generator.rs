@@ -1283,7 +1283,7 @@ async fn channels() -> Json<Value> {
 /// L'entrée du générateur dans Flux › Routage : le retour qu'il mesure, le même réglage que dans
 /// Générateur. Une source supprimée du Core n'y est plus. `monitor` : rien n'en repart, le retour
 /// peut donc venir d'un plugin que la mire alimente.
-const RETURN: &str = "return";
+pub const RETURN: &str = "return";
 
 async fn inputs(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
     if !me.admin {
@@ -1355,7 +1355,8 @@ async fn change(
     me: User,
     Json(c): Json<Change>,
 ) -> ApiResult<Json<Value>> {
-    if !s.can_edit(&me) {
+    let drives = c.running.is_none() && c.fault.is_none() || me.drives(CHANNEL);
+    if !s.can_edit(&me) || !drives || (c.source.is_some() && !me.takes(RETURN)) {
         return Err((StatusCode::FORBIDDEN, "not allowed".into()));
     }
     let bad = |e: String| (StatusCode::BAD_REQUEST, e);

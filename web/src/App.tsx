@@ -308,7 +308,7 @@ function Main({ me }: { me: Me }) {
           <LiveInstrument key={mode} src={src ?? null} sources={ordered} types={types} states={states} dimDb={settings?.dimDb ?? -20} onSelect={open} bar={bar} now={server.now} />
         )
       ) : view === 'generator' ? (
-        <GeneratorView sources={ordered} types={types} canEdit={canEdit} tz={me.timezone ?? undefined} />
+        <GeneratorView sources={ordered} types={types} canRun={me.generator?.run ?? canEdit} canPick={me.generator?.source ?? canEdit} tz={me.timezone ?? undefined} />
       ) : (
         <div className="vb vb-mosaic-view">
           <div className="vb-body">

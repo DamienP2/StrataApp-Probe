@@ -317,6 +317,8 @@ async fn me(State(s): State<Arc<App>>, headers: axum::http::HeaderMap, me: User)
     Json(json!({
         "user": me,
         "canEdit": can,
+        // Le générateur, d'après les accès du poste : le lancer, choisir son retour.
+        "generator": { "run": can && me.drives(generator::CHANNEL), "source": can && me.takes(generator::RETURN) },
         "version": env!("CARGO_PKG_VERSION"),
         "server": std::env::var("STRATA_SERVER_NAME").unwrap_or_default(),
         "mxl": s.mxl().is_some(),
