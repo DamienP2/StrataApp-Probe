@@ -13,9 +13,9 @@ import { RunningTc, fpsOf } from './probe/tc';
 import { listen, useListen } from './vb440/audio/listen';
 import { Meters } from './vb440/Monitor';
 import { layoutOf } from './vb440/live/model';
+import { can } from './rights';
 
 export interface Settings {
-  editors: string[];
   pinned: string[];
   /** Les sources surveillées en continu, dont les alarmes vont au Core. */
   alarms: string[];
@@ -212,7 +212,7 @@ function Tile({ x, state, asleep, live, listening, heard, volume, onSelect, onOp
   // rendre le son à celle-ci et le couper aux autres, sans rouvrir aucun flux.
   const url = hasVideo && (live || listening) ? `/api/analyze/live.ws?source=${enc(x.source.key)}&w=480&levels=1` : null;
   const media = useLive(video, url, { muted: !on, volume });
-  const sound = useSound(!hasVideo && listening ? `/api/analyze/sound.ws?source=${enc(x.source.key)}` : null, { muted: !on, volume });
+  const sound = useSound(!hasVideo && listening && can('probe.listen') ? `/api/analyze/sound.ws?source=${enc(x.source.key)}` : null, { muted: !on, volume });
   const lv = hasVideo ? media : sound;
   // Les vumètres : le son que joue la vignette ; sans image en direct, la dernière mesure.
   const played = usePlayedLevels(hasVideo ? video : sound.player, lv.levels, lv.state === 'playing');

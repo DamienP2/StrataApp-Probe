@@ -45,6 +45,7 @@ import { loadServices, type WidgetService } from './feeds/widgets';
 import { liveClock } from './parts';
 import '../shell.css';
 import './live.css';
+import { can } from '../../rights';
 
 const q = new URLSearchParams(location.search);
 const pickTab = (v: string | null): Tab => (TABS.some(([k]) => k === v) ? (v as Tab) : 'network');
@@ -153,7 +154,7 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
   const heard = { muted: !ls.on, volume: ls.dim ? 10 ** (dimDb / 20) : 1 };
   // Une source de son seul s'écoute brute, sans l'attente du lecteur vidéo.
   const picture = !!src.video || !src.audio.length;
-  const liveSound = useSound(live && !picture ? `/api/analyze/sound.ws?source=${enc(src.key)}` : null, heard);
+  const liveSound = useSound(live && !picture && can('probe.listen') ? `/api/analyze/sound.ws?source=${enc(src.key)}` : null, heard);
   const videoMedia = useLive(video, live && picture ? `/api/analyze/live.ws?source=${enc(src.key + one)}&w=1280` : null, heard);
   const liveMedia = picture ? videoMedia : liveSound;
   const playing = liveMedia.state === 'playing';
@@ -237,7 +238,7 @@ export function LiveInstrument({ src: srcIn, sources, types, states, dimDb, onSe
                 options={(['Auto', 'Primary', 'Secondary'] as Path[]).map((p) => ({ value: p, label: p, disabled: !svc.redundant && p !== 'Primary' }))}
               />
             </span>
-            {live && (
+            {live && can('probe.reset') && (
               <button type="button" className="vb-zero" title={t('Reset')} aria-label={t('Reset')} onClick={() => zero(src.key)}>
                 <RotateCcw size={14} />
               </button>

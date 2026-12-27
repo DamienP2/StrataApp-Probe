@@ -258,6 +258,9 @@ pub struct Job {
     pub dropped: u64,
     /// Paquets perdus par la lecture (le noyau n'a pas suivi), séparés des pertes du signal.
     pub local_drops: Option<u64>,
+    /// Qui l'a lancée (vide : retrouvée sur le disque après un redémarrage).
+    #[serde(skip)]
+    pub by: String,
 }
 
 pub struct Captures {
@@ -307,6 +310,7 @@ impl Captures {
                     flows: Vec::new(),
                     dropped: 0,
                     local_drops: None,
+                    by: String::new(),
                 });
                 id += 1;
             }
@@ -334,6 +338,12 @@ impl Captures {
         let j = jobs.iter().find(|j| j.id == id)?;
         matches!(j.state, JobState::Done | JobState::Stopped)
             .then(|| (self.dir.join(&j.name), j.name.clone()))
+    }
+
+    /// L'a-t-il lancée ?
+    pub fn owned(&self, id: u64, by: &str) -> bool {
+        let jobs = self.jobs.lock().unwrap();
+        jobs.iter().any(|j| j.id == id && j.by == by)
     }
 
     pub fn stop(&self, id: u64) -> bool {
@@ -375,6 +385,7 @@ impl Captures {
         label: &str,
         targets: Vec<Target>,
         opts: Opts,
+        by: &str,
     ) -> Result<Job, String> {
         validate(&opts, &targets)?;
         {
@@ -437,6 +448,7 @@ impl Captures {
             note: None,
             dropped: 0,
             local_drops: None,
+            by: by.into(),
         };
         self.jobs.lock().unwrap().push(job.clone());
         let stop = Arc::new(AtomicBool::new(false));
@@ -1085,8 +1097,10 @@ mod live_tests {
                     align: true,
                     ..Opts::default()
                 },
+                "u1",
             )
             .unwrap();
+        assert!(c.owned(job.id, "u1") && !c.owned(job.id, "u2"));
         std::thread::sleep(Duration::from_millis(300));
         let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         // 20 paquets, une image tous les 5 (marqueur), un trou (le 13 manque).

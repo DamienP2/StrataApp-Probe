@@ -5,6 +5,7 @@ import { HeadphoneOff, Headphones } from 'lucide-react';
 import { openContextMenu } from '@strata/ui';
 import type { Service } from '../demo';
 import { groupsOf } from './demo-audio';
+import { can } from '../../rights';
 import { groupOf, listen, listenTo, soloOf, useListen } from './listen';
 
 export function ListenBar({ svc }: { svc: Service }) {
@@ -34,7 +35,7 @@ export function ListenBar({ svc }: { svc: Service }) {
       <button type="button" className={`st-btn small au-dim${ls.dim ? ' on' : ''}`} aria-pressed={ls.dim} onClick={() => listen.set({ dim: !ls.dim })}>
         DIM
       </button>
-      <button type="button" className={`st-btn small au-hpbtn${ls.on ? ' on' : ''}`} aria-pressed={ls.on} aria-label={ls.on ? 'Stop listening' : 'Listen'} title={ls.on ? 'Stop listening' : 'Listen'} onClick={() => listen.set({ on: !ls.on })}>
+      <button type="button" disabled={!can('probe.listen')} className={`st-btn small au-hpbtn${ls.on ? ' on' : ''}`} aria-pressed={ls.on} aria-label={ls.on ? 'Stop listening' : 'Listen'} title={ls.on ? 'Stop listening' : 'Listen'} onClick={() => listen.set({ on: !ls.on })}>
         {ls.on ? <Headphones size={16} /> : <HeadphoneOff size={16} />}
       </button>
     </div>

@@ -12,6 +12,7 @@ import { T0, clock, hhmmss, sim, useCanvas, useNow } from '../sim';
 import { dbfs } from './bs1770';
 import { blockAt, sessionOf, timeOfBlock } from './demo-audio';
 import { alpha, fmtL, pal } from './paint';
+import { can } from '../../rights';
 
 export type Scale = 'ebu9' | 'ebu18' | 'full';
 export type Unit = 'LUFS' | 'LKFS' | 'LU';
@@ -579,7 +580,7 @@ function Numbers({ svc, gi, cfg, set }: { svc: Service; gi: number; cfg: LoudCfg
           <small>{iu}</small>
         </b>
       </div>
-      <button type="button" className="st-btn danger au-reset" onClick={() => s.reset(gi, sim.now())}>
+      <button type="button" className="st-btn danger au-reset" disabled={!can('probe.reset')} onClick={() => s.reset(gi, sim.now())}>
         Reset
       </button>
     </div>

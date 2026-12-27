@@ -5,6 +5,7 @@ import { ChevronUp, Headphones, HeadphoneOff } from 'lucide-react';
 import type { Service } from '../demo';
 import { Bargraphs } from './Bargraphs';
 import { groupsOf, sessionOf } from './demo-audio';
+import { can } from '../../rights';
 import { groupOf, listen, listenTo, useListen } from './listen';
 import { Loudness, defaultLoud, type LoudCfg } from './Loudness';
 import { Room, RoomHead, type RoomMode, type RoomView } from './Room';
@@ -48,7 +49,7 @@ export function MetersView({ svc }: { svc: Service }) {
             {range} ({g.name})
           </span>
         </h3>
-        <button type="button" className={`st-icon-btn ghost au-hp${ls.on ? ' on' : ''}`} aria-pressed={ls.on} title={ls.on ? 'Stop listening' : 'Listen'} aria-label={ls.on ? 'Stop listening' : 'Listen'} onClick={() => listen.set({ on: !ls.on })}>
+        <button type="button" disabled={!can('probe.listen')} className={`st-icon-btn ghost au-hp${ls.on ? ' on' : ''}`} aria-pressed={ls.on} title={ls.on ? 'Stop listening' : 'Listen'} aria-label={ls.on ? 'Stop listening' : 'Listen'} onClick={() => listen.set({ on: !ls.on })}>
           {ls.on ? <Headphones size={17} /> : <HeadphoneOff size={17} />}
         </button>
         <span className="au-sec-fill" />

@@ -17,8 +17,7 @@ pub struct User {
     pub groups: Vec<String>,
     pub lang: String,
     pub theme: String,
-    /// Ses droits dans Probe, donnés par le Core (`X-Strata-Rights`) ; None : un Core qui ne les
-    /// dit pas (les groupes réglés dans Probe alors).
+    /// Ses droits dans Probe, donnés par le Core (`X-Strata-Rights`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rights: Option<Vec<String>>,
     /// Les entrées et les canaux que son poste peut prendre et commander (`X-Strata-Station-*`,
@@ -48,7 +47,34 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Les droits de Probe (`[[rights]]` de la fiche), vérifiés ici geste par geste.
+pub const LISTEN: &str = "probe.listen";
+pub const RESET: &str = "probe.reset";
+pub const PINS: &str = "probe.pins";
+pub const CAPTURE: &str = "probe.capture";
+pub const CAPTURE_FILE: &str = "probe.capture.file";
+pub const CAPTURE_DELETE: &str = "probe.capture.delete";
+pub const GENERATOR: &str = "probe.generator";
+
 impl User {
+    /// A-t-il ce droit ? Donné par le Core à ses groupes ; un administrateur les a tous.
+    pub fn can(&self, right: &str) -> bool {
+        self.admin
+            || self
+                .rights
+                .as_ref()
+                .is_some_and(|l| l.iter().any(|x| x == right))
+    }
+
+    /// Refuse le geste sans ce droit.
+    pub fn need(&self, right: &str) -> Result<(), (StatusCode, String)> {
+        if self.can(right) {
+            Ok(())
+        } else {
+            Err((StatusCode::FORBIDDEN, "not allowed".into()))
+        }
+    }
+
     /// Son poste a-t-il accès à cette entrée ?
     pub fn takes(&self, input: &str) -> bool {
         self.inputs
@@ -146,5 +172,39 @@ mod tests {
             ("Ann Lévy", true, 2)
         );
         assert_eq!(decode("100%"), "100%");
+    }
+
+    #[test]
+    fn rights() {
+        let all = [
+            LISTEN,
+            RESET,
+            PINS,
+            CAPTURE,
+            CAPTURE_FILE,
+            CAPTURE_DELETE,
+            GENERATOR,
+        ];
+        // Ceux de la fiche, ni plus ni moins.
+        let ids: Vec<&str> = include_str!("../strata-app.toml")
+            .split("[[rights]]")
+            .skip(1)
+            .filter_map(|b| b.split("id = \"").nth(1)?.split('"').next())
+            .collect();
+        assert_eq!(ids, all);
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("x-strata-user-id", "u1".parse().unwrap());
+        let none = User::from_headers(&h).unwrap();
+        assert!(!all.iter().any(|r| none.can(r)));
+        h.insert(
+            "x-strata-rights",
+            "probe.listen,probe.capture".parse().unwrap(),
+        );
+        let u = User::from_headers(&h).unwrap();
+        assert!(u.can(LISTEN) && u.need(CAPTURE).is_ok());
+        assert_eq!(u.need(CAPTURE_DELETE).unwrap_err().0, StatusCode::FORBIDDEN);
+        h.insert("x-strata-admin", "1".parse().unwrap());
+        let admin = User::from_headers(&h).unwrap();
+        assert!(all.iter().all(|r| admin.can(r)));
     }
 }

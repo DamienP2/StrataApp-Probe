@@ -43,9 +43,6 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-    /// Les groupes qui peuvent changer les générateurs et les réglages (en plus des
-    /// administrateurs des serveurs).
-    pub editors: Vec<String>,
     /// L'ordre des sources dans la barre du bas et la mosaïque (les autres suivent, dans l'ordre du
     /// Core).
     pub pinned: Vec<String>,
@@ -74,7 +71,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            editors: Vec::new(),
             pinned: Vec::new(),
             alarms: Vec::new(),
             silence_s: 10,
@@ -140,7 +136,6 @@ impl Settings {
 
     /// Les valeurs dans leurs bornes.
     pub(crate) fn clamp(&mut self) {
-        self.editors.retain(|g| !g.trim().is_empty());
         let mut seen = std::collections::HashSet::new();
         self.pinned
             .retain(|k| !k.trim().is_empty() && seen.insert(k.clone()));
@@ -243,20 +238,6 @@ impl App {
         *cur = v.clone();
         Ok(v)
     }
-
-    /// Changer les générateurs, les sources suivies et les réglages : les administrateurs des serveurs et les groupes
-    /// réglés.
-    pub fn can_edit(&self, u: &User) -> bool {
-        // Avec le Core (il dit l'accès à l'appli, pas de droits à l'intérieur) : ses
-        // administrateurs.
-        if u.rights.is_some() {
-            return u.admin;
-        }
-        u.admin || {
-            let s = self.settings();
-            u.groups.iter().any(|g| s.editors.contains(g))
-        }
-    }
 }
 
 #[derive(rust_embed::RustEmbed)]
@@ -298,7 +279,6 @@ async fn web(uri: Uri) -> Response {
 
 /// Qui est connecté, ce qu'il peut faire, le serveur.
 async fn me(State(s): State<Arc<App>>, headers: axum::http::HeaderMap, me: User) -> Json<Value> {
-    let can = s.can_edit(&me);
     // The server's time zone (the Core's) and its clock: the top bar shows its time.
     let s2 = s.clone();
     let tz = blocking(move || {
@@ -316,9 +296,8 @@ async fn me(State(s): State<Arc<App>>, headers: axum::http::HeaderMap, me: User)
         .unwrap_or(0);
     Json(json!({
         "user": me,
-        "canEdit": can,
-        // Le générateur, d'après les accès du poste : le lancer, choisir son retour.
-        "generator": { "run": can && me.drives(generator::CHANNEL), "source": can && me.takes(generator::RETURN) },
+        // Le générateur, d'après son droit et les accès du poste : le lancer, choisir son retour.
+        "generator": { "run": me.can(user::GENERATOR) && me.drives(generator::CHANNEL), "source": me.can(user::GENERATOR) && me.takes(generator::RETURN) },
         "version": env!("CARGO_PKG_VERSION"),
         "server": std::env::var("STRATA_SERVER_NAME").unwrap_or_default(),
         "mxl": s.mxl().is_some(),

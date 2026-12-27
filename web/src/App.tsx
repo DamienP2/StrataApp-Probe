@@ -23,6 +23,7 @@ import { GeneratorView } from './Generator';
 import { badgeOf, familiesOf, familyOf, isIdle, nameOf, senderOf, type Overview, type Source, type SourceStates } from './probe/parts';
 import { toneOf } from './probe/health';
 import { zero } from './vb440/live/feed';
+import { can, setRights } from './rights';
 
 export type View = 'probe' | 'mosaic' | 'generator';
 
@@ -36,6 +37,7 @@ export function App() {
   if (!me) return null;
   setPrefUser(me.user.name || me.user.id);
   setLiveTimeZone(me.timezone);
+  setRights(me.user);
   return <Main me={me} />;
 }
 
@@ -95,7 +97,7 @@ function Main({ me }: { me: Me }) {
   // La barre du bas et la mosaïque : toutes les sources du Core, dans l'ordre rangé à la main (les
   // autres à la suite, dans l'ordre du Core). Un changement (ordre, alarme au Core)
   // s'affiche aussitôt, puis se relit avec la liste.
-  const canEdit = !!me.canEdit;
+  const canEdit = can('probe.pins');
   const [order, setOrder] = useState<string[] | null>(null);
   const [alarmsOver, setAlarmsOver] = useState<string[] | null>(null);
   useEffect(() => setOrder(null), [JSON.stringify(list?.pinned)]);
@@ -116,7 +118,7 @@ function Main({ me }: { me: Me }) {
   // Le menu d'une source : son type, son alarme au Core.
   const srcMenu = (s: Source): MenuEntry[] => {
     const on = alarmed.includes(s.key);
-    return [{ note: `${s.label} · ${badgeOf(s, types)}` }, { label: t('Alarm to the Core'), icon: on ? <Bell size={14} /> : <BellOff size={14} />, side: on ? t('On') : t('Off'), disabled: settings?.coreAlerts === false, onClick: () => setAlarm(s.key, !on) }, { label: t('Reset'), icon: <RotateCcw size={14} />, onClick: () => zero(s.key) }];
+    return [{ note: `${s.label} · ${badgeOf(s, types)}` }, { label: t('Alarm to the Core'), icon: on ? <Bell size={14} /> : <BellOff size={14} />, side: on ? t('On') : t('Off'), disabled: !canEdit || settings?.coreAlerts === false, onClick: () => setAlarm(s.key, !on) }, { label: t('Reset'), icon: <RotateCcw size={14} />, disabled: !can('probe.reset'), onClick: () => zero(s.key) }];
   };
   const [dragged, setDragged] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -308,7 +310,7 @@ function Main({ me }: { me: Me }) {
           <LiveInstrument key={mode} src={src ?? null} sources={ordered} types={types} states={states} dimDb={settings?.dimDb ?? -20} onSelect={open} bar={bar} now={server.now} />
         )
       ) : view === 'generator' ? (
-        <GeneratorView sources={ordered} types={types} canRun={me.generator?.run ?? canEdit} canPick={me.generator?.source ?? canEdit} tz={me.timezone ?? undefined} />
+        <GeneratorView sources={ordered} types={types} canRun={!!me.generator?.run} canPick={!!me.generator?.source} tz={me.timezone ?? undefined} />
       ) : (
         <div className="vb vb-mosaic-view">
           <div className="vb-body">

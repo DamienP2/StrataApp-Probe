@@ -6,6 +6,7 @@ import { Download, RotateCcw } from 'lucide-react';
 import { Dropdown, Vu, t } from '@strata/ui';
 import { api } from '../api';
 import { useScopes, type WaveMode } from './scopes';
+import { can } from '../rights';
 import {
   BITS, Phase, SrtPanel, Spectrum, TransportPanels, enc, eventText, fmt, groups, hms, hm, list, sgn,
   Count, deadLeg, lostOf, silentChannels,
@@ -357,7 +358,7 @@ export function AudioBlock({ src, st, h5, levels, solo, onSolo, loud, setLoud }:
         <span className="pr-note mono">{`${n} ${t('ch')} · 48 kHz`}</span>
         <span className="pr-grow" />
         <Dropdown className="pr-dd-mini" value={loud || lo?.channels.join('-') || ''} options={groups(n)} onChange={setLoud} title={t('Measured on')} />
-        <button type="button" className="pr-ib" title={t('Reset')} onClick={() => void api('POST', `/api/analyze/reset?source=${enc(src.key)}`).catch(() => {})}>
+        <button type="button" className="pr-ib" title={t('Reset')} disabled={!can('probe.reset')} onClick={() => void api('POST', `/api/analyze/reset?source=${enc(src.key)}`).catch(() => {})}>
           <RotateCcw size={12} />
         </button>
       </div>

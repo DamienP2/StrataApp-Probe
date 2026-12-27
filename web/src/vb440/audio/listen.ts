@@ -3,6 +3,7 @@
 // choisi réduit en stéréo (Lo/Ro ou Lt/Rt, LFE écarté) ; avec des canaux isolés (S) : eux seuls,
 // un canal au centre, deux canaux à gauche et à droite. DIM : −20 dB.
 import { useEffect, useState } from 'react';
+import { can } from '../../rights';
 import type { Service } from '../demo';
 import { T0, sim } from '../sim';
 import { chanNames, groupsOf, synth } from './demo-audio';
@@ -24,6 +25,7 @@ export const listen = {
   get: () => state,
   set(p: Partial<ListenState>) {
     state = { ...state, ...p };
+    if (!can('probe.listen')) state.on = false;
     subs.forEach((f) => f());
     engine.update();
   },

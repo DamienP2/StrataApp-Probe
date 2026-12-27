@@ -1,7 +1,6 @@
 // Ce que Probe sait de l'utilisateur connecté et du serveur (/api/me).
 export interface Me {
-  user: { id: string; name: string; display: string; admin: boolean; groups: string[]; lang: string; theme: string };
-  canEdit: boolean;
+  user: { id: string; name: string; display: string; admin: boolean; groups: string[]; lang: string; theme: string; rights?: string[] };
   /** Le générateur, d'après les accès du poste. */
   generator?: { run: boolean; source: boolean };
   version: string;

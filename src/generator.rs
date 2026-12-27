@@ -1356,7 +1356,7 @@ async fn change(
     Json(c): Json<Change>,
 ) -> ApiResult<Json<Value>> {
     let drives = c.running.is_none() && c.fault.is_none() || me.drives(CHANNEL);
-    if !s.can_edit(&me) || !drives || (c.source.is_some() && !me.takes(RETURN)) {
+    if !me.can(crate::user::GENERATOR) || !drives || (c.source.is_some() && !me.takes(RETURN)) {
         return Err((StatusCode::FORBIDDEN, "not allowed".into()));
     }
     let bad = |e: String| (StatusCode::BAD_REQUEST, e);

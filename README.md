@@ -39,9 +39,12 @@ dans le flux (elle ne suppose ni 200 ni 500 ms).
 
 ## Droits
 
-Tous ceux qui ouvrent Probe voient les sources. Changer les générateurs, les sources suivies
-(dans Probe) et les réglages (dans le Core) : les administrateurs des serveurs et les groupes
-réglés dans Probe (`settings.json`, `editors`).
+Tous ceux qui ouvrent Probe voient les sources et les mesures. Le reste a chacun son droit, donné
+groupe par groupe dans le Core (`[[rights]]` de `strata-app.toml`, `src/user.rs`) : écouter, remettre
+les compteurs à zéro, ranger les sources et leurs alarmes, lancer une capture (et arrêter ou supprimer
+les siennes), télécharger une capture, arrêter et supprimer celles des autres, piloter le générateur.
+Sans le droit d'écouter, l'image en direct part sans son. Les réglages (dans le Core) et le lien du
+retour dans Routage : les administrateurs.
 
 ## Développer
 

@@ -42,7 +42,11 @@ use std::{
 use strata_mxl::Mxl;
 
 pub use crate::core::{flow_of, Source};
-use crate::{blocking, user::User, ApiResult, App};
+use crate::{
+    blocking,
+    user::{self, User},
+    ApiResult, App,
+};
 
 // ---------- Les sessions ----------
 
@@ -1570,6 +1574,16 @@ struct Pick {
     range: Option<i64>,
 }
 
+impl Pick {
+    /// Sans le droit d'écouter : l'image part sans son (les niveaux, eux, restent mesurés).
+    fn heard_by(mut self, me: &User) -> Pick {
+        if !me.can(user::LISTEN) {
+            self.audio = "0".into();
+        }
+        self
+    }
+}
+
 /// `1-2` → [0, 1] ; `3` → [2] ; `1,3` → [0, 2].
 fn channels_of(s: &str) -> Vec<usize> {
     let mut v = Vec::new();
@@ -1893,9 +1907,7 @@ async fn set_pins(
     me: User,
     Json(p): Json<Pins>,
 ) -> ApiResult<Json<Value>> {
-    if !s.can_edit(&me) {
-        return Err((StatusCode::FORBIDDEN, "not allowed".into()));
-    }
+    me.need(user::PINS)?;
     let v = s
         .update_settings(|c| {
             if let Some(x) = p.pinned {
@@ -1912,11 +1924,8 @@ async fn set_pins(
 
 /// Remet à zéro les compteurs d'une source et vide son journal ; ceux du Core continuent (Probe
 /// garde sa référence).
-async fn zero(
-    State(s): State<Arc<App>>,
-    _me: User,
-    Query(q): Query<Pick>,
-) -> ApiResult<StatusCode> {
+async fn zero(State(s): State<Arc<App>>, me: User, Query(q): Query<Pick>) -> ApiResult<StatusCode> {
+    me.need(user::RESET)?;
     let s2 = s.clone();
     blocking(move || {
         let src = find(&s2, &q.source)?;
@@ -2009,9 +2018,10 @@ impl Live {
 /// L'image et le son en temps réel, dans une réponse HTTP sans fin.
 async fn live_mp4(
     State(s): State<Arc<App>>,
-    _me: User,
+    me: User,
     Query(q): Query<Pick>,
 ) -> ApiResult<impl IntoResponse> {
+    let q = q.heard_by(&me);
     let live = Live::open(&s, q).await?;
     let codecs = live.codecs.clone();
     let body = futures_util::stream::unfold(live, |mut l| async move {
@@ -2035,10 +2045,11 @@ const STUCK: Duration = Duration::from_secs(10);
 /// binaire ; `levels=1` : aussi les niveaux du son, `{"frames", "clock"}`.
 async fn live_ws(
     State(s): State<Arc<App>>,
-    _me: User,
+    me: User,
     Query(q): Query<Pick>,
     ws: axum::extract::ws::WebSocketUpgrade,
 ) -> impl IntoResponse {
+    let q = q.heard_by(&me);
     // Ouvert aussitôt : le navigateur n'en ouvre qu'un à la fois, une source sans image
     // retarderait les autres.
     ws.on_upgrade(move |socket| async move { serve_live(s, q, socket).await })
@@ -2202,10 +2213,11 @@ async fn audio_ws(
 /// niveaux dix fois par seconde (`{"frames"}`).
 async fn sound_ws(
     State(s): State<Arc<App>>,
-    _me: User,
+    me: User,
     Query(q): Query<Pick>,
     ws: axum::extract::ws::WebSocketUpgrade,
 ) -> ApiResult<impl IntoResponse> {
+    me.need(user::LISTEN)?;
     let s2 = s.clone();
     let open = move || {
         let src = find(&s2, &q.source)?;
@@ -2261,9 +2273,10 @@ async fn sound_ws(
 /// Les canaux en solo d'une source (`solo=1,3`, vide : le mixage) : l'écoute change aussitôt.
 async fn set_solo(
     State(s): State<Arc<App>>,
-    _me: User,
+    me: User,
     Query(q): Query<Pick>,
 ) -> ApiResult<StatusCode> {
+    me.need(user::LISTEN)?;
     let solo: Vec<usize> = q
         .solo
         .split(',')
@@ -2397,9 +2410,10 @@ struct Keys {
 
 async fn reset(
     State(s): State<Arc<App>>,
-    _me: User,
+    me: User,
     Query(q): Query<Pick>,
 ) -> ApiResult<StatusCode> {
+    me.need(user::RESET)?;
     let s2 = s.clone();
     blocking(move || {
         let src = find(&s2, &q.source)?;

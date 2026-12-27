@@ -13,6 +13,7 @@ import type { Cap } from './capability';
 import { useLiveCtx } from './context';
 import { DASH, fmtCount, fmtUs } from './parts';
 import '../net.css';
+import { can } from '../../rights';
 
 interface Form {
   timeMs: string;
@@ -59,6 +60,8 @@ interface Job {
   bytes: number;
   error: string | null;
   note: string | null;
+  /** Il peut l'arrêter et la supprimer (la sienne, ou le droit sur celles des autres). */
+  mine?: boolean;
   flows: FlowSeen[];
   dropped: number;
   localDrops: number | null;
@@ -242,7 +245,7 @@ export function LiveCapture({ svc, cap }: { svc: Service; cap: Cap }) {
             </tbody>
           </table>
           <div className="vb-cap-go">
-            <button type="button" className="st-btn primary" disabled={!!off || !!err || busy} title={off ?? undefined} onClick={() => void start()}>
+            <button type="button" className="st-btn primary" disabled={!!off || !!err || busy || !can('probe.capture')} title={off ?? undefined} onClick={() => void start()}>
               New Capture
             </button>
             {(error ?? (off ? null : err)) && <span className="vb-cap-err">{error ?? err}</span>}
@@ -287,7 +290,7 @@ function JobList({ jobs }: { jobs: Jobs | null }) {
             {list.map((j) => {
               const live = j.state === 'armed' || j.state === 'capturing';
               const dur = j.state === 'armed' ? null : Math.max(0, (j.ended ?? jobs!.now) - j.started);
-              const canGet = j.state === 'done' || j.state === 'stopped';
+              const canGet = can('probe.capture.file') && (j.state === 'done' || j.state === 'stopped');
               return (
                 <Fragment key={j.id}>
                   <tr data-state={STATE[j.state]} onClick={() => setOpen(open === j.id ? null : j.id)} className={j.flows.length ? 'click' : ''}>
@@ -311,7 +314,7 @@ function JobList({ jobs }: { jobs: Jobs | null }) {
                     </td>
                     <td className="a" onClick={(e) => e.stopPropagation()}>
                       {live ? (
-                        <button type="button" className="st-icon-btn ghost" title="Stop" aria-label="Stop" onClick={() => act('POST', `/api/instrument/captures/stop?id=${j.id}`)}>
+                        <button type="button" className="st-icon-btn ghost" title="Stop" aria-label="Stop" disabled={!j.mine} onClick={() => act('POST', `/api/instrument/captures/stop?id=${j.id}`)}>
                           <Square size={14} />
                         </button>
                       ) : canGet ? (
@@ -323,7 +326,7 @@ function JobList({ jobs }: { jobs: Jobs | null }) {
                           <Download size={15} />
                         </button>
                       )}
-                      <button type="button" className="st-icon-btn ghost" title="Delete" aria-label="Delete" disabled={live || j.state === 'writing'} onClick={() => act('DELETE', `/api/instrument/captures?id=${j.id}`)}>
+                      <button type="button" className="st-icon-btn ghost" title="Delete" aria-label="Delete" disabled={live || j.state === 'writing' || !j.mine} onClick={() => act('DELETE', `/api/instrument/captures?id=${j.id}`)}>
                         <Trash2 size={15} />
                       </button>
                     </td>

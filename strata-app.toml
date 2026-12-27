@@ -8,7 +8,7 @@ settings = "/strata/settings"
 stations = ["inputs", "outputs"]   # par poste (Core › Postes) : le générateur
 
 [requires]
-core = ">=0.5.210, <1"
+core = ">=0.5.222, <1"
 
 [run]
 command = "bin/strata-probe"
@@ -106,3 +106,49 @@ name = "Arrêter une capture"
 description = "Arrête la capture en cours (le fichier est gardé)."
 http = "POST /instrument/captures/stop?id={id}"
 params = [{ id = "id", name = "Capture", description = "numéro de la capture", example = "1" }]
+
+# Ses droits, un par geste, donnés groupe par groupe dans le Core.
+[[rights]]
+id = "probe.listen"
+group = "Mesure"
+name = "Écouter les sources"
+default = true
+was = ["*"]
+
+[[rights]]
+id = "probe.reset"
+group = "Mesure"
+name = "Remettre les compteurs à zéro"
+default = true
+was = ["*"]
+
+[[rights]]
+id = "probe.pins"
+group = "Mesure"
+name = "Choisir les sources épinglées"
+
+[[rights]]
+id = "probe.capture"
+group = "Captures réseau"
+name = "Lancer une capture"
+default = true
+was = ["*"]
+
+[[rights]]
+id = "probe.capture.file"
+group = "Captures réseau"
+name = "Télécharger une capture"
+default = true
+was = ["*"]
+
+[[rights]]
+id = "probe.capture.delete"
+group = "Captures réseau"
+name = "Arrêter et supprimer celles des autres"
+default = true
+was = ["*"]
+
+[[rights]]
+id = "probe.generator"
+group = "Générateur"
+name = "Piloter le générateur"

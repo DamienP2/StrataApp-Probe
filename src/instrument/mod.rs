@@ -39,7 +39,11 @@ use std::{
 };
 
 use crate::analyze::health::{Ledger, Reader};
-use crate::{blocking, user::User, ApiResult, App};
+use crate::{
+    blocking,
+    user::{self, User},
+    ApiResult, App,
+};
 
 /// La fenêtre des jauges par défaut, et ce qu'on garde (s).
 const WINDOW_S: i64 = 60;
@@ -619,9 +623,18 @@ async fn runtime(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>>
 pub const CAPTURE_REASON: &str = "Capture needs the CAP_NET_RAW capability (strata-probe)";
 
 /// Les captures.
-async fn list_captures(State(s): State<Arc<App>>, _me: User) -> Json<Value> {
+async fn list_captures(State(s): State<Arc<App>>, me: User) -> Json<Value> {
     let c = &s.instruments.captures;
-    let jobs = c.list();
+    // `mine` : il peut l'arrêter et la supprimer.
+    let jobs: Vec<Value> = c
+        .list()
+        .iter()
+        .map(|j| {
+            let mut v = json!(j);
+            v["mine"] = json!(may_end(&s, &me, j.id).is_ok());
+            v
+        })
+        .collect();
     Json(json!({ "jobs": jobs, "used": c.used(), "store": capture::STORE_BYTES, "now": now_ms() }))
 }
 
@@ -635,12 +648,24 @@ struct NewCapture {
     opts: capture::Opts,
 }
 
+/// Arrêter et supprimer une capture : la sienne avec le droit d'en lancer, celles des autres (et
+/// celles d'avant un redémarrage) avec le leur.
+fn may_end(s: &App, me: &User, id: u64) -> ApiResult<()> {
+    let mine = s.instruments.captures.owned(id, &me.id);
+    me.need(if mine && me.can(user::CAPTURE) {
+        user::CAPTURE
+    } else {
+        user::CAPTURE_DELETE
+    })
+}
+
 /// Une capture : les adresses des flux viennent du Core (pas du navigateur).
 async fn start_capture(
     State(s): State<Arc<App>>,
     me: User,
     Json(n): Json<NewCapture>,
 ) -> ApiResult<Json<Value>> {
+    me.need(user::CAPTURE)?;
     let s2 = s.clone();
     let job = blocking(move || {
         if s2.core.closed(&n.source) {
@@ -681,7 +706,7 @@ async fn start_capture(
         let job = s2
             .instruments
             .captures
-            .start(&n.source, &label, targets, n.opts)
+            .start(&n.source, &label, targets, n.opts, &me.id)
             .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
         tracing::info!("capture {} started by {}", job.name, me.name);
         Ok::<_, (StatusCode, String)>(job)
@@ -697,9 +722,10 @@ struct JobId {
 
 async fn stop_capture(
     State(s): State<Arc<App>>,
-    _me: User,
+    me: User,
     Query(q): Query<JobId>,
 ) -> ApiResult<StatusCode> {
+    may_end(&s, &me, q.id)?;
     if s.instruments.captures.stop(q.id) {
         Ok(StatusCode::NO_CONTENT)
     } else {
@@ -709,9 +735,10 @@ async fn stop_capture(
 
 async fn delete_capture(
     State(s): State<Arc<App>>,
-    _me: User,
+    me: User,
     Query(q): Query<JobId>,
 ) -> ApiResult<StatusCode> {
+    may_end(&s, &me, q.id)?;
     s.instruments
         .captures
         .delete(q.id)
@@ -722,9 +749,10 @@ async fn delete_capture(
 /// Le fichier pcap d'une capture terminée, en téléchargement.
 async fn capture_file(
     State(s): State<Arc<App>>,
-    _me: User,
+    me: User,
     Query(q): Query<JobId>,
 ) -> ApiResult<impl IntoResponse> {
+    me.need(user::CAPTURE_FILE)?;
     let (path, name) = s
         .instruments
         .captures
